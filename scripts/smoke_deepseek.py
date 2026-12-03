@@ -69,6 +69,7 @@ def main() -> int:
         print("请把 DEEPSEEK_API_KEY 写入项目根 .env（已被 .gitignore 排除），再重试。")
         return 2
     print("授权已确认。模型：%s / %s" % (active.provider, active.model))
+    print("thinking 模式：disabled（否则 16 token 会被思考耗尽）")
     print("Key 已加载（长度 %d，不输出内容）" % len(key))
 
     conn = connect(settings, autocommit=True)
@@ -82,7 +83,10 @@ def main() -> int:
             pricing=config.pricing, holidays=holidays,
             actor="smoke-test", conn=conn,
         )
-        params = {"max_tokens": MAX_TOKENS_CAP}
+        # thinking 默认开启且默认 effort=high：max_tokens=16 时会被思考吃光，正文为空。
+        # 官方参数：{"thinking": {"type": "enabled"|"disabled"}}（per-call，不写进全局默认）
+        params = {"max_tokens": MAX_TOKENS_CAP,
+                  "thinking": {"type": "disabled"}}
         assert params["max_tokens"] <= MAX_TOKENS_CAP
 
         result = gateway.call([{"role": "user", "content": PROMPT}], params=params)
