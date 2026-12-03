@@ -275,10 +275,10 @@
 
 ## 7. 迁移 SQL 草案（v2）
 
-> **实施后注记**：本节草案已被实际文件取代。权威版本是
-> `migrations/015_research_pipeline.sql`（v1.1），与本草案的差异是
-> **M1（AI 必须以 ai_extracted 出生）** 与 **L1（运行中计数更新专用报错）** 两处修正；
-> 结构部分（§1—§7）与实际文件一致。
+> **实施后注记**：本草案对应已落盘的 `migrations/015_research_pipeline.sql`
+> （checksum `e98b0790…`）。复核发现的 **M1（AI 出生状态）**、**L1（报错文案）**、
+> **TRUNCATE 洞** 不在 015 内，而是由后续 `migrations/017_research_pipeline_hardening.sql`
+> 修正——见 §8.3.1、§8.3.2 与 §17 风险 #11。
 
 > 文件：`migrations/015_research_pipeline.sql`（**草案，未创建**）
 
@@ -575,11 +575,11 @@ GRANT UPDATE (review_state, reviewed_by, reviewed_at) ON knowledge_units TO unsh
 - 阶段 C 若不落地角色隔离，必须在验收报告与文档中保留这条安全限制，
   **不得宣称"数据库已实现 AI/人工身份隔离"**。
 
-### 8.3.1 出生状态约束（M1 修正）
+### 8.3.1 出生状态约束（M1，**由 017 强制**）
 
-复核指出：旧规则只拦"出生即已审"，于是 `provenance='ai'` 以 `draft` 插入后，
-可以合法走 `draft → reviewed → approved`，**完全绕开 `ai_extracted` 候选态**。
-015 已修正为：
+复核指出：015 的规则只拦"出生即已审"，于是 `provenance='ai'` 以 `draft` 插入后，
+可以合法走 `draft → reviewed → approved`，**完全绕开 `ai_extracted` 候选态**（已实证）。
+**强制范围**：015/016 期间**不强制**；自 017 起强制为：
 
 > **`provenance='ai'` 的行只能以 `review_state='ai_extracted'` 创建。**
 > 其它任何出生状态（draft / reviewed / approved / rejected）都被拒绝。
@@ -587,11 +587,13 @@ GRANT UPDATE (review_state, reviewed_by, reviewed_at) ON knowledge_units TO unsh
 
 因此 `ai_extracted` 不是建议，而是**唯一入口**。
 
-### 8.3.2 批次计数的语义（L1 说明）
+### 8.3.2 批次计数的语义（L1，**由 017 修正文案**）
 
 `extraction_runs` 的四个计数（`candidates_emitted` / `candidates_kept` /
 `calls_total` / `calls_succeeded`）**只在收尾时一次性写入**，运行中不允许增量更新，
-否则报错文案为"运行中的批次不允许增量更新计数：计数在收尾时一次性写入（设计取舍）"。
+015 的文案误报为"不允许把终态改回 running"（与实际场景不符）；017 起改为
+"运行中的批次不允许增量更新计数：计数在收尾时一次性写入（设计取舍）"，
+终态修改则如实描述为"批次只能由 running 一次性推进到终态"。
 
 取舍理由：增量更新会在崩溃后留下无法与 `extraction_run_calls` 对账的中间计数；
 宁可让应用在内存里累计、收尾时一次写入。
@@ -816,6 +818,8 @@ ALTER TABLE sources DROP COLUMN status;
 | 8 | 迁移 015 体量偏大（5 表 + 触发器替换） | 中 | 建议实施时拆两步：结构 → 触发器（仍属同一编号内分步提交评审） |
 | 9 | **`chunks.page_start NOT NULL` 只适用于分页介质**（L3） | 低 | `locator` 正则已支持时间戳（`12:30`），但 `page_start` 必填会让音视频转录片段无法入库。本期只做 PDF，**留待后续迁移**：要么放宽 `page_start` 为空，要么加 `time_start/time_end` 列 |
 | 10 | 运行中不更新计数（L1） | 低 | 崩溃时计数停留在初始值，需靠 `extraction_run_calls` 明细对账 |
+| 11 | **TRUNCATE 洞**（017 修正） | **高** | 行级 `forbid_hard_delete` 对 `TRUNCATE` 无效，`TRUNCATE documents CASCADE` 可一次清空整条链（已实证）。017 为 5 张新表加 `BEFORE TRUNCATE FOR EACH STATEMENT` 守卫；**其它表（sources/knowledge_units/model_calls 等）仍有同样漏洞**，属待补项 |
+| 12 | 对象统计口径 | 低 | 设计估算只数显式对象；实测含列级匿名 CHECK 与外键/唯一隐式索引（见 §7.12 双列对照） |
 
 ---
 

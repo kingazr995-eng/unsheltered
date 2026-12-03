@@ -1,8 +1,8 @@
--- 回滚 015_research_pipeline.sql（补偿脚本，前向不可逆）
+-- 回滚 015_research_pipeline.sql + 017_research_pipeline_hardening.sql（补偿脚本，前向不可逆）
 --
 -- 位置说明：本文件在 rollbacks/ 目录，迁移执行器只扫描 migrations/ 下的 *.sql，
 --           因此它**不会**被 `python -m unsheltered migrate` 自动执行，必须手工调用：
---             psql "$DSN" -f rollbacks/015_rollback.sql
+--             psql "$DSN" -f rollbacks/016_rollback_015.sql
 --
 -- 执行前提（两条都必须满足）：
 --   1. 015 尚未产生业务数据（documents/chunks/extraction_runs/extraction_run_calls/
@@ -15,6 +15,14 @@
 --    如果 015 已经用于真实审核流程，请改用文末的"变体 B"：只回滚新表，保留审核修正。
 
 BEGIN;
+
+-- 0) 017 的加固对象（TRUNCATE 守卫必须先于表删除）
+DROP TRIGGER IF EXISTS documents_no_truncate ON documents;
+DROP TRIGGER IF EXISTS chunks_no_truncate ON chunks;
+DROP TRIGGER IF EXISTS extraction_runs_no_truncate ON extraction_runs;
+DROP TRIGGER IF EXISTS run_calls_no_truncate ON extraction_run_calls;
+DROP TRIGGER IF EXISTS evidence_no_truncate ON knowledge_evidence;
+DROP FUNCTION IF EXISTS forbid_truncate();
 
 -- 1) 视图
 DROP VIEW IF EXISTS v_affected_knowledge_by_source_status;
@@ -42,8 +50,9 @@ DROP TABLE documents;
 DROP INDEX IF EXISTS sources_status_idx;
 ALTER TABLE sources DROP COLUMN status;
 
--- 6) 迁移记录：必须删除，否则回滚后无法重新应用 015（会误判"已执行"）
-DELETE FROM schema_migrations WHERE version = '015_research_pipeline.sql';
+-- 6) 迁移记录：必须删除，否则回滚后无法重新应用（会误判"已执行"）
+DELETE FROM schema_migrations
+ WHERE version IN ('015_research_pipeline.sql', '017_research_pipeline_hardening.sql');
 
 COMMIT;
 
@@ -53,6 +62,12 @@ COMMIT;
 -- 也不恢复 forbid_ai_auto_approval 触发器）。其余步骤相同。
 --
 -- BEGIN;
+--   DROP TRIGGER IF EXISTS documents_no_truncate ON documents;
+--   DROP TRIGGER IF EXISTS chunks_no_truncate ON chunks;
+--   DROP TRIGGER IF EXISTS extraction_runs_no_truncate ON extraction_runs;
+--   DROP TRIGGER IF EXISTS run_calls_no_truncate ON extraction_run_calls;
+--   DROP TRIGGER IF EXISTS evidence_no_truncate ON knowledge_evidence;
+--   DROP FUNCTION IF EXISTS forbid_truncate();
 --   DROP VIEW IF EXISTS v_affected_knowledge_by_source_status;
 --   DROP TRIGGER IF EXISTS extraction_runs_finalize ON extraction_runs;
 --   DROP FUNCTION IF EXISTS extraction_run_finalize_only();
@@ -63,6 +78,7 @@ COMMIT;
 --   DROP TABLE documents;
 --   DROP INDEX IF EXISTS sources_status_idx;
 --   ALTER TABLE sources DROP COLUMN status;
---   DELETE FROM schema_migrations WHERE version = '015_research_pipeline.sql';
+--   DELETE FROM schema_migrations
+--    WHERE version IN ('015_research_pipeline.sql','017_research_pipeline_hardening.sql');
 -- COMMIT;
 -- ============================================================================

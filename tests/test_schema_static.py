@@ -40,7 +40,19 @@ def test_migrations_are_numbered_and_ordered():
     numbers = [int(f[:3]) for f in files]
     assert numbers == sorted(numbers)
     assert len(set(numbers)) == len(numbers), "迁移编号重复"
-    assert numbers == list(range(1, len(numbers) + 1)), "迁移编号不连续"
+
+    # 允许编号缺口：某些编号按设计是"回滚工件"，放在 rollbacks/ 而不是 migrations/，
+    # 以免被迁移执行器自动应用（例如 016_rollback_015.sql）。
+    rollback_numbers = set()
+    rollbacks_dir = os.path.join(os.path.dirname(MIG), "rollbacks")
+    if os.path.isdir(rollbacks_dir):
+        for name in os.listdir(rollbacks_dir):
+            if name.endswith(".sql") and name[:3].isdigit():
+                rollback_numbers.add(int(name[:3]))
+
+    expected = [n for n in range(1, max(numbers) + 1) if n not in rollback_numbers]
+    assert numbers == expected, "迁移编号不连续（缺口：%r）" % (
+        sorted(set(expected) - set(numbers)),)
 
 
 def test_every_table_has_primary_key():

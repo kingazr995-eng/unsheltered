@@ -6,8 +6,9 @@
 >
 > 结论：**015 可在临时库原子执行；302 测试全过；持久库仍是 14 迁移 / 187 行 / `45bf5527…`。**
 >
-> **v1.1 修订（2026-12-03，响应代码复核 M1/M2/L1/L2/L3）**：见第 12 节。
-> 015 当前 checksum 为 `621a9bbe…`（修订前 `e98b0790…`）；因 015 从未在持久库执行，修订不产生漂移。
+> **v2（2026-12-03，按 P0 指令重组）**：015 恢复为已批准原版（checksum `e98b0790…`），
+> 复核修复拆成独立迁移 `017_research_pipeline_hardening.sql`；回滚工件为
+> `rollbacks/016_rollback_015.sql`。详见第 12 节。
 
 ---
 
@@ -17,11 +18,13 @@
 
 | 文件 | 说明 |
 |---|---|
-| `migrations/015_research_pipeline.sql` | 迁移本体（结构 §1—§7 + 触发器 §8—§12）；v1.1 含 M1/L1 修正 |
-| `rollbacks/015_rollback.sql` | **真实回滚工件**（不在 migrations/，不会被自动执行） |
-| `scripts/fingerprint.py` | 指纹算法固化（可独立复算 `45bf5527…`） |
-| `tests/test_migration_015.py` | 39 个用例（结构 / 审核 / 不可变 / 来源 / 迁移完整性 / M1 / L1） |
-| `tests/test_rollback_015.py` | 4 个用例（回滚工件可执行、可重应用、旧 bug 复现） |
+| `migrations/015_research_pipeline.sql` | 迁移本体（结构 + 触发器），**已批准原版**，checksum `e98b0790…` |
+| `migrations/017_research_pipeline_hardening.sql` | 加固迁移：M1 出生状态、TRUNCATE 守卫、L1 文案 |
+| `rollbacks/016_rollback_015.sql` | **真实回滚工件**（不在 migrations/，不会被自动执行；一次回滚 015+017） |
+| `scripts/dbfingerprint.py` | 指纹算法固化（可独立复算 `45bf5527…`） |
+| `tests/test_migration_015.py` | 35 个用例（结构 / 审核 / 不可变 / 来源 / 迁移完整性） |
+| `tests/test_migration_017.py` | 13 个用例（M1 / L1 / TRUNCATE 洞） |
+| `tests/test_rollback_016.py` | 4 个用例（回滚可执行、结构回到 31/87/37、checksum 链、可重应用） |
 
 ### 修改（2）
 
@@ -146,13 +149,13 @@
 
 ```
 [TEST] .venv/bin/python -m pytest -p no:cacheprovider -q
-       302 passed in 4.43s
+       311 passed in 4.89s
 ```
 
 | 项 | 数值 |
 |---|---|
-| 总数 | **302**（015 之前 259；015 相关新增 43） |
-| 通过 / 失败 / 跳过 | 302 / 0 / 0 |
+| 总数 | **311**（本轮新增 017 的 13 个、回滚测试改为 016） |
+| 通过 / 失败 / 跳过 | 311 / 0 / 0 |
 | 数据库用例 | 全部通过 `tests/dbtest.py` 的**守卫连接**（临时集群 + 拒绝持久库名） |
 
 **一处既有测试被更新**（已在第 1 节报备）：`test_phase2_schema.py::test_ai_knowledge_cannot_be_approved`
@@ -200,18 +203,24 @@
 
 ## 10. 回滚方案（**已有真实工件**）
 
-迁移执行器无 downgrade。回滚工件：`rollbacks/015_rollback.sql`
+迁移执行器无 downgrade。回滚工件：`rollbacks/016_rollback_015.sql`
 （放在 `rollbacks/`，执行器只扫 `migrations/`，因此**不会被自动执行**；须手工 `psql -f`）。
+它一次回滚 **015 + 017**：先拆 017 的 5 个 TRUNCATE 守卫，再恢复审核旧触发器，
+再按依赖逆序删表，最后删除两条迁移记录。
 
 ```sql
 -- 摘要（完整版见工件）
+DROP TRIGGER documents_no_truncate, chunks_no_truncate, extraction_runs_no_truncate,
+             run_calls_no_truncate, evidence_no_truncate;
+DROP FUNCTION forbid_truncate();
 DROP VIEW v_affected_knowledge_by_source_status;
 DROP TRIGGER knowledge_units_review_guard;  DROP FUNCTION guard_knowledge_review();
 CREATE TRIGGER knowledge_units_ai_approval_guard ... EXECUTE FUNCTION forbid_ai_auto_approval();
 DROP TRIGGER extraction_runs_finalize;      DROP FUNCTION extraction_run_finalize_only();
 DROP TABLE knowledge_evidence, extraction_run_calls, chunks, extraction_runs, documents;
 DROP INDEX sources_status_idx; ALTER TABLE sources DROP COLUMN status;
-DELETE FROM schema_migrations WHERE version='015_research_pipeline.sql';
+DELETE FROM schema_migrations
+ WHERE version IN ('015_research_pipeline.sql','017_research_pipeline_hardening.sql');
 ```
 
 原方案三处缺陷已修正：
@@ -264,14 +273,27 @@ ALTER TABLE sources DROP COLUMN status;
 
 | 编号 | 复核意见 | 处理 | 证据 |
 |---|---|---|---|
-| **M1** | AI 卡可绕开 `ai_extracted`：`provenance='ai'` 以 `draft` 插入后可合法走到 approved | **在 015 内加约束**（015 未部署，改它不产生漂移）：AI 只能以 `ai_extracted` 出生，其它出生状态一律拒绝；`human`/`imported` 不受影响 | `test_ai_cannot_be_born_as_draft`、`test_ai_cannot_be_born_as_rejected`、`test_human_and_imported_may_be_born_as_draft`；docs/19 §8.3.1 |
-| **M2** | 回滚只有文档方案、无工件；且漏删两函数、会恢复旧 bug | 落盘 `rollbacks/015_rollback.sql`；显式 DROP 两个函数；删除 `schema_migrations` 记录以便重应用；顶部警告 + 变体 B；用测试真跑 | `tests/test_rollback_015.py` 4 个用例全过；`test_rollback_reintroduces_old_guard_bug` 证明代价 |
-| **L1** | 运行中计数更新被拒，且报错文案错（"不允许把终态改回 running"） | 新增分支：状态仍为 running 且计数变化 → 专用文案；终态修改统一为"已是终态…不允许再修改或改回 running"；收尾仍可一次性写计数 | `test_running_run_cannot_update_incrementally`（断言消息含"增量更新计数"且**不含**"终态"） |
-| **L2** | 指纹算法无记录、无法复算 | 固化 `scripts/fingerprint.py`（只读），算法与历史一致：`sha256(json{counts,dbs,mig})` 前 32 位 | 实测输出 `45bf552707f0bac6e249faa92ab41450`，与历史完全一致 |
+| **M1** | AI 卡可绕开 `ai_extracted`：`provenance='ai'` 以 `draft` 插入后可合法走到 approved | **独立迁移 017**：AI 只能以 `ai_extracted` 出生，`human`/`imported` 不受影响。015 保持批准原样不变 | `tests/test_migration_017.py` 的 M1 用例；docs/19 §8.3.1 |
+| **M2** | 回滚只有文档方案、无工件；且漏删两函数、会恢复旧 bug | 落盘 `rollbacks/016_rollback_015.sql`；显式 DROP `guard_knowledge_review`、`extraction_run_finalize_only`、`forbid_truncate`；删除迁移记录以便重应用；顶部警告 + 变体 B | `tests/test_rollback_016.py` 4 个用例：结构回到 **31/87/37**、checksum 链完整、可重应用、旧 bug 复现 |
+| **L1** | 运行中计数更新被拒，且报错文案错 | **017** 重写 `extraction_run_finalize_only`：终态修改如实描述为"批次只能由 running 一次性推进到终态"；运行中改计数用专用文案 | `test_running_run_counter_update_uses_dedicated_message`、`test_terminal_run_message_describes_the_rule` |
+| **TRUNCATE** | 行级守卫对 TRUNCATE 无效，`CASCADE` 可清空整链 | **017** 新增 `forbid_truncate()` + 5 个 `BEFORE TRUNCATE FOR EACH STATEMENT` 守卫 | `test_truncate_is_blocked`（5 表参数化）、`test_truncate_cascade_cannot_clear_the_chain` |
+| **L2** | 指纹算法无记录、无法复算 | 固化 `scripts/dbfingerprint.py`（只读），算法与历史一致：`sha256(json{counts,dbs,mig})` 前 32 位 | 实测输出 `45bf552707f0bac6e249faa92ab41450`，与历史完全一致 |
 | **L3** | `chunks.page_start NOT NULL` 与 locator 的时间戳格式矛盾 | 本期只做 PDF，**不阻塞**；已在 SQL 头部注释与 docs/19 §17 记录为未来迁移项（放宽 page_start 或加 time 列） | `migrations/015` 头部 v1.1 注释；docs/19 风险 #9 |
 
-**修正后的 015 checksum**：`621a9bbe116c95e976ce6bb7ec8f89f317cfb436a53125fe1d8880481a9857ec`
+**checksum**：015 已恢复为批准原版 `e98b0790a649ade4fb5cff9664445f41af8297b67f95e9a2d77cff6c9defd2db`；
+017 为新增迁移。**015 本身不再改动。**
 
-**为什么改 015 而不是新建 016**：015 从未在持久库执行，改它不会造成任何已部署环境的校验漂移；
-若另起 016，会让"回滚到 014"变成"回滚两个迁移"，反而更难审。如果你要求独立迁移文件，
-我可以拆成 016 并把 M1/L1 从 015 移除。
+**对象统计口径**（实测，001—017 全部应用后）：
+
+| 对象 | 014 后 | 015 后 | **017 后** |
+|---|---|---|---|
+| 表 | 31 | 36 | **36** |
+| 索引 | 87 | 109 | **109** |
+| 触发器 | 37 | 47 | **52**（+5 个 TRUNCATE 守卫） |
+| CHECK | 116 | 159 | **159** |
+| 迁移数 | 14 | 15 | **16** |
+
+017 不新增表、不新增列；它 **替换 2 个函数**（`guard_knowledge_review`、
+`extraction_run_finalize_only`）、**新增 1 个函数**（`forbid_truncate`）与 **5 个语句级触发器**。
+§3 的"设计估算 vs 实测"对比仅针对 015；设计估算只数显式对象，实测含列级匿名 CHECK 与隐式索引——
+**引用时以实测列为准**。

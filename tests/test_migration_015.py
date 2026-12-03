@@ -176,21 +176,6 @@ def test_run_finalize_once(conn):
           (rid,), "已是终态")
 
 
-def test_running_run_cannot_update_counters_incrementally(conn):
-    """L1：计数只在收尾时一次性写入；运行中更新必须给出正确的拒绝原因。"""
-    sid = make_source(conn)
-    did = make_document(conn, sid)
-    rid = make_run(conn, did)
-    message = fails(conn, "UPDATE extraction_runs SET candidates_emitted=1 WHERE id=%s",
-                    (rid,), "增量更新计数")
-    assert "终态" not in message, "运行中更新被误报成终态回退：%s" % message
-    assert "设计取舍" in message
-    # 收尾时一次性写入是允许的
-    ok(conn, """UPDATE extraction_runs SET status='succeeded', candidates_emitted=3,
-                candidates_kept=2, calls_total=1, calls_succeeded=1, finished_at=now()
-                WHERE id=%s""", (rid,))
-
-
 def test_run_linked_to_many_calls(conn):
     sid = make_source(conn)
     did = make_document(conn, sid)
@@ -271,33 +256,6 @@ def test_ai_cannot_be_created_approved(conn):
                    reviewed_by, reviewed_at)
                    VALUES ('fact','x',%s,'p.1','academic_book','long_term','single_source',
                    'ai','approved','someone',now())""", (sid,), "AI 生成的知识")
-
-
-def test_ai_cannot_be_born_as_draft(conn):
-    """M1：AI 卡不能以 draft 出生，否则可绕开 ai_extracted 走 draft→reviewed→approved。"""
-    sid = make_source(conn)
-    fails(conn, """INSERT INTO knowledge_units (kind, statement, source_id, locator,
-                   source_quality, freshness, evidence_status, provenance, review_state)
-                   VALUES ('fact','x',%s,'p.1','academic_book','long_term','single_source',
-                   'ai','draft')""", (sid,), "必须以 ai_extracted 状态创建")
-
-
-def test_ai_cannot_be_born_as_rejected(conn):
-    sid = make_source(conn)
-    fails(conn, """INSERT INTO knowledge_units (kind, statement, source_id, locator,
-                   source_quality, freshness, evidence_status, provenance, review_state)
-                   VALUES ('fact','x',%s,'p.1','academic_book','long_term','single_source',
-                   'ai','rejected')""", (sid,), "必须以 ai_extracted 状态创建")
-
-
-def test_human_and_imported_may_be_born_as_draft(conn):
-    """约束只针对 provenance='ai'，不能误伤人工起草与导入。"""
-    sid = make_source(conn)
-    for prov in ("human", "imported"):
-        ok(conn, """INSERT INTO knowledge_units (kind, statement, source_id, locator,
-                   source_quality, freshness, evidence_status, provenance, review_state)
-                   VALUES ('fact','x',%s,'p.1','academic_book','long_term','single_source',
-                   %s,'draft')""", (sid, prov))
 
 
 def test_human_can_approve_ai_candidate(conn):

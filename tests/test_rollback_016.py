@@ -1,4 +1,4 @@
-"""回滚脚本（rollbacks/015_rollback.sql）的可执行性验证。
+"""回滚脚本（rollbacks/016_rollback_015.sql）的可执行性验证。
 
 M2 复核意见：之前的"回滚方案"只是文档里的方案，仓库里没有工件。
 本测试在**独立临时数据库**里真的执行那个工件，验证它能把 015 干净地撤掉，
@@ -16,7 +16,7 @@ import pytest
 from unsheltered import migrations
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ROLLBACK = os.path.join(ROOT, "rollbacks", "015_rollback.sql")
+ROLLBACK = os.path.join(ROOT, "rollbacks", "016_rollback_015.sql")
 
 
 def split_statements(sql: str):
@@ -59,7 +59,7 @@ def rollback_db(pg_env):
 def test_rollback_artifact_exists_and_is_not_a_migration():
     assert os.path.exists(ROLLBACK), "回滚工件不存在：%s" % ROLLBACK
     migration_files = sorted(f for f in os.listdir(migrations.MIGRATIONS_DIR) if f.endswith(".sql"))
-    assert "015_rollback.sql" not in migration_files
+    assert "016_rollback_015.sql" not in migration_files
     assert not any(f.startswith("015_rollback") for f in migration_files), \
         "回滚脚本不能放在 migrations/，否则会被自动执行"
     assert migrations.MIGRATIONS_DIR.rstrip("/").endswith("migrations")
@@ -85,9 +85,30 @@ def test_rollback_restores_014_schema(rollback_db):
     # 旧触发器恢复，新触发器消失
     assert conn.execute("""SELECT count(*) FROM pg_trigger WHERE tgname='knowledge_units_ai_approval_guard'""").fetchone()[0] == 1
     assert conn.execute("""SELECT count(*) FROM pg_trigger WHERE tgname='knowledge_units_review_guard'""").fetchone()[0] == 0
-    # 迁移记录被删除
+    # 迁移记录被删除（015 与 017 都要删，否则无法重应用）
     assert conn.execute("""SELECT count(*) FROM schema_migrations
-                           WHERE version='015_research_pipeline.sql'""").fetchone()[0] == 0
+                           WHERE version IN ('015_research_pipeline.sql',
+                                             '017_research_pipeline_hardening.sql')""").fetchone()[0] == 0
+
+    # 结构必须回到 014 的规模：31 表 / 87 索引 / 37 触发器
+    counts = {
+        "tables": conn.execute("""SELECT count(*) FROM information_schema.tables
+            WHERE table_schema='public' AND table_type='BASE TABLE'""").fetchone()[0],
+        "indexes": conn.execute("SELECT count(*) FROM pg_indexes WHERE schemaname='public'").fetchone()[0],
+        "triggers": conn.execute("""SELECT count(*) FROM pg_trigger t
+            JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND NOT t.tgisinternal""").fetchone()[0],
+    }
+    assert counts == {"tables": 31, "indexes": 87, "triggers": 37}, counts
+
+    # checksum 链完整：剩余 14 个迁移与文件逐条一致
+    import hashlib
+
+    rows = conn.execute("SELECT version, checksum FROM schema_migrations ORDER BY version").fetchall()
+    assert len(rows) == 14
+    for version, checksum in rows:
+        with open(os.path.join(migrations.MIGRATIONS_DIR, version), "rb") as fh:
+            assert hashlib.sha256(fh.read()).hexdigest() == checksum, version
 
 
 def test_rollback_reintroduces_old_guard_bug(rollback_db):
@@ -116,5 +137,5 @@ def test_migration_can_be_reapplied_after_rollback(rollback_db):
     conn, other = rollback_db
     run_rollback(conn)
     applied = migrations.apply_all(other, verbose=False)
-    assert applied == ["015_research_pipeline.sql"]
+    assert applied == ["015_research_pipeline.sql", "017_research_pipeline_hardening.sql"]
     assert conn.execute("SELECT to_regclass('public.documents')").fetchone()[0] is not None

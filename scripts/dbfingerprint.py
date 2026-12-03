@@ -18,9 +18,9 @@
     - 完整指纹（64 位）：便于精确比对
 
 用法：
-    python scripts/fingerprint.py                    # 读 POSTGRES_* 环境变量
-    python scripts/fingerprint.py --dsn "host=... "  # 显式指定
-    python scripts/fingerprint.py --json             # 输出机器可读结果
+    python scripts/dbfingerprint.py                    # 读 POSTGRES_* 环境变量
+    python scripts/dbfingerprint.py --dsn "host=... "  # 显式指定
+    python scripts/dbfingerprint.py --json             # 输出机器可读结果
 
 安全：只执行 SELECT / count(*) / information_schema 查询，不做任何写入。
 """
