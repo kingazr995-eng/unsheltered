@@ -53,11 +53,13 @@ def test_shipped_config_forbids_global_thinking_default():
             assert "thinking" not in spec.default_params
 
 
-def test_env_example_uses_current_model_name():
+def test_env_example_points_at_the_authoritative_config():
+    """模型选择不再由 .env 决定，样例里必须写明这一点。"""
     path = os.path.join(ROOT, ".env.example")
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
-    assert "DEEPSEEK_MODEL=deepseek-flash" in text
+    assert "config/models.yaml" in text
+    assert "UNSHELTERED_MODEL=" in text
     assert "deepseek-chat" not in text
 
 
@@ -243,3 +245,93 @@ def test_duplicate_and_conflicting_dates_are_rejected(tmp_path):
     with pytest.raises(modelconfig.ModelConfigError) as exc:
         modelconfig.load_holidays(path2)
     assert "既放假又上班" in str(exc.value)
+
+
+# ---------------------------------------------------------------- 模型选择：权威来源与覆盖
+
+def test_active_model_comes_from_config():
+    cfg = modelconfig.load_models_config(MODELS_YAML)
+    active = cfg.resolve_active(env={})
+    assert active.provider == "deepseek"
+    assert active.model == "deepseek-flash"
+    assert active.source == "config"
+
+
+def _two_model_config(tmp_path):
+    """在临时配置里声明第二个模型，用于验证覆盖逻辑。"""
+    with open(MODELS_YAML, encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    data["providers"]["deepseek"]["models"]["deepseek-flash-lite"] = {
+        "context_limit": 128000, "max_output": 4096,
+        "supports_json": True, "default_params": {"max_tokens": 2048},
+    }
+    path = os.path.join(tmp_path, "models-two.yaml")
+    with open(path, "w", encoding="utf-8") as fh:
+        yaml.safe_dump(data, fh, allow_unicode=True)
+    return path
+
+
+def test_env_can_select_a_declared_model(tmp_path):
+    cfg = modelconfig.load_models_config(_two_model_config(tmp_path))
+    active = cfg.resolve_active(env={"UNSHELTERED_MODEL": "deepseek-flash-lite"})
+    assert active.model == "deepseek-flash-lite"
+    assert active.source == "env:UNSHELTERED_MODEL"
+
+
+def test_env_cannot_invent_a_model(tmp_path):
+    """覆盖只能选中已声明的模型；写错必须报错，不能静默回退。"""
+    cfg = modelconfig.load_models_config(_two_model_config(tmp_path))
+    with pytest.raises(modelconfig.ModelConfigError) as exc:
+        cfg.resolve_active(env={"UNSHELTERED_MODEL": "gpt-5"})
+    message = str(exc.value)
+    assert "gpt-5" in message
+    assert "deepseek-flash" in message, "报错必须列出可用模型"
+
+
+def test_env_with_empty_value_falls_back_to_config():
+    cfg = modelconfig.load_models_config(MODELS_YAML)
+    assert cfg.resolve_active(env={"UNSHELTERED_MODEL": "   "}).model == "deepseek-flash"
+
+
+def test_deprecated_deepseek_model_env_raises():
+    """死变量的处理：报错而不是静默忽略（旧行为就是静默无效）。"""
+    cfg = modelconfig.load_models_config(MODELS_YAML)
+    with pytest.raises(modelconfig.ModelConfigError) as exc:
+        cfg.resolve_active(env={"DEEPSEEK_MODEL": "deepseek-flash"})
+    message = str(exc.value)
+    assert "DEEPSEEK_MODEL" in message
+    assert "UNSHELTERED_MODEL" in message
+
+
+def test_missing_active_section_is_rejected(tmp_path):
+    def mutate(data):
+        data.pop("active")
+
+    with pytest.raises(modelconfig.ModelConfigError) as exc:
+        modelconfig.load_models_config(_write(tmp_path, mutate))
+    assert "active" in str(exc.value)
+
+
+def test_active_pointing_at_undeclared_model_is_rejected(tmp_path):
+    def mutate(data):
+        data["active"]["model"] = "not-declared"
+
+    with pytest.raises(modelconfig.ModelConfigError) as exc:
+        modelconfig.load_models_config(_write(tmp_path, mutate))
+    assert "active.model" in str(exc.value)
+
+
+def test_active_pointing_at_unknown_provider_is_rejected(tmp_path):
+    def mutate(data):
+        data["active"]["provider"] = "openai"
+
+    with pytest.raises(modelconfig.ModelConfigError) as exc:
+        modelconfig.load_models_config(_write(tmp_path, mutate))
+    assert "active.provider" in str(exc.value)
+
+
+def test_env_example_no_longer_declares_the_dead_variable():
+    with open(os.path.join(ROOT, ".env.example"), encoding="utf-8") as fh:
+        text = fh.read()
+    assert "DEEPSEEK_MODEL=" not in text, "死变量必须从样例中移除"
+    assert "UNSHELTERED_MODEL=" in text

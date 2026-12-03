@@ -105,11 +105,56 @@ class PricingConfig:
 
 
 @dataclass(frozen=True)
+class ActiveModel:
+    provider: str
+    model: str
+    source: str = "config"          # "config" | "env:UNSHELTERED_MODEL"
+    deprecated_env: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class AppConfig:
     providers: Dict[str, ProviderConfig]
     budget: BudgetConfig
     pricing: PricingConfig
+    active: ActiveModel
     source_path: str = field(default="")
+
+    def resolve_active(self, env: Optional[Dict[str, str]] = None) -> ActiveModel:
+        """返回最终生效的模型。
+
+        规则（唯一权威来源 + 有限覆盖）：
+        - 权威：config/models.yaml 的 active 段；
+        - 覆盖：UNSHELTERED_MODEL（可选 UNSHELTERED_MODEL_PROVIDER）只能**选中已声明的模型**；
+        - 任何无法解析的情况都抛错，不回退到别的模型；
+        - active.deprecated_env 里列出的弃用变量，出现即报错（它们曾经是静默无效的死变量）。
+        """
+        source = os.environ if env is None else env
+
+        for name in self.active.deprecated_env:
+            if source.get(name, "").strip():
+                raise ModelConfigError(
+                    "%s 已弃用且不再生效（旧值 %r）：它曾经看似能改模型，其实是空转。"
+                    "模型由 config/models.yaml 的 active 段决定；临时覆盖请用 UNSHELTERED_MODEL。"
+                    % (name, source.get(name))
+                )
+
+        provider = source.get("UNSHELTERED_MODEL_PROVIDER", "").strip() or self.active.provider
+        model = source.get("UNSHELTERED_MODEL", "").strip()
+        if not model:
+            return ActiveModel(provider=provider, model=self.active.model,
+                               source=("env:UNSHELTERED_MODEL_PROVIDER"
+                                       if provider != self.active.provider else "config"),
+                               deprecated_env=self.active.deprecated_env)
+
+        if model not in self.provider(provider).models:
+            raise ModelConfigError(
+                "UNSHELTERED_MODEL=%r 不是已声明的模型（供应商 %s 下可用：%s）。"
+                "环境变量只能选择已声明的模型，不能创造新模型名。"
+                % (model, provider, ",".join(sorted(self.provider(provider).models)))
+            )
+        return ActiveModel(provider=provider, model=model, source="env:UNSHELTERED_MODEL",
+                           deprecated_env=self.active.deprecated_env)
 
     def provider(self, name: str) -> ProviderConfig:
         if name not in self.providers:
@@ -304,6 +349,25 @@ def _parse_pricing(data: Dict[str, Any]) -> PricingConfig:
     )
 
 
+def _parse_active(data: Dict[str, Any], providers: Dict[str, ProviderConfig]) -> ActiveModel:
+    raw = _require(data, "active", "配置")
+    if not isinstance(raw, dict):
+        raise ModelConfigError("active 必须是映射（provider / model）")
+    provider = str(_require(raw, "provider", "active")).strip()
+    model = str(_require(raw, "model", "active")).strip()
+    deprecated = raw.get("deprecated_env", []) or []
+    if not isinstance(deprecated, list) or any(not ENV_NAME_RE.match(str(x)) for x in deprecated):
+        raise ModelConfigError("active.deprecated_env 必须是环境变量名数组")
+    if provider not in providers:
+        raise ModelConfigError("active.provider 指向未配置的供应商：%s" % provider)
+    if model not in providers[provider].models:
+        raise ModelConfigError(
+            "active.model %r 未在 providers.%s.models 中声明（已声明：%s）"
+            % (model, provider, ",".join(sorted(providers[provider].models))))
+    return ActiveModel(provider=provider, model=model, source="config",
+                       deprecated_env=tuple(str(x) for x in deprecated))
+
+
 def load_models_config(path: str = "config/models.yaml") -> AppConfig:
     if not os.path.exists(path):
         raise ModelConfigError("找不到配置文件：%s" % path)
@@ -324,6 +388,7 @@ def load_models_config(path: str = "config/models.yaml") -> AppConfig:
         providers=providers,
         budget=_parse_budget(_require(raw, "budget", "配置")),
         pricing=_parse_pricing(_require(raw, "pricing", "配置")),
+        active=_parse_active(raw, providers),
         source_path=path,
     )
 

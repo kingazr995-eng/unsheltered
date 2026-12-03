@@ -41,6 +41,11 @@ def cmd_config(_args) -> int:
              next(iter(cfg.providers.values())).timeouts.total_s,
              next(iter(cfg.providers.values())).limits.max_concurrency,
              next(iter(cfg.providers.values())).limits.qps))
+    try:
+        active = cfg.resolve_active()
+        print("  生效模型 %s / %s（来源：%s）" % (active.provider, active.model, active.source))
+    except ModelConfigError as exc:
+        print("  生效模型：解析失败 — %s" % exc)
     print("  预算 日 %.2f / 月 %.2f，超限 %s"
           % (cfg.budget.daily_usd, cfg.budget.monthly_usd, cfg.budget.on_exceed))
     return 0

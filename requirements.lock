@@ -1,0 +1,5 @@
+# 运行期锁定：精确版本，由 pip freeze 生成（2026-12-03 实测环境）
+# 用 pip install -r requirements.lock 安装；不要手工改版本号
+PyYAML==6.0.3
+psycopg-binary==3.2.13
+psycopg==3.2.13

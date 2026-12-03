@@ -5,6 +5,15 @@
 # 2. 业务代码里不允许出现模型名 —— 模型名只能出现在本文件、迁移的种子数据、测试里。
 # 3. 价格不写在这里，价格进数据库（model_prices），因为要带版本和生效期。
 
+# 唯一权威来源：本文件的 active 段决定"默认用哪个供应商的哪个模型"。
+# 环境变量只能**选择已在此处声明过的模型**，不能凭空创造模型名。
+active:
+  provider: deepseek
+  model: deepseek-flash
+  # 已弃用的环境变量：出现即报错（它们曾经静默无效，是最难查的一类问题）
+  deprecated_env:
+    - DEEPSEEK_MODEL
+
 providers:
   deepseek:
     protocol: openai_chat
