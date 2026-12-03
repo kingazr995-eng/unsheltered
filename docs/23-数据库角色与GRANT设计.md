@@ -171,6 +171,6 @@ CREATE POLICY ai_can_only_see_candidates ON knowledge_units
 ## 8. 与迁移编号的同步（2026-12-03）
 
 当前迁移序列：001—015、017（`migrations/`，16 个文件）；016 是手工回滚脚本，位于
-`maintenance/rollback/016_rollback_015.sql`，**不属于迁移序列**。
+`maintenance/rollback/016_rollback_015.sql`，**不属于迁移序列**（回滚/恢复规程见 `docs/27`）。
 本文件角色设计若落地，建议作为独立迁移（下一可用编号 018 或 019）。
 TRUNCATE 守卫现状：20 张表（见 docs/22 §3.3）；角色隔离落地后应同步复核这些守卫的授权范围。

@@ -744,7 +744,7 @@ GRANT UPDATE (review_state, reviewed_by, reviewed_at) ON knowledge_units TO unsh
 | 现有数据 | 无 documents/chunks/…，无需回填 |
 | 迁移顺序 | 依赖 003 / 007 / 011 |
 
-**回滚**（只能前向，`016_rollback_015.sql`）：
+**回滚**（只能前向，`016_rollback_015.sql`；完整操作规程见 `docs/27-回滚恢复操作规程.md`）：
 
 ```sql
 DROP VIEW IF EXISTS v_affected_knowledge_by_source_status;
