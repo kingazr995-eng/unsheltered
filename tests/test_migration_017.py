@@ -169,6 +169,8 @@ def test_terminal_run_message_describes_the_rule(conn):
     "sources", "knowledge_units", "conclusions", "conclusion_revisions",
     "model_calls", "model_attempts", "provider_usage", "audit_log",
     "prompt_versions", "validated_outputs", "raw_response_access_log", "budget_reservations",
+    # 业务表：只拦 TRUNCATE，不改原有 DELETE 规则
+    "selections", "research_reports", "scripts",
 ])
 def test_truncate_is_blocked(conn, table):
     """带 CASCADE 才能越过 PG 自身的 FK 检查，从而真正触发我们的守卫。"""
@@ -177,6 +179,17 @@ def test_truncate_is_blocked(conn, table):
     fails(conn, "TRUNCATE TABLE %s CASCADE" % table, (), "禁止 TRUNCATE")
     after = ok(conn, "SELECT count(*) FROM %s" % table).fetchone()[0]
     assert after == before, "被拒绝的 TRUNCATE 不得删除数据（%s: %s → %s）" % (table, before, after)
+
+
+def test_cascade_through_unguarded_parent_is_blocked(conn):
+    """无守卫的父表被 TRUNCATE CASCADE 时，受保护子表的守卫必须拦住整条级联。"""
+    seed_chain(conn)
+    before_providers = ok(conn, "SELECT count(*) FROM model_providers").fetchone()[0]
+    # model_providers 没有守卫，但它 CASCADE 到 model_calls（有守卫）
+    fails(conn, "TRUNCATE TABLE model_providers CASCADE", (), "禁止 TRUNCATE")
+    assert ok(conn, "SELECT count(*) FROM model_providers").fetchone()[0] == before_providers
+    # hypotheses 无守卫，CASCADE 到 conclusions（有守卫）
+    fails(conn, "TRUNCATE TABLE hypotheses CASCADE", (), "禁止 TRUNCATE")
 
 
 def test_truncate_cascade_cannot_clear_the_chain(conn):

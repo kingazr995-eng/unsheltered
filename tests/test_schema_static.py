@@ -41,10 +41,10 @@ def test_migrations_are_numbered_and_ordered():
     assert numbers == sorted(numbers)
     assert len(set(numbers)) == len(numbers), "迁移编号重复"
 
-    # 允许编号缺口：某些编号按设计是"回滚工件"，放在 rollbacks/ 而不是 migrations/，
-    # 以免被迁移执行器自动应用（例如 016_rollback_015.sql）。
+    # 允许编号缺口：某些编号按设计是"手工回滚脚本"，放在 maintenance/rollback/ 而不是
+    # migrations/，以免被迁移执行器扫描/执行/登记（例如 016_rollback_015.sql）。
     rollback_numbers = set()
-    rollbacks_dir = os.path.join(os.path.dirname(MIG), "rollbacks")
+    rollbacks_dir = os.path.join(os.path.dirname(MIG), "maintenance", "rollback")
     if os.path.isdir(rollbacks_dir):
         for name in os.listdir(rollbacks_dir):
             if name.endswith(".sql") and name[:3].isdigit():

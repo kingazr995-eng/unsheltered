@@ -150,3 +150,12 @@ CREATE TRIGGER raw_response_access_log_no_truncate
     BEFORE TRUNCATE ON raw_response_access_log FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
 CREATE TRIGGER budget_reservations_no_truncate
     BEFORE TRUNCATE ON budget_reservations FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+
+-- 三张业务表：此前按"不加 DELETE 类保护"的约定保留原样，但复核要求补 TRUNCATE 守卫——
+-- 只拦整表清空，不改变任何原有 DELETE 规则。
+CREATE TRIGGER selections_no_truncate
+    BEFORE TRUNCATE ON selections FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER research_reports_no_truncate
+    BEFORE TRUNCATE ON research_reports FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER scripts_no_truncate
+    BEFORE TRUNCATE ON scripts FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();

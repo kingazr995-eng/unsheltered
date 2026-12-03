@@ -19,12 +19,12 @@
 | 文件 | 说明 |
 |---|---|
 | `migrations/015_research_pipeline.sql` | 迁移本体（结构 + 触发器），**已批准原版**，checksum `e98b0790…` |
-| `migrations/016_rollback_015.sql` | **回滚迁移**：默认 no-op（防正常 migrate 删掉 015），`unsheltered.rollback_015=on` 时撤销 015+017 |
-| `migrations/017_review_guard_fixes.sql` | 修复迁移：M1 出生状态、17 张表的 TRUNCATE 守卫、L1 文案 |
+| `maintenance/rollback/016_rollback_015.sql` | **手工回滚脚本**（不在迁移序列：普通 migrate 不扫描/执行/登记；回滚动作写 audit_log） |
+| `migrations/017_review_guard_fixes.sql` | 修复迁移：M1 出生状态、**20 张表**的 TRUNCATE 守卫、L1 文案 |
 | `scripts/dbfingerprint.py` | 指纹算法固化（可独立复算 `45bf5527…`） |
 | `tests/test_migration_015.py` | 35 个用例（结构 / 审核 / 不可变 / 来源 / 迁移完整性） |
-| `tests/test_migration_017.py` | 25 个用例（M1 / L1 / 17 张表的 TRUNCATE 守卫） |
-| `tests/test_rollback_016.py` | 4 个用例（回滚可执行、结构回到 31/87/37、checksum 链、可重应用） |
+| `tests/test_migration_017.py` | 29 个用例（M1 / L1 / 20 表 TRUNCATE / 级联绕过） |
+| `tests/test_rollback_016.py` | 5 个用例（不在扫描路径、普通 migrate 跳过、手工回滚、有数据中止、015 checksum 不变） |
 
 ### 修改（2）
 
@@ -149,13 +149,13 @@
 
 ```
 [TEST] .venv/bin/python -m pytest -p no:cacheprovider -q
-       323 passed in 4.95s
+       328 passed in 5.24s
 ```
 
 | 项 | 数值 |
 |---|---|
-| 总数 | **323** |
-| 通过 / 失败 / 跳过 | 323 / 0 / 0 |
+| 总数 | **328** |
+| 通过 / 失败 / 跳过 | 328 / 0 / 0 |
 | 数据库用例 | 全部通过 `tests/dbtest.py` 的**守卫连接**（临时集群 + 拒绝持久库名） |
 
 **一处既有测试被更新**（已在第 1 节报备）：`test_phase2_schema.py::test_ai_knowledge_cannot_be_approved`
@@ -203,16 +203,16 @@
 
 ## 10. 回滚方案（**已有真实工件**）
 
-迁移执行器无 downgrade。回滚工件：`migrations/016_rollback_015.sql`。
+迁移执行器无 downgrade。回滚工件：`maintenance/rollback/016_rollback_015.sql`。
 
-它是**回滚迁移**，默认 no-op——否则正常 `migrate` 会把刚建好的 015 结构立刻删掉。
-真正回滚时用 GUC 开关：
+它**不是迁移**：不在 `migrations/` 目录，普通 `migrate` 不扫描、不执行、不登记它
+（否则会把刚建好的 015 结构立刻删掉）。手工执行：
 
 ```
-PGOPTIONS='-c unsheltered.rollback_015=on' psql "$DSN" -f migrations/016_rollback_015.sql
+psql "$DSN" -f maintenance/rollback/016_rollback_015.sql
 ```
 
-它一次撤销 **015 + 017**：`DROP FUNCTION forbid_truncate() CASCADE`（连带 17 个 TRUNCATE 守卫）
+它一次撤销 **015 + 017**：`DROP FUNCTION forbid_truncate() CASCADE`（连带 20 个 TRUNCATE 守卫）
 → 删视图 → 删审核新触发器/新函数并恢复旧触发器 → 删批次终态触发器/函数 → 依赖逆序删 5 张表
 → 删索引与 `sources.status`。脚本自带前置校验：**有业务数据即中止**。
 
@@ -227,8 +227,10 @@ CREATE TRIGGER knowledge_units_ai_approval_guard ... EXECUTE FUNCTION forbid_ai_
 DROP TRIGGER extraction_runs_finalize;      DROP FUNCTION extraction_run_finalize_only();
 DROP TABLE knowledge_evidence, extraction_run_calls, chunks, extraction_runs, documents;
 DROP INDEX sources_status_idx; ALTER TABLE sources DROP COLUMN status;
-DELETE FROM schema_migrations
- WHERE version IN ('015_research_pipeline.sql','017_review_guard_fixes.sql');
+-- 注意：不删除、不伪造 schema_migrations 记录（迁移历史只增不改）
+INSERT INTO audit_log (actor, action, entity, detail)
+VALUES ('migration-admin','rollback_015','schema_migrations',
+        jsonb_build_object('script','maintenance/rollback/016_rollback_015.sql'));
 ```
 
 原方案三处缺陷已修正：
@@ -297,11 +299,11 @@ ALTER TABLE sources DROP COLUMN status;
 |---|---|---|---|
 | 表 | 31 | 36 | **36** |
 | 索引 | 87 | 109 | **109** |
-| 触发器 | 37 | 47 | **64**（+17 个 TRUNCATE 守卫） |
+| 触发器 | 37 | 47 | **67**（+20 个 TRUNCATE 守卫） |
 | CHECK | 116 | 159 | **159** |
 | 迁移数 | 14 | 15 | **16** |
 
 017 不新增表、不新增列；它 **替换 2 个函数**（`guard_knowledge_review`、
-`extraction_run_finalize_only`）、**新增 1 个函数**（`forbid_truncate`）与 **17 个语句级触发器**。
+`extraction_run_finalize_only`）、**新增 1 个函数**（`forbid_truncate`）与 **20 个语句级触发器**。
 §3 的"设计估算 vs 实测"对比仅针对 015；设计估算只数显式对象，实测含列级匿名 CHECK 与隐式索引——
 **引用时以实测列为准**。
