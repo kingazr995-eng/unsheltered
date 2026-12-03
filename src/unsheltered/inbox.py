@@ -31,12 +31,19 @@ import json
 import os
 import uuid
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+import psycopg
 
 from . import vocab
 
 CHUNK = 1024 * 1024          # 1 MiB
 BLOB_MODE = 0o444            # 写入后只读
+
+# metadata 中的应用层约定 key（精确拼写，见 docs/30-INBOX元数据规范.md；
+# 数据库无法约束 JSONB 的拼写，只能靠常量 + 规范 + 测试）
+LANGUAGE_STATUS = {"declared", "unknown", "not_applicable"}
+AUTHORS_STATUS = {"declared", "unknown", "none"}
 
 # 扩展名 → documents.kind（015 的 CHECK 只允许 pdf/epub/ocr/manual）
 _EXT_TO_DOC_KIND = {
@@ -89,7 +96,7 @@ class SourceMeta:
     year: Optional[int] = None
     publisher: Optional[str] = None
     edition: Optional[str] = None
-    language: str = "zh"
+    language: Optional[str] = None
     page_count: Optional[int] = None
     duration_seconds: Optional[int] = None
     isbn: Optional[str] = None
@@ -109,8 +116,9 @@ def validate_meta(meta: SourceMeta) -> SourceMeta:
         problems.append("title 不能为空")
     if meta.access not in vocab.ACCESS_LEVEL:
         problems.append("access=%r 不在 %s" % (meta.access, sorted(vocab.ACCESS_LEVEL)))
-    if meta.language not in ("zh", "en", "bo", "other"):
-        problems.append("language=%r 只允许 zh/en/bo/other" % meta.language)
+    if meta.language is not None and meta.language not in ("zh", "en", "bo", "other"):
+        problems.append("language=%r 只允许 zh/en/bo/other（未知请不传，落库为 other + language_status=unknown）"
+                        % meta.language)
     if meta.year is not None and not (-3000 <= meta.year <= 2200):
         problems.append("year=%r 超出 -3000..2200" % meta.year)
 
@@ -222,6 +230,49 @@ def _find_duplicate_file(conn, digest: str):
         "SELECT id, source_id FROM documents WHERE file_sha256 = %s LIMIT 1", (digest,)).fetchone()
 
 
+def _discard_orphan_blob(conn, digest: str, blob: Optional[str], created_blob: bool) -> None:
+    """删除"本次新建且无任何 document 引用"的 blob。
+
+    宁可留下孤儿文件，也不删正在被引用的内容——所以先查引用计数。
+    """
+    if not created_blob or not blob or not os.path.exists(blob):
+        return
+    try:
+        refs = conn.execute(
+            "SELECT count(*) FROM documents WHERE file_sha256 = %s", (digest,)).fetchone()[0]
+    except Exception:  # noqa: BLE001 - 无法确认引用时保守不删
+        return
+    if refs:
+        return
+    try:
+        os.chmod(blob, 0o644)
+        os.unlink(blob)
+    except OSError:
+        pass
+
+
+def find_orphan_blobs(conn, storage_root: str) -> List[str]:
+    """列出"存储里有、数据库里没有任何 document 引用"的 blob（兜底巡检）。
+
+    用于发现崩溃/异常路径遗留的文件；不代表可以随便删除——删除前应人工确认。
+    """
+    orphans: List[str] = []
+    if not os.path.isdir(storage_root):
+        return orphans
+    for root, _dirs, files in os.walk(storage_root):
+        for name in files:
+            if name.startswith(".tmp-") or len(name) != 64:
+                continue
+            if any(c not in "0123456789abcdef" for c in name):
+                continue
+            path = os.path.join(root, name)
+            row = conn.execute(
+                "SELECT 1 FROM documents WHERE file_sha256 = %s LIMIT 1", (name,)).fetchone()
+            if row is None:
+                orphans.append(path)
+    return sorted(orphans)
+
+
 # ---------------------------------------------------------------- 结果
 
 @dataclass(frozen=True)
@@ -278,6 +329,11 @@ def ingest(conn, storage_root: str, src_path: str, meta: SourceMeta,
 
     doc_kind = document_kind or _EXT_TO_DOC_KIND.get(os.path.splitext(src_path)[1].lower(), "manual")
 
+    # 未知语言不得虚构为 zh：落 other + metadata.language_status=unknown
+    language = meta.language or "other"
+    language_status = "declared" if meta.language else "unknown"
+    authors_status = "declared" if meta.authors else "unknown"
+
     created_blob = False
     blob = None
     try:
@@ -308,10 +364,12 @@ def ingest(conn, storage_root: str, src_path: str, meta: SourceMeta,
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
                    RETURNING id""",
                 (meta.kind, meta.title.strip(), list(meta.authors), meta.year,
-                 meta.publisher, meta.edition, meta.language, meta.page_count,
+                 meta.publisher, meta.edition, language, meta.page_count,
                  meta.duration_seconds, meta.isbn, meta.doi, meta.url,
                  list(meta.discipline), meta.access,
-                 json.dumps({"inbox_sha256": digest, "inbox_size": size})),
+                 json.dumps({"inbox_sha256": digest, "inbox_size": size,
+                             "language_status": language_status,
+                             "authors_status": authors_status})),
             ).fetchone()[0]
 
             document_id = conn.execute(
@@ -320,7 +378,7 @@ def ingest(conn, storage_root: str, src_path: str, meta: SourceMeta,
                     page_count, language, status, access)
                    VALUES (%s, 1, true, %s, 'manual', %s, %s, %s, 'pending', %s)
                    RETURNING id""",
-                (source_id, doc_kind, digest, meta.page_count, meta.language, meta.access),
+                (source_id, doc_kind, digest, meta.page_count, language, meta.access),
             ).fetchone()[0]
 
             # 登记动作留审计（成功路径；异常路径不写行也不写审计）
@@ -334,14 +392,30 @@ def ingest(conn, storage_root: str, src_path: str, meta: SourceMeta,
                     "blob_adopted": not created_blob,
                     "source_kind": meta.kind,
                 })))
+    except psycopg.errors.UniqueViolation as exc:
+        # 018 之后：并发窗口内可能已绕过应用预检，由数据库拒绝。
+        # 此时 blob 可能已经落盘 —— 必须走同一错误路径清理（有引用则保留）。
+        duplicate = None
+        try:
+            duplicate = conn.execute(
+                "SELECT id, source_id FROM documents WHERE file_sha256 = %s LIMIT 1",
+                (digest,)).fetchone()
+        except Exception:  # noqa: BLE001 - 查询失败不应掩盖原始错误
+            duplicate = None
+        _discard_orphan_blob(conn, digest, blob, created_blob)
+        if "documents_file_sha256_unique" in str(exc) or duplicate is not None:
+            detail = {}
+            if duplicate is not None:
+                detail = {"existing_document_id": str(duplicate[0]),
+                          "existing_source_id": str(duplicate[1])}
+            raise DuplicateFile(
+                "文件已登记过（数据库唯一约束拒绝）：sha256=%s%s"
+                % (digest, "；document_id=%s" % duplicate[0] if duplicate else ""),
+                **detail) from None
+        raise
     except Exception:
-        # 失败清理：本次新建的 blob 不应留下（此时没有行引用它）
-        if created_blob and blob and os.path.exists(blob):
-            try:
-                os.chmod(blob, 0o644)
-                os.unlink(blob)
-            except OSError:
-                pass
+        # 其余失败：本次新建的 blob 若无任何行引用则删除
+        _discard_orphan_blob(conn, digest, blob, created_blob)
         raise
 
     return IngestResult(

@@ -87,7 +87,7 @@ def test_normal_migrate_skips_rollback_and_applies_017(pg_env):
     try:
         applied = migrations.apply_all(settings, verbose=False)
         assert "016_rollback_015.sql" not in applied
-        assert applied[-1] == "017_review_guard_fixes.sql"
+        assert applied[-1] == "018_documents_file_sha256_unique.sql"
         assert "015_research_pipeline.sql" in applied
 
         conn = open_guarded(settings, pg_env["pgdata"], autocommit=True)
@@ -96,7 +96,7 @@ def test_normal_migrate_skips_rollback_and_applies_017(pg_env):
             registered = [r[0] for r in conn.execute(
                 "SELECT version FROM schema_migrations ORDER BY version").fetchall()]
             assert not any(v.startswith("016") for v in registered), registered
-            assert len(registered) == 16
+            assert len(registered) == 17
             # 015 结构仍在
             assert conn.execute("SELECT to_regclass('public.documents')").fetchone()[0] is not None
             # 017 的守卫也已生效

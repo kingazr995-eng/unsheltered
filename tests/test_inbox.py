@@ -293,3 +293,68 @@ def test_cli_ingest_end_to_end(pg_env, tmp_path):
         cleanup.execute("DROP DATABASE IF EXISTS inbox_cli_test")
     finally:
         cleanup.close()
+
+# ---------------------------------------------------------------- 018 配套：元数据状态与孤儿清理
+
+def test_unknown_language_is_not_fabricated(conn, storage, book_pdf):
+    """不传 language 时不得默认成 zh：落 other + language_status=unknown。"""
+    meta = SourceMeta(kind="book", title="未知语言的书", page_count=10)
+    assert meta.language is None
+    result = ingest(conn, storage, book_pdf, meta)
+    row = conn.execute("""SELECT language, metadata->>'language_status', metadata->>'authors_status'
+                          FROM sources WHERE id=%s""", (result.source_id,)).fetchone()
+    assert row[0] == "other", "未知语言不得写成 zh"
+    assert row[1] == "unknown" and row[2] == "unknown"
+
+
+def test_declared_metadata_marks_status_declared(conn, storage, book_pdf):
+    result = ingest(conn, storage, book_pdf, make_meta())   # 带 language=zh、authors=("某人",)
+    row = conn.execute("""SELECT metadata->>'language_status', metadata->>'authors_status'
+                          FROM sources WHERE id=%s""", (result.source_id,)).fetchone()
+    assert row == ("declared", "declared")
+
+
+def test_unique_violation_maps_to_duplicate_file(conn, storage, book_pdf, monkeypatch):
+    """绕过应用预检（模拟并发窗口）时，数据库约束拒绝并映射成 DuplicateFile。"""
+    from unsheltered import inbox as inbox_mod
+
+    first = ingest(conn, storage, book_pdf, make_meta(doi="10.9/race"))
+    monkeypatch.setattr(inbox_mod, "_find_duplicate_file", lambda conn_, digest: None)
+
+    with pytest.raises(DuplicateFile) as exc:
+        ingest(conn, storage, book_pdf, make_meta(title="并发来源", doi="10.9/race-2"))
+    assert exc.value.detail["existing_document_id"] == first.document_id
+    # 已有行引用该 blob → 不得删除
+    assert os.path.exists(first.blob_path)
+    assert conn.execute("SELECT count(*) FROM documents WHERE file_sha256=%s",
+                        (first.sha256,)).fetchone()[0] == 1
+
+
+def test_orphan_blob_detection_and_removal(conn, storage, book_pdf):
+    from unsheltered.inbox import _discard_orphan_blob, find_orphan_blobs
+
+    digest, _ = sha256_file(book_pdf)
+    orphan = blob_path(storage, digest)
+    os.makedirs(os.path.dirname(orphan), exist_ok=True)
+    with open(orphan, "wb") as fh:
+        fh.write(b"orphan")
+    assert find_orphan_blobs(conn, storage) == [orphan]
+
+    # 无引用 + created_blob=True → 删除
+    _discard_orphan_blob(conn, digest, orphan, True)
+    assert not os.path.exists(orphan)
+    assert find_orphan_blobs(conn, storage) == []
+
+
+def test_discard_keeps_blob_that_is_referenced(conn, storage, book_pdf):
+    from unsheltered.inbox import _discard_orphan_blob
+
+    result = ingest(conn, storage, book_pdf, make_meta())
+    _discard_orphan_blob(conn, result.sha256, result.blob_path, True)
+    assert os.path.exists(result.blob_path), "被引用的 blob 不得删除"
+    assert find_orphan_blobs_safe(conn, storage) == []
+
+
+def find_orphan_blobs_safe(conn, storage):
+    from unsheltered.inbox import find_orphan_blobs
+    return find_orphan_blobs(conn, storage)

@@ -50,7 +50,9 @@ def test_migrations_are_numbered_and_ordered():
             if name.endswith(".sql") and name[:3].isdigit():
                 rollback_numbers.add(int(name[:3]))
 
-    expected = [n for n in range(1, max(numbers) + 1) if n not in rollback_numbers]
+    present = set(numbers)
+    expected = [n for n in range(1, max(numbers) + 1)
+                if n in present or n not in rollback_numbers]
     assert numbers == expected, "迁移编号不连续（缺口：%r）" % (
         sorted(set(expected) - set(numbers)),)
 

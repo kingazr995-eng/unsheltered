@@ -175,7 +175,8 @@ def main(argv=None) -> int:
     ing.add_argument("--year", type=int)
     ing.add_argument("--publisher")
     ing.add_argument("--edition")
-    ing.add_argument("--language", default="zh", choices=["zh", "en", "bo", "other"])
+    ing.add_argument("--language", default=None, choices=["zh", "en", "bo", "other"],
+                     help="不传=未知（落库 other + metadata.language_status=unknown），不得虚构")
     ing.add_argument("--page-count", dest="page_count", type=int, help="书籍必填")
     ing.add_argument("--duration", type=int, help="视频必填（秒）")
     ing.add_argument("--isbn")
