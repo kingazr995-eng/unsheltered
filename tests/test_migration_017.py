@@ -137,8 +137,8 @@ def test_running_run_counter_update_uses_dedicated_message(conn):
     did = make_document(conn, sid)
     rid = make_run(conn, did)
     message = fails(conn, "UPDATE extraction_runs SET candidates_emitted=1 WHERE id=%s",
-                    (rid,), "增量更新计数")
-    assert "终态" not in message, "运行中改计数被误报成终态问题：%s" % message
+                    (rid,), "批次状态只能由 running 一次性推进到终态，运行中不得更新计数")
+    assert "不允许把终态改回 running" not in message
 
 
 def test_terminal_run_message_describes_the_rule(conn):
@@ -149,8 +149,8 @@ def test_terminal_run_message_describes_the_rule(conn):
                 candidates_kept=1, calls_total=1, calls_succeeded=1, finished_at=now()
                 WHERE id=%s""", (rid,))
     message = fails(conn, "UPDATE extraction_runs SET candidates_kept=1 WHERE id=%s",
-                    (rid,), "批次只能由 running 一次性推进到终态")
-    assert "不允许把终态改回 running" not in message
+                    (rid,), "已是终态（succeeded），不允许修改")
+    assert "批次状态只能由" not in message, "终态报错应保持原语义：%s" % message
     # 收尾时一次性写计数仍然允许
     sid2 = make_source(conn, title="第二本")
     did2 = make_document(conn, sid2)
@@ -163,14 +163,20 @@ def test_terminal_run_message_describes_the_rule(conn):
 # ---------------------------------------------------------------- TRUNCATE 洞
 
 @pytest.mark.parametrize("table", [
+    # 015 新增
     "documents", "chunks", "extraction_runs", "extraction_run_calls", "knowledge_evidence",
+    # 007/011 早已有行级 DELETE 守卫、但对 TRUNCATE 裸奔的表
+    "sources", "knowledge_units", "conclusions", "conclusion_revisions",
+    "model_calls", "model_attempts", "provider_usage", "audit_log",
+    "prompt_versions", "validated_outputs", "raw_response_access_log", "budget_reservations",
 ])
 def test_truncate_is_blocked(conn, table):
     """带 CASCADE 才能越过 PG 自身的 FK 检查，从而真正触发我们的守卫。"""
     seed_chain(conn)
+    before = ok(conn, "SELECT count(*) FROM %s" % table).fetchone()[0]
     fails(conn, "TRUNCATE TABLE %s CASCADE" % table, (), "禁止 TRUNCATE")
-    assert ok(conn, "SELECT count(*) FROM %s" % table).fetchone()[0] == 1, \
-        "被拒绝的 TRUNCATE 不得删除数据"
+    after = ok(conn, "SELECT count(*) FROM %s" % table).fetchone()[0]
+    assert after == before, "被拒绝的 TRUNCATE 不得删除数据（%s: %s → %s）" % (table, before, after)
 
 
 def test_truncate_cascade_cannot_clear_the_chain(conn):

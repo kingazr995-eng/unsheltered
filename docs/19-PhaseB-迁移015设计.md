@@ -277,8 +277,10 @@
 
 > **实施后注记**：本草案对应已落盘的 `migrations/015_research_pipeline.sql`
 > （checksum `e98b0790…`）。复核发现的 **M1（AI 出生状态）**、**L1（报错文案）**、
-> **TRUNCATE 洞** 不在 015 内，而是由后续 `migrations/017_research_pipeline_hardening.sql`
+> **TRUNCATE 洞** 不在 015 内，而是由后续 `migrations/017_review_guard_fixes.sql`
 > 修正——见 §8.3.1、§8.3.2 与 §17 风险 #11。
+> 回滚由 `migrations/016_rollback_015.sql` 承担：它是**回滚迁移**，默认 no-op，
+> 只有 `unsheltered.rollback_015=on` 时才真正撤销 015+017。
 
 > 文件：`migrations/015_research_pipeline.sql`（**草案，未创建**）
 
@@ -818,7 +820,7 @@ ALTER TABLE sources DROP COLUMN status;
 | 8 | 迁移 015 体量偏大（5 表 + 触发器替换） | 中 | 建议实施时拆两步：结构 → 触发器（仍属同一编号内分步提交评审） |
 | 9 | **`chunks.page_start NOT NULL` 只适用于分页介质**（L3） | 低 | `locator` 正则已支持时间戳（`12:30`），但 `page_start` 必填会让音视频转录片段无法入库。本期只做 PDF，**留待后续迁移**：要么放宽 `page_start` 为空，要么加 `time_start/time_end` 列 |
 | 10 | 运行中不更新计数（L1） | 低 | 崩溃时计数停留在初始值，需靠 `extraction_run_calls` 明细对账 |
-| 11 | **TRUNCATE 洞**（017 修正） | **高** | 行级 `forbid_hard_delete` 对 `TRUNCATE` 无效，`TRUNCATE documents CASCADE` 可一次清空整条链（已实证）。017 为 5 张新表加 `BEFORE TRUNCATE FOR EACH STATEMENT` 守卫；**其它表（sources/knowledge_units/model_calls 等）仍有同样漏洞**，属待补项 |
+| 11 | **TRUNCATE 洞**（017 修正） | **高** | 行级 `forbid_hard_delete` 对 `TRUNCATE` 无效，`TRUNCATE … CASCADE` 可一次清空整条链（已实证）。017 为 **17 张表**加 `BEFORE TRUNCATE FOR EACH STATEMENT` 守卫：015 新增 5 张 + 007/011 已有行级删除守卫的 12 张（sources、knowledge_units、conclusions、conclusion_revisions、model_calls、model_attempts、provider_usage、audit_log、prompt_versions、validated_outputs、raw_response_access_log、budget_reservations）。规则：**凡有行级 DELETE 守卫的表，都必须有语句级 TRUNCATE 守卫** |
 | 12 | 对象统计口径 | 低 | 设计估算只数显式对象；实测含列级匿名 CHECK 与外键/唯一隐式索引（见 §7.12 双列对照） |
 
 ---

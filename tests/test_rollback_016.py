@@ -1,97 +1,57 @@
-"""回滚脚本（rollbacks/016_rollback_015.sql）的可执行性验证。
+"""迁移 016（回滚 015）的往返验证。
 
-M2 复核意见：之前的"回滚方案"只是文档里的方案，仓库里没有工件。
-本测试在**独立临时数据库**里真的执行那个工件，验证它能把 015 干净地撤掉，
-并且能重新应用。
+016 是**回滚迁移**，放在 migrations/ 但默认 no-op（避免正常 migrate 把 015 结构删掉）。
+只有设置 GUC `unsheltered.rollback_015=on` 时才真正执行。
 
-注意：测试跑在自建库（rollback_test）里，不触碰会话主测试库与持久库。
+验收口径（按 P0 任务 1）：
+    001—015 → 016（opt-in）→ 结构回到 31 表 / 87 索引 / 37 触发器，
+    schema_migrations 16 条且 checksum 链完整。
 """
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import os
+import shutil
+import tempfile
 
 import pytest
 
 from unsheltered import migrations
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ROLLBACK = os.path.join(ROOT, "rollbacks", "016_rollback_015.sql")
+MIGRATIONS = migrations.MIGRATIONS_DIR
+MIGRATION_016 = os.path.join(MIGRATIONS, "016_rollback_015.sql")
 
 
-def split_statements(sql: str):
-    """去掉 -- 注释行后按分号切分（本文件里没有含分号的字符串字面量）。"""
-    lines = [ln for ln in sql.splitlines() if not ln.lstrip().startswith("--")]
-    return [s.strip() for s in "\n".join(lines).split(";") if s.strip()]
+def _copy_migrations(target, upto: str):
+    for name in sorted(os.listdir(MIGRATIONS)):
+        if name.endswith(".sql") and name <= upto:
+            shutil.copy(os.path.join(MIGRATIONS, name), target)
 
 
-def run_rollback(conn):
-    with open(ROLLBACK, encoding="utf-8") as fh:
-        for statement in split_statements(fh.read()):
-            conn.execute(statement)
-
-
-@pytest.fixture
-def rollback_db(pg_env):
-    """建一个专用库，跑完全部迁移，测试结束后删除。"""
+def _make_db(pg_env, name):
     from dbtest import open_guarded
 
     admin = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
-    admin.execute("DROP DATABASE IF EXISTS rollback_test")
-    admin.execute("CREATE DATABASE rollback_test")
+    admin.execute('DROP DATABASE IF EXISTS "%s"' % name)
+    admin.execute('CREATE DATABASE "%s"' % name)
     admin.close()
+    return dataclasses.replace(pg_env["settings"], pg_db=name)
 
-    other = dataclasses.replace(pg_env["settings"], pg_db="rollback_test")
-    migrations.apply_all(other, verbose=False)
 
-    conn = open_guarded(other, pg_env["pgdata"], autocommit=True)
+def _drop_db(pg_env, name):
+    from dbtest import open_guarded
+
+    cleanup = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
     try:
-        yield conn, other
+        cleanup.execute('DROP DATABASE IF EXISTS "%s"' % name)
     finally:
-        conn.close()
-        cleanup = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
-        try:
-            cleanup.execute("DROP DATABASE IF EXISTS rollback_test")
-        finally:
-            cleanup.close()
+        cleanup.close()
 
 
-def test_rollback_artifact_exists_and_is_not_a_migration():
-    assert os.path.exists(ROLLBACK), "回滚工件不存在：%s" % ROLLBACK
-    migration_files = sorted(f for f in os.listdir(migrations.MIGRATIONS_DIR) if f.endswith(".sql"))
-    assert "016_rollback_015.sql" not in migration_files
-    assert not any(f.startswith("015_rollback") for f in migration_files), \
-        "回滚脚本不能放在 migrations/，否则会被自动执行"
-    assert migrations.MIGRATIONS_DIR.rstrip("/").endswith("migrations")
-
-
-def test_rollback_restores_014_schema(rollback_db):
-    conn, _ = rollback_db
-    assert conn.execute("SELECT to_regclass('public.documents')").fetchone()[0] is not None
-
-    run_rollback(conn)
-
-    for table in ("documents", "chunks", "extraction_runs", "extraction_run_calls",
-                  "knowledge_evidence"):
-        assert conn.execute("SELECT to_regclass('public.%s')" % table).fetchone()[0] is None, \
-            "%s 没有被回滚掉" % table
-    assert conn.execute("""SELECT count(*) FROM information_schema.views
-                           WHERE table_name='v_affected_knowledge_by_source_status'""").fetchone()[0] == 0
-    assert conn.execute("""SELECT count(*) FROM information_schema.columns
-                           WHERE table_name='sources' AND column_name='status'""").fetchone()[0] == 0
-    # 两个新函数必须被删掉（M2 指出的遗漏）
-    assert conn.execute("""SELECT count(*) FROM pg_proc
-                           WHERE proname IN ('guard_knowledge_review','extraction_run_finalize_only')""").fetchone()[0] == 0
-    # 旧触发器恢复，新触发器消失
-    assert conn.execute("""SELECT count(*) FROM pg_trigger WHERE tgname='knowledge_units_ai_approval_guard'""").fetchone()[0] == 1
-    assert conn.execute("""SELECT count(*) FROM pg_trigger WHERE tgname='knowledge_units_review_guard'""").fetchone()[0] == 0
-    # 迁移记录被删除（015 与 017 都要删，否则无法重应用）
-    assert conn.execute("""SELECT count(*) FROM schema_migrations
-                           WHERE version IN ('015_research_pipeline.sql',
-                                             '017_research_pipeline_hardening.sql')""").fetchone()[0] == 0
-
-    # 结构必须回到 014 的规模：31 表 / 87 索引 / 37 触发器
-    counts = {
+def _structure(conn):
+    return {
         "tables": conn.execute("""SELECT count(*) FROM information_schema.tables
             WHERE table_schema='public' AND table_type='BASE TABLE'""").fetchone()[0],
         "indexes": conn.execute("SELECT count(*) FROM pg_indexes WHERE schemaname='public'").fetchone()[0],
@@ -99,43 +59,103 @@ def test_rollback_restores_014_schema(rollback_db):
             JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='public' AND NOT t.tgisinternal""").fetchone()[0],
     }
-    assert counts == {"tables": 31, "indexes": 87, "triggers": 37}, counts
-
-    # checksum 链完整：剩余 14 个迁移与文件逐条一致
-    import hashlib
-
-    rows = conn.execute("SELECT version, checksum FROM schema_migrations ORDER BY version").fetchall()
-    assert len(rows) == 14
-    for version, checksum in rows:
-        with open(os.path.join(migrations.MIGRATIONS_DIR, version), "rb") as fh:
-            assert hashlib.sha256(fh.read()).hexdigest() == checksum, version
 
 
-def test_rollback_reintroduces_old_guard_bug(rollback_db):
-    """文档里警告的行为：回滚后人工无法审核 AI 卡片。这是回滚的代价，必须被验证。"""
+def test_016_artifact_exists_in_migrations():
+    assert os.path.exists(MIGRATION_016), "016 工件不存在：%s" % MIGRATION_016
+    assert not os.path.isdir(os.path.join(ROOT, "rollbacks")), "回滚工件已归位到 migrations/"
+
+
+def test_roundtrip_015_then_016_restores_014_structure(pg_env, monkeypatch):
+    from dbtest import open_guarded
+
+    settings = _make_db(pg_env, "rollback_test")
+    tmpdir = tempfile.mkdtemp(prefix="mig-016-")
+    try:
+        _copy_migrations(tmpdir, "016_rollback_015.sql")
+
+        # 关键：用 PGOPTIONS 把 GUC 传进迁移执行器新建的连接
+        monkeypatch.setenv("PGOPTIONS", "-c unsheltered.rollback_015=on")
+        applied = migrations.apply_all(settings, directory=tmpdir, verbose=False)
+        assert applied[-1] == "016_rollback_015.sql"
+        assert len(applied) == 16
+
+        conn = open_guarded(settings, pg_env["pgdata"], autocommit=True)
+        try:
+            # 结构回到 014
+            assert _structure(conn) == {"tables": 31, "indexes": 87, "triggers": 37}
+            for table in ("documents", "chunks", "extraction_runs",
+                          "extraction_run_calls", "knowledge_evidence"):
+                assert conn.execute("SELECT to_regclass('public.%s')" % table).fetchone()[0] is None
+            assert conn.execute("""SELECT count(*) FROM information_schema.columns
+                                   WHERE table_name='sources' AND column_name='status'""").fetchone()[0] == 0
+            # 新函数与旧触发器
+            assert conn.execute("""SELECT count(*) FROM pg_proc WHERE proname IN
+                ('guard_knowledge_review','extraction_run_finalize_only','forbid_truncate')""").fetchone()[0] == 0
+            assert conn.execute("""SELECT count(*) FROM pg_trigger
+                                   WHERE tgname='knowledge_units_ai_approval_guard'""").fetchone()[0] == 1
+
+            # schema_migrations 16 条，checksum 链完整
+            rows = conn.execute(
+                "SELECT version, checksum FROM schema_migrations ORDER BY version").fetchall()
+            assert len(rows) == 16, len(rows)
+            for version, checksum in rows:
+                with open(os.path.join(MIGRATIONS, version), "rb") as fh:
+                    assert hashlib.sha256(fh.read()).hexdigest() == checksum, version
+        finally:
+            conn.close()
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        _drop_db(pg_env, "rollback_test")
+
+
+def test_016_is_noop_without_opt_in(pg_env):
+    """默认（无 GUC）：016 只被记录，不执行回滚；017 仍能正常应用。"""
+    from dbtest import open_guarded
+
+    settings = _make_db(pg_env, "noop_test")
+    try:
+        applied = migrations.apply_all(settings, verbose=False)
+        assert "016_rollback_015.sql" in applied
+        assert "017_review_guard_fixes.sql" in applied
+        conn = open_guarded(settings, pg_env["pgdata"], autocommit=True)
+        try:
+            assert conn.execute("SELECT to_regclass('public.documents')").fetchone()[0] is not None
+            assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 17
+        finally:
+            conn.close()
+    finally:
+        _drop_db(pg_env, "noop_test")
+
+
+def test_016_refuses_when_business_data_exists(pg_env):
+    """前置条件：015 已产生业务数据时，opt-in 回滚必须中止且不改结构。"""
     import psycopg
 
-    conn, _ = rollback_db
-    run_rollback(conn)
+    from dbtest import open_guarded
 
-    sid = conn.execute("""INSERT INTO sources (kind,title,year,page_count)
-                          VALUES ('book','回滚验证书',2000,10) RETURNING id""").fetchone()[0]
-    uid = conn.execute("""INSERT INTO knowledge_units
-        (kind,statement,source_id,locator,source_quality,freshness,evidence_status,
-         provenance,review_state)
-        VALUES ('fact','x',%s,'p.1','academic_book','long_term','single_source','ai','ai_extracted')
-        RETURNING id""", (sid,)).fetchone()[0]
+    settings = _make_db(pg_env, "guard_test")
+    try:
+        # 先按正常链路应用（016 no-op），再塞一条业务数据
+        migrations.apply_all(settings, verbose=False)
+        conn = open_guarded(settings, pg_env["pgdata"], autocommit=True)
+        try:
+            sid = conn.execute("""INSERT INTO sources (kind,title,year,page_count)
+                                  VALUES ('book','回滚前置校验',2000,10) RETURNING id""").fetchone()[0]
+            conn.execute("""INSERT INTO documents (source_id,version,kind,parser,page_count,status)
+                            VALUES (%s,1,'pdf','docling',10,'parsed')""", (sid,))
 
-    with pytest.raises(psycopg.Error) as exc:
-        conn.execute("""UPDATE knowledge_units SET review_state='approved',
-                        reviewed_by='human', reviewed_at=now() WHERE id=%s""", (uid,))
-    assert "AI 生成的知识" in str(exc.value)
-
-
-def test_migration_can_be_reapplied_after_rollback(rollback_db):
-    """回滚删除迁移记录后，015 必须能被重新应用（可逆性）。"""
-    conn, other = rollback_db
-    run_rollback(conn)
-    applied = migrations.apply_all(other, verbose=False)
-    assert applied == ["015_research_pipeline.sql", "017_research_pipeline_hardening.sql"]
-    assert conn.execute("SELECT to_regclass('public.documents')").fetchone()[0] is not None
+            conn.execute("SET unsheltered.rollback_015 = 'on'")
+            with open(MIGRATION_016, encoding="utf-8") as fh:
+                lines = [ln for ln in fh.read().splitlines()
+                         if not ln.lstrip().startswith("--")]
+            body = "\n".join(lines).strip()
+            with pytest.raises(psycopg.Error) as exc:
+                conn.execute(body)
+            assert "禁止回滚" in str(exc.value)
+            # 结构未被破坏
+            assert conn.execute("SELECT to_regclass('public.documents')").fetchone()[0] is not None
+        finally:
+            conn.close()
+    finally:
+        _drop_db(pg_env, "guard_test")

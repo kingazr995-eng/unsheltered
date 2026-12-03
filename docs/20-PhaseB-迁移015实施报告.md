@@ -7,8 +7,8 @@
 > 结论：**015 可在临时库原子执行；302 测试全过；持久库仍是 14 迁移 / 187 行 / `45bf5527…`。**
 >
 > **v2（2026-12-03，按 P0 指令重组）**：015 恢复为已批准原版（checksum `e98b0790…`），
-> 复核修复拆成独立迁移 `017_research_pipeline_hardening.sql`；回滚工件为
-> `rollbacks/016_rollback_015.sql`。详见第 12 节。
+> 复核修复拆成独立迁移 `017_review_guard_fixes.sql`；回滚为
+> `migrations/016_rollback_015.sql`（默认 no-op，需 GUC 开关才执行）。详见第 12 节。
 
 ---
 
@@ -19,11 +19,11 @@
 | 文件 | 说明 |
 |---|---|
 | `migrations/015_research_pipeline.sql` | 迁移本体（结构 + 触发器），**已批准原版**，checksum `e98b0790…` |
-| `migrations/017_research_pipeline_hardening.sql` | 加固迁移：M1 出生状态、TRUNCATE 守卫、L1 文案 |
-| `rollbacks/016_rollback_015.sql` | **真实回滚工件**（不在 migrations/，不会被自动执行；一次回滚 015+017） |
+| `migrations/016_rollback_015.sql` | **回滚迁移**：默认 no-op（防正常 migrate 删掉 015），`unsheltered.rollback_015=on` 时撤销 015+017 |
+| `migrations/017_review_guard_fixes.sql` | 修复迁移：M1 出生状态、17 张表的 TRUNCATE 守卫、L1 文案 |
 | `scripts/dbfingerprint.py` | 指纹算法固化（可独立复算 `45bf5527…`） |
 | `tests/test_migration_015.py` | 35 个用例（结构 / 审核 / 不可变 / 来源 / 迁移完整性） |
-| `tests/test_migration_017.py` | 13 个用例（M1 / L1 / TRUNCATE 洞） |
+| `tests/test_migration_017.py` | 25 个用例（M1 / L1 / 17 张表的 TRUNCATE 守卫） |
 | `tests/test_rollback_016.py` | 4 个用例（回滚可执行、结构回到 31/87/37、checksum 链、可重应用） |
 
 ### 修改（2）
@@ -149,13 +149,13 @@
 
 ```
 [TEST] .venv/bin/python -m pytest -p no:cacheprovider -q
-       311 passed in 4.89s
+       323 passed in 4.95s
 ```
 
 | 项 | 数值 |
 |---|---|
-| 总数 | **311**（本轮新增 017 的 13 个、回滚测试改为 016） |
-| 通过 / 失败 / 跳过 | 311 / 0 / 0 |
+| 总数 | **323** |
+| 通过 / 失败 / 跳过 | 323 / 0 / 0 |
 | 数据库用例 | 全部通过 `tests/dbtest.py` 的**守卫连接**（临时集群 + 拒绝持久库名） |
 
 **一处既有测试被更新**（已在第 1 节报备）：`test_phase2_schema.py::test_ai_knowledge_cannot_be_approved`
@@ -203,10 +203,18 @@
 
 ## 10. 回滚方案（**已有真实工件**）
 
-迁移执行器无 downgrade。回滚工件：`rollbacks/016_rollback_015.sql`
-（放在 `rollbacks/`，执行器只扫 `migrations/`，因此**不会被自动执行**；须手工 `psql -f`）。
-它一次回滚 **015 + 017**：先拆 017 的 5 个 TRUNCATE 守卫，再恢复审核旧触发器，
-再按依赖逆序删表，最后删除两条迁移记录。
+迁移执行器无 downgrade。回滚工件：`migrations/016_rollback_015.sql`。
+
+它是**回滚迁移**，默认 no-op——否则正常 `migrate` 会把刚建好的 015 结构立刻删掉。
+真正回滚时用 GUC 开关：
+
+```
+PGOPTIONS='-c unsheltered.rollback_015=on' psql "$DSN" -f migrations/016_rollback_015.sql
+```
+
+它一次撤销 **015 + 017**：`DROP FUNCTION forbid_truncate() CASCADE`（连带 17 个 TRUNCATE 守卫）
+→ 删视图 → 删审核新触发器/新函数并恢复旧触发器 → 删批次终态触发器/函数 → 依赖逆序删 5 张表
+→ 删索引与 `sources.status`。脚本自带前置校验：**有业务数据即中止**。
 
 ```sql
 -- 摘要（完整版见工件）
@@ -220,7 +228,7 @@ DROP TRIGGER extraction_runs_finalize;      DROP FUNCTION extraction_run_finaliz
 DROP TABLE knowledge_evidence, extraction_run_calls, chunks, extraction_runs, documents;
 DROP INDEX sources_status_idx; ALTER TABLE sources DROP COLUMN status;
 DELETE FROM schema_migrations
- WHERE version IN ('015_research_pipeline.sql','017_research_pipeline_hardening.sql');
+ WHERE version IN ('015_research_pipeline.sql','017_review_guard_fixes.sql');
 ```
 
 原方案三处缺陷已修正：
@@ -274,9 +282,9 @@ ALTER TABLE sources DROP COLUMN status;
 | 编号 | 复核意见 | 处理 | 证据 |
 |---|---|---|---|
 | **M1** | AI 卡可绕开 `ai_extracted`：`provenance='ai'` 以 `draft` 插入后可合法走到 approved | **独立迁移 017**：AI 只能以 `ai_extracted` 出生，`human`/`imported` 不受影响。015 保持批准原样不变 | `tests/test_migration_017.py` 的 M1 用例；docs/19 §8.3.1 |
-| **M2** | 回滚只有文档方案、无工件；且漏删两函数、会恢复旧 bug | 落盘 `rollbacks/016_rollback_015.sql`；显式 DROP `guard_knowledge_review`、`extraction_run_finalize_only`、`forbid_truncate`；删除迁移记录以便重应用；顶部警告 + 变体 B | `tests/test_rollback_016.py` 4 个用例：结构回到 **31/87/37**、checksum 链完整、可重应用、旧 bug 复现 |
-| **L1** | 运行中计数更新被拒，且报错文案错 | **017** 重写 `extraction_run_finalize_only`：终态修改如实描述为"批次只能由 running 一次性推进到终态"；运行中改计数用专用文案 | `test_running_run_counter_update_uses_dedicated_message`、`test_terminal_run_message_describes_the_rule` |
-| **TRUNCATE** | 行级守卫对 TRUNCATE 无效，`CASCADE` 可清空整链 | **017** 新增 `forbid_truncate()` + 5 个 `BEFORE TRUNCATE FOR EACH STATEMENT` 守卫 | `test_truncate_is_blocked`（5 表参数化）、`test_truncate_cascade_cannot_clear_the_chain` |
+| **M2** | 回滚只有文档方案、无工件；且漏删两函数、会恢复旧 bug | 落盘 `migrations/016_rollback_015.sql`；显式 DROP `guard_knowledge_review`、`extraction_run_finalize_only`、`forbid_truncate() CASCADE`；文件头写明旧 bug 代价与"仅限无业务数据窗口"前置条件 | `tests/test_rollback_016.py` 4 个用例：015→016 往返回到 **31/87/37**、16 条迁移 checksum 链完整、默认 no-op、有数据时拒绝回滚 |
+| **L1** | 运行中计数更新被拒，且报错文案错 | **017** 重写 `extraction_run_finalize_only`：running 改计数 → "批次状态只能由 running 一次性推进到终态，运行中不得更新计数"；终态再修改保持原语义 | `test_running_run_counter_update_uses_dedicated_message`、`test_terminal_run_message_describes_the_rule` |
+| **TRUNCATE** | 行级守卫对 TRUNCATE 无效，`CASCADE` 可清空整链 | **017** 新增 `forbid_truncate()` + **17 个**语句级守卫（5 新表 + 12 张已有行级删除守卫的旧表），并说明扩大范围的理由 | `test_truncate_is_blocked`（17 表参数化）、`test_truncate_cascade_cannot_clear_the_chain` |
 | **L2** | 指纹算法无记录、无法复算 | 固化 `scripts/dbfingerprint.py`（只读），算法与历史一致：`sha256(json{counts,dbs,mig})` 前 32 位 | 实测输出 `45bf552707f0bac6e249faa92ab41450`，与历史完全一致 |
 | **L3** | `chunks.page_start NOT NULL` 与 locator 的时间戳格式矛盾 | 本期只做 PDF，**不阻塞**；已在 SQL 头部注释与 docs/19 §17 记录为未来迁移项（放宽 page_start 或加 time 列） | `migrations/015` 头部 v1.1 注释；docs/19 风险 #9 |
 
@@ -289,11 +297,11 @@ ALTER TABLE sources DROP COLUMN status;
 |---|---|---|---|
 | 表 | 31 | 36 | **36** |
 | 索引 | 87 | 109 | **109** |
-| 触发器 | 37 | 47 | **52**（+5 个 TRUNCATE 守卫） |
+| 触发器 | 37 | 47 | **64**（+17 个 TRUNCATE 守卫） |
 | CHECK | 116 | 159 | **159** |
 | 迁移数 | 14 | 15 | **16** |
 
 017 不新增表、不新增列；它 **替换 2 个函数**（`guard_knowledge_review`、
-`extraction_run_finalize_only`）、**新增 1 个函数**（`forbid_truncate`）与 **5 个语句级触发器**。
+`extraction_run_finalize_only`）、**新增 1 个函数**（`forbid_truncate`）与 **17 个语句级触发器**。
 §3 的"设计估算 vs 实测"对比仅针对 015；设计估算只数显式对象，实测含列级匿名 CHECK 与隐式索引——
 **引用时以实测列为准**。

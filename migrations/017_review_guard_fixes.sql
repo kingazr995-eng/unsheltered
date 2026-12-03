@@ -1,4 +1,4 @@
--- 017 · 015 的加固迁移
+-- 017 · 015 的修复迁移（M1 / TRUNCATE / L1）
 --
 -- 背景：015 已在临时库验证通过，但代码复核（2026-12-03）实证了三处缺陷：
 --   M1  AI 知识可以绕开 ai_extracted：provenance='ai' 以 draft 插入后，
@@ -9,7 +9,8 @@
 --   L1  extraction_run_finalize_only 的报错文案与场景不符：
 --       运行中改计数被误报成"不允许把终态改回 running"。
 --
--- 本迁移只做加固，不改表结构。回滚见 rollbacks/016_rollback_015.sql（一并回滚 015+017）。
+-- 本迁移只做修复，不改表结构。回滚见 migrations/016_rollback_015.sql（默认 no-op，
+-- 设 unsheltered.rollback_015=on 才执行，一并撤掉 015+017 的对象）。
 
 -- ============================================================ M1：出生状态
 
@@ -72,21 +73,20 @@ $$ LANGUAGE plpgsql;
 -- 只允许 running → 终态一次；文案如实描述规则，而不是笼统的"不允许改回 running"。
 CREATE OR REPLACE FUNCTION extraction_run_finalize_only() RETURNS trigger AS $$
 BEGIN
+    -- 终态再修改：保持原有语义
     IF OLD.status <> 'running' THEN
-        RAISE EXCEPTION
-            '提取批次 % 已是终态（%）：批次只能由 running 一次性推进到终态',
-            OLD.id, OLD.status
+        RAISE EXCEPTION '提取批次 % 已是终态（%），不允许修改', OLD.id, OLD.status
             USING ERRCODE = 'restrict_violation';
     END IF;
 
-    -- 计数只在收尾时一次性写入。运行中增量更新被拒绝，文案必须说明是"计数策略"，
-    -- 否则排查时会误以为是终态回退问题。
+    -- L1 修正：running 状态下更新计数，报错必须如实描述规则
+    -- （原实现误报"不允许把终态改回 running"，与该场景不符）
     IF NEW.status = 'running'
        AND (NEW.candidates_emitted <> OLD.candidates_emitted
             OR NEW.candidates_kept <> OLD.candidates_kept
             OR NEW.calls_total <> OLD.calls_total
             OR NEW.calls_succeeded <> OLD.calls_succeeded) THEN
-        RAISE EXCEPTION '运行中的批次不允许增量更新计数：计数在收尾时一次性写入（设计取舍）'
+        RAISE EXCEPTION '批次状态只能由 running 一次性推进到终态，运行中不得更新计数'
             USING ERRCODE = 'restrict_violation';
     END IF;
 
@@ -111,6 +111,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- 015 新增的 5 张表
 CREATE TRIGGER documents_no_truncate
     BEFORE TRUNCATE ON documents FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
 CREATE TRIGGER chunks_no_truncate
@@ -121,3 +122,31 @@ CREATE TRIGGER run_calls_no_truncate
     BEFORE TRUNCATE ON extraction_run_calls FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
 CREATE TRIGGER evidence_no_truncate
     BEFORE TRUNCATE ON knowledge_evidence FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+
+-- 007/011 等早前受保护、但同样对 TRUNCATE 裸奔的表
+-- 判定规则：凡是装了行级 DELETE 守卫的表，都必须补语句级 TRUNCATE 守卫，
+-- 否则 `TRUNCATE ... CASCADE` 就是绕过保护的后门（复核已实证）。
+CREATE TRIGGER sources_no_truncate
+    BEFORE TRUNCATE ON sources FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER knowledge_units_no_truncate
+    BEFORE TRUNCATE ON knowledge_units FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER conclusions_no_truncate
+    BEFORE TRUNCATE ON conclusions FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER conclusion_revisions_no_truncate
+    BEFORE TRUNCATE ON conclusion_revisions FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER model_calls_no_truncate
+    BEFORE TRUNCATE ON model_calls FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER model_attempts_no_truncate
+    BEFORE TRUNCATE ON model_attempts FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER provider_usage_no_truncate
+    BEFORE TRUNCATE ON provider_usage FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER audit_log_no_truncate
+    BEFORE TRUNCATE ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER prompt_versions_no_truncate
+    BEFORE TRUNCATE ON prompt_versions FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER validated_outputs_no_truncate
+    BEFORE TRUNCATE ON validated_outputs FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER raw_response_access_log_no_truncate
+    BEFORE TRUNCATE ON raw_response_access_log FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
+CREATE TRIGGER budget_reservations_no_truncate
+    BEFORE TRUNCATE ON budget_reservations FOR EACH STATEMENT EXECUTE FUNCTION forbid_truncate();
