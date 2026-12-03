@@ -66,19 +66,32 @@ def test_env_example_points_at_the_authoritative_config():
 # ---------------------------------------------------------------- 硬编码检查
 
 def test_no_model_name_in_business_code():
-    """模型名只能出现在配置/迁移/测试里，不能出现在 src 的业务代码中。"""
+    """不变量：业务代码里不得出现模型 ID 与 API 端点。
+
+    边界（Batch 1 起）：
+    - `providers/` 下是厂商适配器，出现厂商名是**合法的**（文件名就叫 deepseek.py）；
+    - 但即便在适配器里，模型 ID（deepseek-flash）与端点域名也必须来自配置；
+    - 业务层（providers/ 之外）连厂商名都不允许出现。
+    """
+    model_id = "deepseek-flash"
+    endpoint = "api.deepseek.com"
     offenders = []
     for dirpath, _, filenames in os.walk(os.path.join(ROOT, "src")):
+        in_providers = os.sep + "providers" + os.sep in dirpath + os.sep
         for name in filenames:
             if not name.endswith(".py"):
                 continue
             full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, ROOT)
             with open(full, encoding="utf-8") as fh:
                 content = fh.read()
-            for needle in ("deepseek", "DEEPSEEK_MODEL", "api.deepseek.com"):
+            forbidden = [model_id, endpoint, "DEEPSEEK_MODEL"]
+            if not in_providers:
+                forbidden.append("deepseek")
+            for needle in forbidden:
                 if needle in content:
-                    offenders.append("%s 含 %r" % (os.path.relpath(full, ROOT), needle))
-    assert not offenders, "业务代码里出现了模型标识：%s" % offenders
+                    offenders.append("%s 含 %r" % (rel, needle))
+    assert not offenders, "业务代码里出现了模型标识或端点：%s" % offenders
 
 
 # ---------------------------------------------------------------- 错配置
