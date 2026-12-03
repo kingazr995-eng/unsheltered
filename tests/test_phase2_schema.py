@@ -486,7 +486,8 @@ def test_ai_knowledge_cannot_be_approved(conn):
          provenance, review_state, reviewed_by, reviewed_at)
         VALUES ('theory','AI 抽取的卡',%s,'p.10','academic_book','long_term',
                 'single_source','ai','approved','zhuoma', now())""",
-          (sid,), "AI 生成的知识不能直接进入已审核状态")
+          # 015 起文案变更：AI 知识不能"以已审核状态创建"
+          (sid,), "AI 生成的知识")
 
 
 def test_ai_knowledge_can_be_draft(conn):
