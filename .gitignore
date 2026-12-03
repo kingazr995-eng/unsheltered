@@ -20,3 +20,8 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# C1-1 INBOX 运行时目录（内容寻址存储与投递区）
+managed_storage/
+inbox/*
+!inbox/.gitkeep

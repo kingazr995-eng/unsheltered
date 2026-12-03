@@ -5,10 +5,12 @@
     python -m unsheltered status      # 看哪些迁移已应用
     python -m unsheltered config      # 打印可安全展示的配置摘要
     python -m unsheltered health      # 连库 + 查关键表 + 报告版本
+    python -m unsheltered inbox ingest <文件> --kind book --title "…"   # 内容寻址登记
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 
@@ -48,6 +50,55 @@ def cmd_config(_args) -> int:
         print("  生效模型：解析失败 — %s" % exc)
     print("  预算 日 %.2f / 月 %.2f，超限 %s"
           % (cfg.budget.daily_usd, cfg.budget.monthly_usd, cfg.budget.on_exceed))
+    return 0
+
+
+def cmd_inbox(args) -> int:
+    """INBOX 登记：内容寻址存储 + source 查重 + document 存证。"""
+    from .inbox import InboxError, SourceMeta, ingest
+
+    settings = load_settings()
+    storage = args.storage or os.environ.get("UNSHELTERED_STORAGE_DIR") or "managed_storage"
+
+    meta = SourceMeta(
+        kind=args.kind,
+        title=args.title,
+        authors=tuple(a.strip() for a in (args.authors or "").split(",") if a.strip()),
+        year=args.year,
+        publisher=args.publisher,
+        edition=args.edition,
+        language=args.language,
+        page_count=args.page_count,
+        duration_seconds=args.duration,
+        isbn=args.isbn,
+        doi=args.doi,
+        url=args.url,
+        discipline=tuple(d.strip() for d in (args.discipline or "").split(",") if d.strip()),
+        access=args.access,
+    )
+
+    import psycopg
+
+    conn = psycopg.connect(settings.dsn, autocommit=True)
+    try:
+        result = ingest(conn, storage, args.path, meta)
+    except InboxError as exc:
+        print("INBOX 拒绝 [%s]：%s" % (exc.code, exc), file=sys.stderr)
+        for key, value in exc.detail.items():
+            print("  %s=%s" % (key, value), file=sys.stderr)
+        return 3
+    finally:
+        conn.close()
+
+    if args.json:
+        print(json.dumps(result.as_dict(), ensure_ascii=False))
+    else:
+        print("登记成功")
+        print("  source_id : %s" % result.source_id)
+        print("  document  : %s（kind=%s）" % (result.document_id, result.document_kind))
+        print("  sha256    : %s" % result.sha256)
+        print("  size      : %d 字节" % result.size)
+        print("  blob      : %s%s" % (result.blob_path, "（复用已有 blob）" if result.adopted_blob else ""))
     return 0
 
 
@@ -112,6 +163,30 @@ def main(argv=None) -> int:
     sub.add_parser("status", help="查看迁移状态").set_defaults(func=cmd_status)
     sub.add_parser("config", help="打印配置摘要（不含密钥）").set_defaults(func=cmd_config)
     sub.add_parser("health", help="健康检查").set_defaults(func=cmd_health)
+
+    inbox = sub.add_parser("inbox", help="INBOX 与来源登记（内容寻址）")
+    inbox_sub = inbox.add_subparsers(dest="inbox_action", required=True)
+    ing = inbox_sub.add_parser("ingest", help="登记一个文件：source 查重 + document 存证")
+    ing.add_argument("path", help="待登记文件路径（inbox/ 下的文件）")
+    ing.add_argument("--kind", required=True, choices=sorted(
+        ["book", "paper", "report", "video", "news", "data"]), help="来源类型")
+    ing.add_argument("--title", required=True, help="标题（查重依据之一）")
+    ing.add_argument("--authors", help="作者，英文逗号分隔")
+    ing.add_argument("--year", type=int)
+    ing.add_argument("--publisher")
+    ing.add_argument("--edition")
+    ing.add_argument("--language", default="zh", choices=["zh", "en", "bo", "other"])
+    ing.add_argument("--page-count", dest="page_count", type=int, help="书籍必填")
+    ing.add_argument("--duration", type=int, help="视频必填（秒）")
+    ing.add_argument("--isbn")
+    ing.add_argument("--doi")
+    ing.add_argument("--url")
+    ing.add_argument("--discipline", help="学科，英文逗号分隔")
+    ing.add_argument("--access", default="internal",
+                     choices=["public", "internal", "private", "restricted"])
+    ing.add_argument("--storage", help="存储根目录（默认环境变量 UNSHELTERED_STORAGE_DIR 或 ./managed_storage）")
+    ing.add_argument("--json", action="store_true", help="输出 JSON")
+    ing.set_defaults(func=cmd_inbox)
 
     args = parser.parse_args(argv)
     try:
