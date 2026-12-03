@@ -40,7 +40,9 @@ def test_safe_summary_never_contains_password(monkeypatch):
     assert "p@ssw0rd-should-not-leak" not in blob
     assert "sk-should-not-leak" not in blob
     assert summary["password_set"] is True
-    assert summary["deepseek_key_set"] is True
+    # Phase 2 起 Settings 不再持有供应商字段：密钥存在性由 cli config 从
+    # config/models.yaml 逐供应商报告，见 tests/test_model_config.py
+    assert "deepseek_key_set" not in summary
     # DSN 里允许有密码（连库要用），但它不该被打印
     assert "p@ssw0rd-should-not-leak" in settings.dsn
 

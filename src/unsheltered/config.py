@@ -1,4 +1,10 @@
-"""配置加载：只用环境变量，不读任何硬编码密钥。
+"""应用配置加载：数据库与运行环境。
+
+边界（Phase 2 起）：
+- 这里**不再持有任何模型供应商的字段**（模型名、地址、密钥）。
+  供应商配置在 config/models.yaml，由 unsheltered.modelconfig 加载；
+- 原因：模型供应商必须可替换，而 Settings 是全局的、被到处 import 的对象。
+  一旦把某个供应商写进来，换供应商就要改所有调用点。
 
 原则：API Key 必须通过安全环境变量管理（开发原则 10）。
 本模块不打印任何密钥内容，异常信息里也只出现变量名。
@@ -16,8 +22,6 @@ OPTIONAL_DEFAULTS = {
     "POSTGRES_SOCKET_DIR": "",
     "APP_ENV": "dev",
     "LOG_LEVEL": "INFO",
-    "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
-    "DEEPSEEK_MODEL": "deepseek-chat",
     "NAS_ROOT": "",
 }
 
@@ -54,7 +58,6 @@ class Settings:
     pg_socket_dir: str
     app_env: str
     log_level: str
-    deepseek_api_key: str
     nas_root: str
 
     @property
@@ -84,7 +87,6 @@ class Settings:
             "pg_user": self.pg_user,
             "mode": "unix-socket" if self.pg_socket_dir else "tcp",
             "password_set": bool(self.pg_password),
-            "deepseek_key_set": bool(self.deepseek_api_key),
             "app_env": self.app_env,
             "nas_root": self.nas_root or "(未配置)",
         }
@@ -121,6 +123,5 @@ def load_settings(dotenv_path: str = ".env") -> Settings:
         pg_socket_dir=os.environ.get("POSTGRES_SOCKET_DIR", ""),
         app_env=os.environ["APP_ENV"],
         log_level=os.environ["LOG_LEVEL"],
-        deepseek_api_key=os.environ.get("DEEPSEEK_API_KEY", ""),
         nas_root=os.environ.get("NAS_ROOT", ""),
     )

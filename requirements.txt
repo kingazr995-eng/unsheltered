@@ -1,3 +1,5 @@
 # UNSHELTERED 后端运行依赖
 # 只装真正需要的。Phase 1 不需要 ORM、不需要异步框架。
 psycopg[binary]>=3.1,<3.3
+# 配置与节假日文件是 YAML，运行期需要（不只测试）
+PyYAML>=6.0,<7

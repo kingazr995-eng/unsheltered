@@ -1,4 +1,5 @@
 # 开发与测试依赖（不进生产镜像）
 -r requirements.txt
 pytest>=7.4
-pyyaml>=6.0
+# 仅测试用：内嵌 PostgreSQL（生产走 Docker）
+pgserver>=0.1.4

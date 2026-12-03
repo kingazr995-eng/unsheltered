@@ -1,0 +1,58 @@
+# UNSHELTERED · 模型与预算配置（Phase 2）
+#
+# 硬规则：
+# 1. 这里只有密钥的**环境变量名**，没有密钥本体。
+# 2. 业务代码里不允许出现模型名 —— 模型名只能出现在本文件、迁移的种子数据、测试里。
+# 3. 价格不写在这里，价格进数据库（model_prices），因为要带版本和生效期。
+
+providers:
+  deepseek:
+    protocol: openai_chat
+    base_url: https://api.deepseek.com
+    api_key_env: DEEPSEEK_API_KEY
+    # 出站白名单：只允许访问 base_url 的主机
+    allow_redirects: false
+    timeouts:
+      connect_s: 5
+      read_s: 120
+      total_s: 180
+    retry:
+      max_attempts: 3          # 含首次；硬上限 5
+      base_ms: 500
+      max_ms: 8000
+      jitter: full
+    limits:
+      max_concurrency: 4
+      qps: 2
+    # 请求是否可能已被服务端处理：决定 5xx 是重试还是标记 outcome_unknown
+    unknown_outcome_on:
+      - read_timeout
+      - connection_reset_after_send
+    models:
+      # 模型标识来自官方文档（Models & Pricing），改动需要同步价格表
+      deepseek-flash:
+        context_limit: 1000000
+        max_output: 384000
+        supports_json: true
+        # thinking 不设全局默认：由每个 prompt 的 params 决定（决策 6）
+        default_params:
+          max_tokens: 8192
+
+budget:
+  scope: default
+  daily_usd: 2.00
+  monthly_usd: 30.00
+  on_exceed: block            # block | warn（决策 4：默认阻断）
+  # 预留有效期：超过这个时间未结算的 held 记录可被释放
+  reservation_ttl_minutes: 30
+
+pricing:
+  currency: USD
+  # 峰时：UTC 01:00–04:00 与 06:00–10:00，周一至周五，不含中国法定节假日
+  peak_hours_utc:
+    - [1, 4]
+    - [6, 10]
+  peak_weekdays: [1, 2, 3, 4, 5]
+  holidays_file: config/holidays.yaml
+  # 遇到节假日数据缺失时怎么办（不允许低估花费）
+  on_missing_holiday_data: conservative_peak   # conservative_peak | assume_working_day

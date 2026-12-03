@@ -1,0 +1,30 @@
+# 中国法定节假日（用于判断峰时/谷时计价）
+#
+# 计价规则（官方定价页）：峰时 = UTC 01:00–04:00 与 06:00–10:00，周一至周五，
+# **不含中国法定节假日**。所以节假日必须单独成表，否则节假日会被按峰时计价，成本高估一倍。
+#
+# 填写要求（缺一项则该年份视为"数据不完整"）：
+#   dates      调休放假的日期（YYYY-MM-DD，本地日期，Asia/Shanghai）
+#   workdays   调休上班的周末日期（这一天算工作日）
+#   source     文件依据（如"国务院办公厅关于 2026 年部分节假日安排的通知"）
+#   source_url 原始链接
+#   version    版本号（改动要升版本）
+#   updated_at 更新时间
+#
+# 重要：**不要凭记忆填日期。** 本文件当前的 2026 条目是空占位，
+# 在填入官方通知之前，years.2026.data_complete 必须保持 false，
+# 计价模块会按 config/models.yaml 的 on_missing_holiday_data 处理（默认按峰时，宁可高估）。
+
+schema_version: 1
+timezone: Asia/Shanghai
+
+years:
+  "2026":
+    data_complete: false
+    dates: []
+    workdays: []
+    source: ""
+    source_url: ""
+    version: 0
+    updated_at: "2026-12-03"
+    note: "待填写：依据国务院办公厅当年节假日安排通知"

@@ -22,8 +22,10 @@ def test_second_apply_is_noop(pg_env):
 
 
 def test_status_lists_all_files(pg_env):
+    """迁移数量以目录为准，不写死数字（Phase 2 会不断新增迁移）。"""
+    on_disk = sorted(f for f in os.listdir(migrations.MIGRATIONS_DIR) if f.endswith(".sql"))
     status = migrations.status(pg_env["settings"])
-    assert len(status) == 10
+    assert len(status) == len(on_disk)
     assert all(applied for _, applied in status)
 
 
@@ -43,7 +45,8 @@ def test_tampered_migration_is_rejected(pg_env):
     shutil.copytree(migrations.MIGRATIONS_DIR, tmpdir)
 
     applied = migrations.apply_all(other, directory=tmpdir, verbose=False)
-    assert len(applied) == 10
+    expected = len([f for f in os.listdir(tmpdir) if f.endswith(".sql")])
+    assert len(applied) == expected
 
     target = os.path.join(tmpdir, "003_core_tables.sql")
     with open(target, "a", encoding="utf-8") as fh:

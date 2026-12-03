@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from .config import ConfigError, load_settings
@@ -16,8 +17,32 @@ from .config import ConfigError, load_settings
 
 def cmd_config(_args) -> int:
     settings = load_settings()
+    print("应用配置：")
     for key, value in settings.safe_summary().items():
         print("  %-16s %s" % (key, value))
+
+    # 供应商配置单独报告：密钥只报"是否设置"，绝不打印内容
+    from .modelconfig import ModelConfigError, load_models_config
+
+    print("模型配置：", os.environ.get("UNSHELTERED_MODELS_CONFIG", "config/models.yaml"))
+    try:
+        cfg = load_models_config(os.environ.get("UNSHELTERED_MODELS_CONFIG", "config/models.yaml"))
+    except ModelConfigError as exc:
+        print("  不可用：%s" % exc)
+        return 0
+
+    for name, provider in cfg.providers.items():
+        has_key = "已设置" if os.environ.get(provider.api_key_env) else "未设置"
+        print("  %-12s %-28s 密钥(%s)=%s  模型=%s"
+              % (name, provider.base_url, provider.api_key_env, has_key, ",".join(provider.models)))
+    print("  重试上限 %d 次 ｜ 超时 读 %.0fs / 总 %.0fs ｜ 并发 %d ｜ QPS %.1f"
+          % (next(iter(cfg.providers.values())).retry.max_attempts,
+             next(iter(cfg.providers.values())).timeouts.read_s,
+             next(iter(cfg.providers.values())).timeouts.total_s,
+             next(iter(cfg.providers.values())).limits.max_concurrency,
+             next(iter(cfg.providers.values())).limits.qps))
+    print("  预算 日 %.2f / 月 %.2f，超限 %s"
+          % (cfg.budget.daily_usd, cfg.budget.monthly_usd, cfg.budget.on_exceed))
     return 0
 
 
