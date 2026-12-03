@@ -65,6 +65,23 @@ $ POSTGRES_SOCKET_DIR=…/data/devdb POSTGRES_PORT=55432 POSTGRES_DB=unsheltered
 
 **恰好 2 个迁移，无 016。**
 
+### 3.1 关于"分步执行"的说明（执行器能力核实）
+
+按指令要求先核实执行器是否支持分步：
+
+| 检查 | 结果 |
+|---|---|
+| `python -m unsheltered migrate --help` | **无任何参数**（只有 `-h`） |
+| `cli.py` 子命令 | 仅 `migrate / status / config / health`，无 `--up-to`、`--only` |
+| `migrations.apply_all()` | 遍历全部未应用文件，**一次性应用**，无截止点参数 |
+| 单文件事务 | ✅ 每个迁移 `with conn.transaction():` 执行 SQL **并**插入 `schema_migrations` 记录（同事务，原子） |
+
+**采用的方案**：**015+017 由一次 `migrate` 完成**（不是手工 psql 执行 017）。
+原因：执行器无单迁移模式；用 psql 手工执行 017 会绕过 checksum 登记。
+每个迁移文件各自独立事务，015 与 017 都有原子性测试背书（`tests/test_migration_015.py`、
+`tests/test_migration_017.py`、`tests/test_migrations_lifecycle.py`）。
+**未**使用任何绕过执行器的手工 DDL 方式。
+
 ---
 
 ## 4. 执行后取证
@@ -116,7 +133,48 @@ PG 版本 : 16.2     pgvector: 0.6.2
 | 函数 | `guard_knowledge_review`、`extraction_run_finalize_only`、`forbid_truncate` 均存在；`forbid_ai_auto_approval` 保留未删 |
 | 审核触发器 | 新 `knowledge_units_review_guard` 存在；旧 `knowledge_units_ai_approval_guard` **已不存在** |
 
-### 4.4 新表数据
+### 4.4 约束有效性验证（按批准的操作口径）
+
+分两层：**结构核验用纯只读查询；行为验证必须包在显式事务里并 ROLLBACK**（不在持久库留行）。
+
+**① 结构核验（只读，不写探针）**
+
+| 检查 | 结果 |
+|---|---|
+| `knowledge_units_review_guard` | 存在 |
+| `chunks_immutable` / `chunks_no_delete` | 存在 |
+| `documents_no_truncate` / `selections_no_truncate` / `scripts_no_truncate` | 存在（20 个 TRUNCATE 守卫之一） |
+| `guard_knowledge_review` 函数体含 `ai_extracted` 规则 | 是 |
+| `forbid_truncate` 函数体含"禁止 TRUNCATE"文案 | 是 |
+| `extraction_run_finalize_only` 函数体含"一次性推进到终态" | 是 |
+
+**② 行为验证（显式事务 + ROLLBACK）**
+
+| # | 探针 | 预期 | 实际 |
+|---|---|---|---|
+| 1 | `provenance='ai' + review_state='draft'` 插入 | 拒绝 | ✅ "AI 生成的知识必须以 ai_extracted 状态创建，不能以 draft 状态出生" |
+| 2 | `provenance='ai' + review_state='approved'` 插入 | 拒绝 | ✅ "…不能以 approved 状态出生" |
+| 3 | `UPDATE chunks SET body=…` | 拒绝 | ✅ "禁止修改 chunks：这是追加型表（append-only）" |
+| 4 | `TRUNCATE documents CASCADE` | 拒绝 | ✅ "禁止 TRUNCATE 表 documents：该表是历史证据链的一部分，只能逐行处理" |
+| 5 | `TRUNCATE selections CASCADE` | 拒绝 | ✅ "禁止 TRUNCATE 表 selections：…" |
+| 6 | 人工审核 `ai_extracted → reviewed → approved` | 成功 | ✅ 未报错（正常链路可用） |
+
+**③ 事后核对（重要：序列留痕）**
+
+| 项 | 结果 |
+|---|---|
+| 36 张表行数 | **全部一致**，总行数仍 **189** |
+| 序列 `audit_log_id_seq` | **2 → 4（推进 2）** |
+| 其余 4 个序列 | 未推进 |
+
+原因：探针 6（正常审核链路）在事务内触发了 `knowledge_units_state_log`，
+该触发器向 `audit_log` 插了两行（reviewed、approved 各一次）——写入被 ROLLBACK 撤销，
+但**序列已推进**。
+
+> **留痕声明**：`audit_log` 的下一个 id 将是 5，id 3、4 不存在。这是回滚探针造成的序列空洞，
+> **不是数据丢失**。后续审计看到 id 跳号时请以此为准。
+
+### 4.5 新表数据
 
 五张新表行数：**全部 0**（未写入任何业务数据）。
 
@@ -184,6 +242,7 @@ PG 版本 : 16.2     pgvector: 0.6.2
 | 5 | 身份隔离仍未实现 | `reviewed_by` 仍是字符串；`pg_roles` 只有 postgres 超级用户 |
 | 6 | 资料出境检查未实现 | 应用层无代码，仅文档约定 |
 | 7 | 原始响应加密 / 审计写入 | 未实现 |
+| 8 | `audit_log_id_seq` 已推进到 4（id 3、4 为回滚探针） | 序列空洞，非数据丢失 |
 
 ---
 
