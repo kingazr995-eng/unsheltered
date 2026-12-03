@@ -275,6 +275,11 @@
 
 ## 7. 迁移 SQL 草案（v2）
 
+> **实施后注记**：本节草案已被实际文件取代。权威版本是
+> `migrations/015_research_pipeline.sql`（v1.1），与本草案的差异是
+> **M1（AI 必须以 ai_extracted 出生）** 与 **L1（运行中计数更新专用报错）** 两处修正；
+> 结构部分（§1—§7）与实际文件一致。
+
 > 文件：`migrations/015_research_pipeline.sql`（**草案，未创建**）
 
 ```sql
@@ -570,6 +575,27 @@ GRANT UPDATE (review_state, reviewed_by, reviewed_at) ON knowledge_units TO unsh
 - 阶段 C 若不落地角色隔离，必须在验收报告与文档中保留这条安全限制，
   **不得宣称"数据库已实现 AI/人工身份隔离"**。
 
+### 8.3.1 出生状态约束（M1 修正）
+
+复核指出：旧规则只拦"出生即已审"，于是 `provenance='ai'` 以 `draft` 插入后，
+可以合法走 `draft → reviewed → approved`，**完全绕开 `ai_extracted` 候选态**。
+015 已修正为：
+
+> **`provenance='ai'` 的行只能以 `review_state='ai_extracted'` 创建。**
+> 其它任何出生状态（draft / reviewed / approved / rejected）都被拒绝。
+> 人工起草与导入用 `provenance='human'` / `'imported'`，不受此限。
+
+因此 `ai_extracted` 不是建议，而是**唯一入口**。
+
+### 8.3.2 批次计数的语义（L1 说明）
+
+`extraction_runs` 的四个计数（`candidates_emitted` / `candidates_kept` /
+`calls_total` / `calls_succeeded`）**只在收尾时一次性写入**，运行中不允许增量更新，
+否则报错文案为"运行中的批次不允许增量更新计数：计数在收尾时一次性写入（设计取舍）"。
+
+取舍理由：增量更新会在崩溃后留下无法与 `extraction_run_calls` 对账的中间计数；
+宁可让应用在内存里累计、收尾时一次写入。
+
 ### 8.4 合法审核状态转换（与 §7.7 白名单一致）
 
 | from → to | 谁做 | 附加条件 |
@@ -788,6 +814,8 @@ ALTER TABLE sources DROP COLUMN status;
 | 6 | 三表删除仍无技术强制 | 中 | 依赖权限与审计（均未实现） |
 | 7 | 视图 `v_affected_…` 依赖 `sources.status` 语义 | 低 | 需要在阶段 C 明确"默认列表"口径 |
 | 8 | 迁移 015 体量偏大（5 表 + 触发器替换） | 中 | 建议实施时拆两步：结构 → 触发器（仍属同一编号内分步提交评审） |
+| 9 | **`chunks.page_start NOT NULL` 只适用于分页介质**（L3） | 低 | `locator` 正则已支持时间戳（`12:30`），但 `page_start` 必填会让音视频转录片段无法入库。本期只做 PDF，**留待后续迁移**：要么放宽 `page_start` 为空，要么加 `time_start/time_end` 列 |
+| 10 | 运行中不更新计数（L1） | 低 | 崩溃时计数停留在初始值，需靠 `extraction_run_calls` 明细对账 |
 
 ---
 

@@ -8,6 +8,13 @@
 --   第二段 §8—§12：触发器（审核守卫 / chunks 不可变 / 批次终态 / 删除治理）
 --
 -- 迁移执行器把每个文件放在一个事务里；任一语句失败即整体回滚，不留半完成状态。
+--
+-- v1.1 修订（2026-12-03，代码复核 M1/L1/L3）：
+--   M1：AI 知识必须"以 ai_extracted 出生"。旧版只拦"出生即已审"，导致
+--       provenance='ai' 以 draft 插入后可以合法走 draft→reviewed→approved，完全绕开候选态。
+--   L1：运行中的批次不允许增量更新计数，改为专用报错文案（原先误报"不允许把终态改回 running"）。
+--   L3：已知限制——page_start NOT NULL 只适用于分页介质（PDF/纸质）；音视频转录片段
+--       需要时间轴定位，本期不支持，留待后续迁移（locator 正则已预留时间戳格式）。
 
 -- ============================================================ 第一段：结构
 
@@ -165,8 +172,11 @@ DECLARE
     allowed boolean;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        IF NEW.provenance = 'ai' AND NEW.review_state IN ('reviewed', 'approved') THEN
-            RAISE EXCEPTION 'AI 生成的知识不能直接以已审核状态创建：必须由人审核（reviewed_by）'
+        -- AI 产生的知识只能以候选态出生：否则可以先用 draft 插入、再走
+        -- draft→reviewed→approved，绕过 ai_extracted（复核 M1 指出的真实缺陷）。
+        IF NEW.provenance = 'ai' AND NEW.review_state <> 'ai_extracted' THEN
+            RAISE EXCEPTION 'AI 生成的知识必须以 ai_extracted 状态创建，不能以 % 状态出生',
+                NEW.review_state
                 USING ERRCODE = 'check_violation';
         END IF;
         RETURN NEW;
@@ -237,12 +247,21 @@ CREATE TRIGGER evidence_immutable
 -- §11 提取批次：只允许 running → 终态一次
 CREATE OR REPLACE FUNCTION extraction_run_finalize_only() RETURNS trigger AS $$
 BEGIN
+    -- 终态既不允许再改，也不允许改回 running（两种情况都属于"修改已收尾批次"）
     IF OLD.status <> 'running' THEN
-        RAISE EXCEPTION '提取批次 % 已是终态（%），不允许修改', OLD.id, OLD.status
+        RAISE EXCEPTION '提取批次 % 已是终态（%），不允许再修改或改回 running', OLD.id, OLD.status
             USING ERRCODE = 'restrict_violation';
     END IF;
-    IF NEW.status = 'running' THEN
-        RAISE EXCEPTION '不允许把终态改回 running' USING ERRCODE = 'restrict_violation';
+
+    -- L1：计数只在收尾时一次性写入。运行中增量更新会被拒绝，文案必须说明是"计数策略"
+    -- 而不是"终态回退"，否则排查时会误导。
+    IF NEW.status = 'running'
+       AND (NEW.candidates_emitted <> OLD.candidates_emitted
+            OR NEW.candidates_kept <> OLD.candidates_kept
+            OR NEW.calls_total <> OLD.calls_total
+            OR NEW.calls_succeeded <> OLD.calls_succeeded) THEN
+        RAISE EXCEPTION '运行中的批次不允许增量更新计数：计数在收尾时一次性写入（设计取舍）'
+            USING ERRCODE = 'restrict_violation';
     END IF;
     IF NEW.document_id <> OLD.document_id
        OR NEW.prompt_version_id IS DISTINCT FROM OLD.prompt_version_id

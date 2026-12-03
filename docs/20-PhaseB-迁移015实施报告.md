@@ -4,18 +4,24 @@
 > 授权范围：创建 015 迁移、写测试、**只在临时库执行**、跑回归、出报告。
 > 禁止项全部遵守：**未在持久库执行迁移、未改历史迁移、未改业务代码、未创建真实业务数据、未进入阶段 C**。
 >
-> 结论：**015 可在临时库原子执行；294 测试全过；持久库仍是 14 迁移 / 187 行 / `45bf5527…`。**
+> 结论：**015 可在临时库原子执行；302 测试全过；持久库仍是 14 迁移 / 187 行 / `45bf5527…`。**
+>
+> **v1.1 修订（2026-12-03，响应代码复核 M1/M2/L1/L2/L3）**：见第 12 节。
+> 015 当前 checksum 为 `621a9bbe…`（修订前 `e98b0790…`）；因 015 从未在持久库执行，修订不产生漂移。
 
 ---
 
 ## 1. 文件清单
 
-### 新增（2）
+### 新增（5）
 
 | 文件 | 说明 |
 |---|---|
-| `migrations/015_research_pipeline.sql` | 迁移本体（结构 §1—§7 + 触发器 §8—§12，共 12 节） |
-| `tests/test_migration_015.py` | 35 个用例（结构 / 审核 / 不可变 / 来源 / 迁移完整性） |
+| `migrations/015_research_pipeline.sql` | 迁移本体（结构 §1—§7 + 触发器 §8—§12）；v1.1 含 M1/L1 修正 |
+| `rollbacks/015_rollback.sql` | **真实回滚工件**（不在 migrations/，不会被自动执行） |
+| `scripts/fingerprint.py` | 指纹算法固化（可独立复算 `45bf5527…`） |
+| `tests/test_migration_015.py` | 39 个用例（结构 / 审核 / 不可变 / 来源 / 迁移完整性 / M1 / L1） |
+| `tests/test_rollback_015.py` | 4 个用例（回滚工件可执行、可重应用、旧 bug 复现） |
 
 ### 修改（2）
 
@@ -140,13 +146,13 @@
 
 ```
 [TEST] .venv/bin/python -m pytest -p no:cacheprovider -q
-       294 passed in 3.94s
+       302 passed in 4.43s
 ```
 
 | 项 | 数值 |
 |---|---|
-| 总数 | **294**（015 之前 259，新增 35） |
-| 通过 / 失败 / 跳过 | 294 / 0 / 0 |
+| 总数 | **302**（015 之前 259；015 相关新增 43） |
+| 通过 / 失败 / 跳过 | 302 / 0 / 0 |
 | 数据库用例 | 全部通过 `tests/dbtest.py` 的**守卫连接**（临时集群 + 拒绝持久库名） |
 
 **一处既有测试被更新**（已在第 1 节报备）：`test_phase2_schema.py::test_ai_knowledge_cannot_be_approved`
@@ -192,9 +198,30 @@
 
 ---
 
-## 10. 回滚方案
+## 10. 回滚方案（**已有真实工件**）
 
-迁移执行器无 downgrade。回滚 = 新增 `016_rollback_015.sql`（前向迁移）：
+迁移执行器无 downgrade。回滚工件：`rollbacks/015_rollback.sql`
+（放在 `rollbacks/`，执行器只扫 `migrations/`，因此**不会被自动执行**；须手工 `psql -f`）。
+
+```sql
+-- 摘要（完整版见工件）
+DROP VIEW v_affected_knowledge_by_source_status;
+DROP TRIGGER knowledge_units_review_guard;  DROP FUNCTION guard_knowledge_review();
+CREATE TRIGGER knowledge_units_ai_approval_guard ... EXECUTE FUNCTION forbid_ai_auto_approval();
+DROP TRIGGER extraction_runs_finalize;      DROP FUNCTION extraction_run_finalize_only();
+DROP TABLE knowledge_evidence, extraction_run_calls, chunks, extraction_runs, documents;
+DROP INDEX sources_status_idx; ALTER TABLE sources DROP COLUMN status;
+DELETE FROM schema_migrations WHERE version='015_research_pipeline.sql';
+```
+
+原方案三处缺陷已修正：
+1. **不存在工件** → 已落盘并加测试（`tests/test_rollback_015.py` 真的执行它）；
+2. **漏删两个新函数** → 现在显式 DROP；
+3. **恢复旧触发器会带回"人工无法审核 AI 卡片"的 bug** → 工件顶部有醒目警告，
+   并提供"变体 B"（只回滚新表、保留审核修正）；测试 `test_rollback_reintroduces_old_guard_bug`
+   把这个代价固化下来，避免有人不知不觉踩回去。
+
+原方案（仅历史参考）：
 
 ```sql
 DROP VIEW IF EXISTS v_affected_knowledge_by_source_status;
@@ -230,3 +257,21 @@ ALTER TABLE sources DROP COLUMN status;
 - 未进入阶段 C。
 
 **等待人工审批。** 审批通过后才考虑在持久库执行 015（需单独授权），以及阶段 C 的业务竖切。
+
+---
+
+## 12. 复核修正（M1 / M2 / L1 / L2 / L3）
+
+| 编号 | 复核意见 | 处理 | 证据 |
+|---|---|---|---|
+| **M1** | AI 卡可绕开 `ai_extracted`：`provenance='ai'` 以 `draft` 插入后可合法走到 approved | **在 015 内加约束**（015 未部署，改它不产生漂移）：AI 只能以 `ai_extracted` 出生，其它出生状态一律拒绝；`human`/`imported` 不受影响 | `test_ai_cannot_be_born_as_draft`、`test_ai_cannot_be_born_as_rejected`、`test_human_and_imported_may_be_born_as_draft`；docs/19 §8.3.1 |
+| **M2** | 回滚只有文档方案、无工件；且漏删两函数、会恢复旧 bug | 落盘 `rollbacks/015_rollback.sql`；显式 DROP 两个函数；删除 `schema_migrations` 记录以便重应用；顶部警告 + 变体 B；用测试真跑 | `tests/test_rollback_015.py` 4 个用例全过；`test_rollback_reintroduces_old_guard_bug` 证明代价 |
+| **L1** | 运行中计数更新被拒，且报错文案错（"不允许把终态改回 running"） | 新增分支：状态仍为 running 且计数变化 → 专用文案；终态修改统一为"已是终态…不允许再修改或改回 running"；收尾仍可一次性写计数 | `test_running_run_cannot_update_incrementally`（断言消息含"增量更新计数"且**不含**"终态"） |
+| **L2** | 指纹算法无记录、无法复算 | 固化 `scripts/fingerprint.py`（只读），算法与历史一致：`sha256(json{counts,dbs,mig})` 前 32 位 | 实测输出 `45bf552707f0bac6e249faa92ab41450`，与历史完全一致 |
+| **L3** | `chunks.page_start NOT NULL` 与 locator 的时间戳格式矛盾 | 本期只做 PDF，**不阻塞**；已在 SQL 头部注释与 docs/19 §17 记录为未来迁移项（放宽 page_start 或加 time 列） | `migrations/015` 头部 v1.1 注释；docs/19 风险 #9 |
+
+**修正后的 015 checksum**：`621a9bbe116c95e976ce6bb7ec8f89f317cfb436a53125fe1d8880481a9857ec`
+
+**为什么改 015 而不是新建 016**：015 从未在持久库执行，改它不会造成任何已部署环境的校验漂移；
+若另起 016，会让"回滚到 014"变成"回滚两个迁移"，反而更难审。如果你要求独立迁移文件，
+我可以拆成 016 并把 M1/L1 从 015 移除。
