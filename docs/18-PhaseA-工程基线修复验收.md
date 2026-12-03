@@ -256,3 +256,43 @@ if completion.response_model is not None and completion.response_model != comple
 3. 确认阶段 B 只写设计、不执行迁移；
 4. 阶段 B 需要你确认"编号 015 是否真的是下一个"——当前已执行到 014，
    按文件名排序下一个确实是 015，但设计时仍会核对 `schema_migrations` 的实际最大编号再定名。
+
+---
+
+## 补充 · 行数与指纹的时间点核对（应审计要求）
+
+### 数字构成（`[DB]` 实测）
+
+| 时点 | 行数 | 构成 |
+|---|---|---|
+| A1 清理前 | 188 | disciplines 160 + schema_migrations 14 + model_prices 6 + model_attempts 2 + model_calls 2 + model_providers 1 **+ selections 1 + research_reports 1 + scripts 1** |
+| A1 清理后 | 185 | 同上，去掉最后三项 |
+| A3 写入后（最终） | **187** | 185 **+ audit_log 2** |
+
+`[DB]` 当前 Top 行数：`disciplines 160 / schema_migrations 14 / model_prices 6 / audit_log 2 /
+model_attempts 2 / model_calls 2 / model_providers 1`，合计 **187**。
+确认：**185 → 187 的两行就是 A3 的 audit_log 记录**，没有其他表变动。
+
+### 两条 audit_log 记录（主键 / 时间 / 关联调用）
+
+| id | at（本地时间） | actor | action | entity_id（对应调用） | determination |
+|---|---|---|---|---|---|
+| **1** | 2026-12-03 14:23:56.844352+08 | `audit-2026-12-03` | `usage_unknown_marked` | `ea0432fb-67c8-43e9-8fc6-15d5c9e8a6b0` | `UNKNOWN` |
+| **2** | 2026-12-03 14:23:56.846147+08 | `audit-2026-12-03` | `usage_verified_retained` | `d928ad2b-22e9-4a69-bdbe-5c2a54cae617` | （null，属正常"保留"记录） |
+
+两条时间相差 1.8 毫秒，是同一个脚本连续写入。
+
+### 两个指纹对应的时间点
+
+| 指纹 | 对应时点 | 数据库状态 |
+|---|---|---|
+| `c7edd52254a32c55bfaab2f1703119bf` | **A1 清理刚完成**，A3 之前 | 14 迁移 / 185 行 / audit_log 0 行 |
+| `45bf552707f0bac6e249faa92ab41450` | **A3 写入后**，并已复核"跑完 259 测试仍不变" | 14 迁移 / 187 行 / audit_log 2 行 |
+
+两个指纹的差异**只来自 audit_log 的两行**（其余表行数与结构未变；数据库结构在阶段 A 无任何 DDL）。
+
+### 测试结果的时间与范围标注（按你的要求）
+
+- `259 passed in 3.40s` 的执行时间：**2026-12-03 约 14:30（Asia/Shanghai）**
+- 范围：仓库内全部 259 个用例（含 158 个走临时库的数据库用例），**不含任何真实 API 调用**
+- 该数字**仅代表阶段 A 结束时的状态**，不与后续批次的测试结果混用
