@@ -114,20 +114,45 @@ attempt 1 ──成功──→ status=success
 **刻意不做的**：不根据"输入内容哈希"自动生成幂等键。
 原因：那会让"同一个问题问两次"被静默去重，第二次拿不到答案也没有新调用记录 —— 这是最反直觉的失败方式。
 
-### 2.2 作用域
+### 2.2 作用域（已实现：迁移 014）
 
-- 数据库层：`UNIQUE (idempotency_key)`，全局唯一（不按 provider 分区）；
-- 语义层：一个键绑定**一次逻辑调用**，跨 provider/model 也不复用；
-- 生命周期：永久。同一键永远指向同一次调用，不因时间过期。
+**唯一性是 `(作用域, 键)`，不是全局字符串。**
 
-### 2.3 命中语义（三种终态 + 进行中）
+```
+idempotency_scope = <actor>#<business_scope>
+例：researcher-agent#ED-SEL-0007
+```
 
-| 命中状态 | 行为 | 理由 |
+| 组成 | 来源 | 校验 |
 |---|---|---|
-| `success` | 返回 `CallResult(replayed=True, status=success, completion=None)` | 不重发、不重复计费。**但拿不回正文**（原始响应不持久化，见 §2.5） |
-| `failed` | 返回历史失败（`replayed=True`） | 同一键不重试；要重试请用**新键**（新逻辑调用） |
-| `outcome_unknown` | 返回未知 | 可能已计费，绝不自动重发 |
-| `in_flight` | 抛 `IdempotentInProgress` | 另一个进程正在处理；调用方自己决定等待或放弃（本系统不阻塞等待） |
+| `actor` | Gateway 构造时确定（调用主体） | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` |
+| `business_scope` | 调用方传入（业务边界，如选题 ID） | `^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`，缺省 `default` |
+| `idempotency_key` | **只由调用方提供** | 长度 8—128，`^[A-Za-z0-9][A-Za-z0-9._:-]*$` |
+
+数据库层同时有 CHECK 兜底（`idempotency_key_format` / `idempotency_scope_format`），
+应用层校验失败时**不会走到数据库、也不会发请求**。
+
+**系统绝不做的事**：不自动生成幂等键；不从 Prompt 内容派生幂等键；不用全局字符串代替作用域。
+
+### 2.3 请求指纹与冲突（已实现）
+
+`request_fingerprint = SHA-256(canonical{provider, model, messages, params})`
+
+- 规范化：字典键排序、UTF-8、紧凑分隔符 → 同样内容永远同一指纹；
+- 覆盖：换模型、换消息、换参数，指纹全变；
+- 同键不同指纹 → **`IdempotencyConflict`**：拒绝执行、不发请求、不覆盖原记录、不新建行。
+
+### 2.3.1 命中语义（已实现）
+
+| 已有状态 | 行为 | 是否发请求 |
+|---|---|---|
+| `in_flight` | 抛 `IdempotentInProgress`（含已有 call_id） | ❌ |
+| `success` | 返回 `replayed=True` + 已有元数据 | ❌ |
+| `failed` | 返回 `replayed=True` + 已有失败 | ❌ |
+| `outcome_unknown` | 返回 `replayed=True` + 未知 | ❌ 绝不重发 |
+| 键不存在 | 抢占成功，正常执行 | ✅ |
+
+重放**拿不回正文**（原始响应不持久化），`completion=None` —— 这是已承认的局限，不是缺陷。
 
 ### 2.4 并发同键
 
@@ -239,7 +264,15 @@ status = 'in_flight'
 AND started_at < now() - (interval '15 minutes')   -- 可配 STALE_MINUTES
 ```
 
-### 5.2 动作
+### 5.2 动作（已定：只报告，不自动修复）
+
+审批决定：**第一版巡检只生成报告，不做任何 UPDATE。**
+
+报告内容：stale 的 `request_id` 列表、`started_at`、`scope`、幂等键、预留状态、
+以及"可能需要人工确认"的提示。原因：自动把 `in_flight` 改成 `outcome_unknown`
+会掩盖"进程其实还在跑"的情况，且无法区分崩溃与长耗时调用。
+
+以下 SQL 是**将来**自动修复版本的设计，本批不实现、不执行：
 
 ```sql
 UPDATE model_calls
@@ -263,10 +296,12 @@ UPDATE model_calls
 - 不碰任何终态行（DB 触发器也会拒绝）；
 - 不删除任何记录。
 
-### 5.4 巡检形式（Batch 2 范围）
+### 5.4 巡检形式
 
-只做**手动 CLI**：`python -m unsheltered sweep [--minutes 15] [--dry-run]`。
-定时化（systemd/cron/n8n）放到 Batch 3，避免在幂等与预算还没闭环时引入自动化。
+第一版：**手动 CLI，只读**——`python -m unsheltered sweep --report-only [--minutes 15]`，
+输出报告，不改数据库。定时化与自动修复都留到后续批次。
+
+**实现状态：NOT_IMPLEMENTED**（本批只做幂等）。
 
 ---
 
@@ -303,23 +338,52 @@ UPDATE budget_periods
 **已在 Phase 2 前置工程用双连接并发测试验证过（结果 `['ok','rejected']`）。**
 Batch 2 需要补的是：**在真实 Gateway 调用路径上的并发测试**（预算与幂等交叉）。
 
-### 6.4 unknown 调用的预算归属（待你确认的策略）
+### 6.4 unknown 调用的预算归属（已定：预留，不计 spent）
 
-预留被"冻结"后有三种处置：
+审批决定：**outcome_unknown 只占用预留（保持 `held`），不计入实际花费 `spent_usd`。**
 
-| 方案 | 做法 | 优点 | 缺点 |
-|---|---|---|---|
-| **A（建议）** | 巡检后按**预留上限**结算（实际记为 `actual=reserved`） | 不会超支；账本自洽 | 可能高估（多记花费） |
-| B | 释放预留，费用记为未知 | 不冤枉花费 | 可能超支（钱花了但预算显示免费） |
-| C | 永久冻结，人工判定 | 最准确 | 需要人；冻结会累积占额 |
+| 项 | 规则 |
+|---|---|
+| 预留状态 | 保持 `held`，不释放、不结算 |
+| `spent_usd` | **不增加**（没有可确认的实际花费） |
+| `reserved_usd` | 保持占用（这笔钱可能已经花掉，不能再借给别人） |
+| 释放条件 | 只能由人确认后显式释放（本批不做自动释放） |
+| 记录 | `audit_log` 记一条"unknown 占用预留，待人工判定" |
 
-建议 A，并在 `audit_log` 标记 `settled_on_unknown`，报告里注明"这是上限估计，不是账单"。
+为什么不按上限结算：结算会把"估计"写进实际花费，与"费用只能是估算"的口径冲突；
+而释放会让预算低估已花费。**占用但不结算**是唯一既不撒谎也不超支的做法。
+
+**实现状态：NOT_IMPLEMENTED**（本批只做幂等，预算在后续批次）。
+
+---
+
+## 6.5 模型身份不一致时的失败关闭策略（已定，**未实施**）
+
+审批要求：模型身份不一致时要**失败关闭（fail-closed）**，不是仅告警。
+
+| 情形 | 当前实现（Batch 1.1） | 已定策略（待实施） |
+|---|---|---|
+| `response_model` 与请求模型**不一致** | 业务成功 + `response_model_state=mismatch` + 告警 | **判失败**：`error_class = MODEL_IDENTITY_MISMATCH`，不返回内容 |
+| `response_model` **缺失** | 业务成功 + `state=missing` + 告警 | **判失败**：`MODEL_IDENTITY_UNVERIFIED`（无法验证身份就不接受结果） |
+| 一致 | 成功 | 不变 |
+
+理由：内容可用不等于"这条结果来自我要求的模型"。若中间层换了模型，
+下游所有引用该结果的知识卡都会带着错误的身份标签，事后无法追溯。
+
+**实现状态：NOT_IMPLEMENTED。** 本轮只做幂等，按"禁止顺带开发"的纪律未改动判定逻辑；
+现有 15 个 Batch 1.1 测试仍按"仅告警"的行为通过。实施时需要同步改这 3 个测试并新增失败用例。
 
 ---
 
 ## 7. 数据库迁移需求（**本轮不执行**）
 
-### 7.1 必需：迁移 013（仅索引）
+### 7.1 已实施：迁移 013（provider_usage）与 014（幂等作用域）
+
+> 原设计只计划了一个索引迁移；实际实施后为两个迁移：
+> - `013_provider_usage.sql`：Batch 1.1 的供应商用量与费用（见 docs/14）
+> - `014_idempotency_scope.sql`：幂等作用域 + 请求指纹 + 复合唯一约束
+
+### 7.1.1 原计划：索引（已包含在 013 中）
 
 ```sql
 -- 巡检扫描用：status='in_flight' 的行按 started_at 找老的

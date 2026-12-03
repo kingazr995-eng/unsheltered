@@ -42,6 +42,8 @@ class Ledger:
         idempotency_key: Optional[str] = None,
         prompt_version_id: Optional[str] = None,
         prompt_sha256: Optional[str] = None,
+        idempotency_scope: Optional[str] = None,
+        request_fingerprint: Optional[str] = None,
     ) -> str:
         """写入 in_flight 记录。必须在发送请求之前调用并被提交。"""
         try:
@@ -49,12 +51,14 @@ class Ledger:
                 """
                 INSERT INTO model_calls
                     (request_id, provider, model, status, actor, params,
-                     trace_id, idempotency_key, prompt_version_id, prompt_sha256)
-                VALUES (%s, %s, %s, 'in_flight', %s, %s::jsonb, %s, %s, %s, %s)
+                     trace_id, idempotency_key, idempotency_scope, request_fingerprint,
+                     prompt_version_id, prompt_sha256)
+                VALUES (%s, %s, %s, 'in_flight', %s, %s::jsonb, %s, %s, %s, %s, %s, %s)
                 """,
                 (request_id, provider, model, actor,
                  json.dumps(params or {}, ensure_ascii=False),
-                 trace_id, idempotency_key, prompt_version_id, prompt_sha256),
+                 trace_id, idempotency_key, idempotency_scope, request_fingerprint,
+                 prompt_version_id, prompt_sha256),
             )
         except Exception as exc:  # noqa: BLE001 - 统一转成 LedgerError
             raise LedgerError("写入 in_flight 失败：%s" % _reason(exc)) from None
@@ -70,23 +74,25 @@ class Ledger:
         error_class: Optional[str] = None,
         retryable: bool = False,
         backoff_ms: Optional[int] = None,
-    ) -> None:
-        """记录一次物理请求。status ∈ success / failed / unknown。"""
+    ) -> int:
+        """记录一次物理请求，返回系统生成的 attempt_id。status ∈ success/failed/unknown。"""
         if status not in ("success", "failed", "unknown"):
             raise LedgerError("非法的 attempt 状态：%s" % status)
         try:
-            self._conn.execute(
+            attempt_id = self._conn.execute(
                 """
                 INSERT INTO model_attempts
                     (request_id, attempt_no, status, http_status, latency_ms,
                      error_class, retryable, backoff_ms, finished_at)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
+                RETURNING id
                 """,
                 (request_id, attempt_no, status, http_status, latency_ms,
                  error_class, retryable, backoff_ms),
-            )
+            ).fetchone()[0]
         except Exception as exc:  # noqa: BLE001
             raise LedgerError("写入 attempt 失败：%s" % _reason(exc)) from None
+        return attempt_id
 
     def finish_success(
         self,
@@ -158,6 +164,71 @@ class Ledger:
             "结束调用（outcome_unknown）",
         )
 
+
+    def claim_call(
+        self,
+        request_id: str,
+        provider: str,
+        model: str,
+        actor: str,
+        params: Optional[Dict[str, Any]],
+        idempotency_scope: str,
+        idempotency_key: str,
+        request_fingerprint: str,
+        trace_id: Optional[str] = None,
+        prompt_version_id: Optional[str] = None,
+        prompt_sha256: Optional[str] = None,
+    ):
+        """以幂等键抢占执行权。
+
+        返回 None 表示抢到（已写入 in_flight，可以发请求）；
+        否则返回已存在的调用（ExistingCall），由上层按命中语义处理。
+
+        并发安全完全依赖数据库唯一约束：
+        `ON CONFLICT DO NOTHING` 会让第二个写入者阻塞到第一个事务提交，
+        然后拿到 0 行 —— 不需要任何进程内锁。
+        """
+        from .idempotency import ExistingCall
+
+        try:
+            row = self._conn.execute(
+                """
+                INSERT INTO model_calls
+                    (request_id, provider, model, status, actor, params,
+                     trace_id, idempotency_key, idempotency_scope, request_fingerprint,
+                     prompt_version_id, prompt_sha256)
+                VALUES (%s, %s, %s, 'in_flight', %s, %s::jsonb, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
+                RETURNING request_id
+                """,
+                (request_id, provider, model, actor,
+                 json.dumps(params or {}, ensure_ascii=False),
+                 trace_id, idempotency_key, idempotency_scope, request_fingerprint,
+                 prompt_version_id, prompt_sha256),
+            ).fetchone()
+        except Exception as exc:  # noqa: BLE001
+            raise LedgerError("幂等抢占失败：%s" % _reason(exc)) from None
+
+        if row is not None:
+            return None
+
+        existing = self._conn.execute(
+            """
+            SELECT request_id, status, request_fingerprint, started_at,
+                   cost_estimated, cost_currency, price_version, latency_ms
+            FROM model_calls
+            WHERE idempotency_scope = %s AND idempotency_key = %s
+            """,
+            (idempotency_scope, idempotency_key),
+        ).fetchone()
+        if existing is None:
+            raise LedgerError("幂等键冲突但查不到已存在记录（作用域 %s）" % idempotency_scope)
+        return ExistingCall(
+            request_id=str(existing[0]), status=str(existing[1]),
+            fingerprint=str(existing[2]), started_at=existing[3],
+            cost_estimated=existing[4], cost_currency=existing[5],
+            price_version=existing[6], latency_ms=existing[7],
+        )
 
     # ---------------------------------------------------------------- 供应商用量
 

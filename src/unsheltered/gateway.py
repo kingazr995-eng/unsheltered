@@ -1,13 +1,15 @@
-"""Model Gateway（Batch 1.1）。
+"""Model Gateway（Batch 2-A：幂等）。
 
-在 Batch 1 基础上修复五件事：
-1. 解析失败保留 HTTP 状态；
-2. 「供应商那一侧」的用量与费用单独记入 provider_usage（业务失败也记）；
-3. finish_reason / truncated 入库并告警；
-4. 请求模型与响应模型分别记录，不一致/缺失都告警；
-5. 记录下发时实际生效的 thinking 配置。
+本轮只加幂等。不做：自动重试、预算预留/扣减、崩溃巡检、Prompt Registry 扩展、自动恢复。
 
-不做：自动重试、幂等、预算、Prompt Registry（Batch 2）。
+幂等的持久化边界（本轮最重要的一条设计）：
+  ① 先用幂等键抢占并**提交** in_flight 行（数据库事务）
+  ② 提交成功之后，才发出供应商请求
+  ③ 请求回来后，在事务里写 attempt + provider_usage + 终态
+数据库事务与外部 HTTP 不是同一个原子事务。因此：
+  - 提交失败 → 请求绝不发出（顺序保证）；
+  - 提交成功后崩溃 → 留下 in_flight，同键再次提交只会返回"处理中"，永不重发；
+  - 这正是唯一能保证"最多发送一次"的边界。
 """
 from __future__ import annotations
 
@@ -15,9 +17,19 @@ import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 from .errors import ErrorCode, ProviderError
+from .idempotency import (
+    ExistingCall,
+    IdempotencyConflict,
+    IdempotentInProgress,
+    build_scope,
+    classify_hit,
+    request_fingerprint,
+    validate_key,
+)
 from .ledger import Ledger, LedgerError, new_request_id
 from .modelconfig import Holidays, PricingConfig
 from .pricing import CostEstimate, PriceTable, estimate, time_band
@@ -36,6 +48,13 @@ class CallResult:
     latency_ms: int = 0
     attempts: int = 1
     warnings: Tuple[str, ...] = field(default_factory=tuple)
+    replayed: bool = False                   # True = 命中已有调用，本次没有发请求
+    attempt_ids: Tuple[int, ...] = field(default_factory=tuple)
+
+    @property
+    def call_id(self) -> str:
+        """逻辑调用 ID（系统生成）。"""
+        return self.request_id
 
     @property
     def ok(self) -> bool:
@@ -54,7 +73,6 @@ class Gateway:
         conn: Any,
         clock: Optional[Callable[[], datetime]] = None,
     ) -> None:
-        # 必须用 autocommit 连接：否则已有隐式事务时 in_flight 不会被真正提交
         if not getattr(conn, "autocommit", False):
             raise ValueError(
                 "Gateway 需要 autocommit=True 的连接："
@@ -86,30 +104,55 @@ class Gateway:
         request_id: Optional[str] = None,
         trace_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
+        idempotency_scope: Optional[str] = None,
         prompt_version_id: Optional[str] = None,
         prompt_sha256: Optional[str] = None,
     ) -> CallResult:
         request_id = request_id or new_request_id()
 
-        with self._conn.transaction():
-            self._ledger.start_call(
+        # ① 幂等抢占（有键才走这条路）。抢占行在这里就提交了。
+        fingerprint: Optional[str] = None
+        if idempotency_key is not None:
+            key = validate_key(idempotency_key)
+            scope = build_scope(self._actor, idempotency_scope)
+            fingerprint = request_fingerprint(
+                self.provider_name, self.model_name, messages, params)
+            existing = self._ledger.claim_call(
                 request_id=request_id,
                 provider=self.provider_name,
                 model=self.model_name,
                 actor=self._actor,
                 params=params,
+                idempotency_scope=scope,
+                idempotency_key=key,
+                request_fingerprint=fingerprint,
                 trace_id=trace_id,
-                idempotency_key=idempotency_key,
                 prompt_version_id=prompt_version_id,
                 prompt_sha256=prompt_sha256,
             )
+            if existing is not None:
+                return self._replay(existing, fingerprint)
+        else:
+            with self._conn.transaction():
+                self._ledger.start_call(
+                    request_id=request_id,
+                    provider=self.provider_name,
+                    model=self.model_name,
+                    actor=self._actor,
+                    params=params,
+                    trace_id=trace_id,
+                    idempotency_key=None,
+                    prompt_version_id=prompt_version_id,
+                    prompt_sha256=prompt_sha256,
+                )
 
+        # ② 提交之后才发请求
         started = time.monotonic()
         try:
             completion = self._provider.chat(messages, params)
         except ProviderError as exc:
             return self._finalise_error(request_id, exc, started)
-        except Exception as exc:  # noqa: BLE001 - 未知异常不能伪装成失败
+        except Exception as exc:  # noqa: BLE001
             log.warning("model call %s 发生未预期异常：%s", request_id, type(exc).__name__)
             wrapped = ProviderError(
                 ErrorCode.OUTCOME_UNKNOWN,
@@ -120,9 +163,9 @@ class Gateway:
         latency_ms = _elapsed_ms(started)
         usage: Optional[Usage] = completion.usage
         if usage is None:
-            # 防御：成功路径必须有 usage，否则无法计量（provider 侧已拦，这里兜底）
             err = ProviderError(ErrorCode.RESPONSE_INVALID,
-                                "成功响应缺少 usage，无法计量", http_status=completion.http_status)
+                                "成功响应缺少 usage，无法计量",
+                                http_status=completion.http_status)
             return self._finalise_error(request_id, err, started)
 
         cost = self._estimate(usage)
@@ -130,8 +173,9 @@ class Gateway:
         for warning in warnings:
             log.warning("model call %s: %s", request_id, warning)
 
+        # ③ 收尾（同一事务）
         with self._conn.transaction():
-            self._ledger.record_attempt(
+            attempt_id = self._ledger.record_attempt(
                 request_id=request_id, attempt_no=1, status="success",
                 http_status=completion.http_status, latency_ms=latency_ms,
                 error_class=None, retryable=False,
@@ -152,7 +196,45 @@ class Gateway:
             )
 
         return CallResult(request_id=request_id, status="success", completion=completion,
-                          cost=cost, latency_ms=latency_ms, attempts=1, warnings=warnings)
+                          cost=cost, latency_ms=latency_ms, attempts=1,
+                          warnings=warnings, attempt_ids=(attempt_id,))
+
+    # ---------------------------------------------------------------- 命中
+
+    def _replay(self, existing: ExistingCall, fingerprint: str) -> CallResult:
+        """同键命中：不发送任何请求。"""
+        kind = classify_hit(existing, fingerprint)
+
+        if kind == "conflict":
+            raise IdempotencyConflict(existing.request_id)
+        if kind == "in_flight":
+            raise IdempotentInProgress(existing.request_id, existing.started_at)
+
+        cost = None
+        if existing.cost_estimated is not None:
+            cost = CostEstimate(
+                amount=Decimal(str(existing.cost_estimated)),
+                currency=(existing.cost_currency or "USD").strip(),
+                price_version=existing.price_version or "unknown",
+                time_band=self._band_for(existing.request_id),
+            )
+        log.info("model call 命中幂等键，返回已有结果 %s（%s）", existing.request_id, existing.status)
+        return CallResult(
+            request_id=existing.request_id,
+            status=existing.status,
+            completion=None,                       # 原始响应不持久化，重放拿不回正文
+            cost=cost,
+            latency_ms=existing.latency_ms or 0,
+            attempts=0,
+            warnings=("replayed:existing_call",),
+            replayed=True,
+        )
+
+    def _band_for(self, request_id: str) -> str:
+        row = self._conn.execute(
+            "SELECT time_band FROM provider_usage WHERE request_id = %s "
+            "AND time_band IS NOT NULL LIMIT 1", (request_id,)).fetchone()
+        return row[0] if row else "unknown"
 
     # ---------------------------------------------------------------- 收尾
 
@@ -171,13 +253,12 @@ class Gateway:
         thinking = snapshot.get("thinking")
 
         if snapshot == {}:
-            # 没拿到可用快照时的三种情形
             if error.http_status is None:
-                usage_source = "no_response"          # 连接失败/超时/中断
+                usage_source = "no_response"
             elif 200 <= error.http_status < 300:
-                usage_source = "provider_no_usage"    # 拿到了 200 但没有可用结构
+                usage_source = "provider_no_usage"
             else:
-                usage_source = "http_error"           # 非 200 响应
+                usage_source = "http_error"
         else:
             usage_source = "provider_response" if usage is not None else "provider_no_usage"
 
@@ -185,7 +266,7 @@ class Gateway:
         warnings = tuple(self._warnings_from(error, snapshot))
 
         with self._conn.transaction():
-            self._ledger.record_attempt(
+            attempt_id = self._ledger.record_attempt(
                 request_id=request_id, attempt_no=1, status=attempt_status,
                 http_status=error.http_status, latency_ms=latency_ms,
                 error_class=error.code.value, retryable=error.retryable,
@@ -209,11 +290,8 @@ class Gateway:
         return CallResult(
             request_id=request_id,
             status="outcome_unknown" if unknown else "failed",
-            error=error,
-            cost=cost,
-            latency_ms=latency_ms,
-            attempts=1,
-            warnings=warnings,
+            error=error, cost=cost, latency_ms=latency_ms, attempts=1,
+            warnings=warnings, attempt_ids=(attempt_id,),
         )
 
     # ---------------------------------------------------------------- 辅助
@@ -238,8 +316,7 @@ class Gateway:
 
     def _warnings_from(self, error: ProviderError, snapshot: Dict[str, Any]):
         warnings = []
-        finish_reason = snapshot.get("finish_reason")
-        if finish_reason == "length":
+        if snapshot.get("finish_reason") == "length":
             warnings.append("response_truncated:finish_reason=length")
         if snapshot:
             requested = snapshot.get("request_model") or self.model_name

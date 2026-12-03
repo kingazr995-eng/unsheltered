@@ -127,7 +127,7 @@ def test_price_rejects_duplicate_version(conn):
 
 def test_in_flight_row_can_be_created_before_request(conn):
     """发请求前必须先落库（第 3 条审批要求）。"""
-    rid = insert_call(conn, idempotency_key="ED-SEL-0001:extract:v1")
+    rid = insert_call(conn)
     row = conn.execute("SELECT status, finished_at FROM model_calls WHERE request_id=%s",
                        (rid,)).fetchone()
     assert row[0] == "in_flight"
@@ -198,11 +198,28 @@ def test_cost_basis_only_allows_estimate(conn):
           (new_request_id(),), "cost_basis")
 
 
-def test_idempotency_key_is_unique(conn):
-    insert_call(conn, idempotency_key="same-key")
+def test_idempotency_key_is_unique_within_scope(conn):
+    """Batch 2-A 起唯一性是 (作用域, 键)，不再是全局字符串。"""
+    fp = "a" * 64
+    insert_call(conn, idempotency_key="same-key", idempotency_scope="actor#scope",
+                request_fingerprint=fp)
+    fails(conn, """INSERT INTO model_calls (request_id, provider, model, status, actor,
+                    idempotency_key, idempotency_scope, request_fingerprint)
+                    VALUES (%s,'deepseek','deepseek-flash','in_flight','test',
+                    'same-key','actor#scope',%s)""",
+          (new_request_id(), fp), "idempotency_scoped_unique")
+    # 不同作用域可以复用同一个键
+    ok(conn, """INSERT INTO model_calls (request_id, provider, model, status, actor,
+              idempotency_key, idempotency_scope, request_fingerprint)
+              VALUES (%s,'deepseek','deepseek-flash','in_flight','test',
+              'same-key','other#scope',%s)""", (new_request_id(), fp))
+
+
+def test_idempotency_fields_must_be_together(conn):
+    """键、作用域、指纹必须同时存在或同时为空。"""
     fails(conn, "INSERT INTO model_calls (request_id, provider, model, status, actor, idempotency_key) "
-                "VALUES (%s,'deepseek','deepseek-flash','in_flight','test','same-key')",
-          (new_request_id(),), "idempotency_key")
+                "VALUES (%s,'deepseek','deepseek-flash','in_flight','test','only-key')",
+          (new_request_id(),), "idempotency_fields_together")
 
 
 # ---------------------------------------------------------------- 物理尝试
