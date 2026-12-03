@@ -25,3 +25,7 @@ __pycache__/
 managed_storage/
 inbox/*
 !inbox/.gitkeep
+
+# C1-2 测试产物：含原文摘录、真值表、解析输出，禁止入库（版权约束，见 docs/35）
+artifacts/
+!artifacts/.gitkeep
