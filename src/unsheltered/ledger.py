@@ -158,6 +158,90 @@ class Ledger:
             "结束调用（outcome_unknown）",
         )
 
+
+    # ---------------------------------------------------------------- 供应商用量
+
+    def record_provider_usage(
+        self,
+        request_id: str,
+        attempt_no: int,
+        usage_source: str,
+        request_model: str,
+        response_model_state: str,
+        usage: Optional[Usage] = None,
+        cost: Optional["CostEstimate"] = None,
+        finish_reason: Optional[str] = None,
+        truncated: bool = False,
+        response_model: Optional[str] = None,
+        thinking_effective=None,
+    ) -> None:
+        """记录「供应商那一侧」发生了什么（Batch 1.1）。
+
+        与 model_calls 独立：业务失败也可能已经花了钱，这张表负责把花费记下来。
+        只有 usage_source='provider_response' 才允许带 token 与费用；其余一律 NULL。
+        """
+        if usage_source not in ("provider_response", "provider_no_usage",
+                                "http_error", "no_response"):
+            raise LedgerError("非法的 usage_source：%s" % usage_source)
+        if usage_source == "provider_response":
+            if usage is None or cost is None:
+                raise LedgerError("provider_response 必须同时提供 usage 与 cost")
+        else:
+            if usage is not None or cost is not None:
+                raise LedgerError("%s 不得携带 token 或费用（不允许伪造）" % usage_source)
+
+        import json as _json
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO provider_usage
+                    (request_id, attempt_no, usage_source,
+                     input_cache_hit_tokens, input_cache_miss_tokens,
+                     output_tokens, total_tokens,
+                     cost_estimated, cost_currency, price_version, time_band,
+                     finish_reason, truncated,
+                     request_model, response_model, response_model_state,
+                     thinking_effective)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                """,
+                (
+                    request_id, attempt_no, usage_source,
+                    usage.cache_hit_input if usage else None,
+                    usage.cache_miss_input if usage else None,
+                    usage.output if usage else None,
+                    usage.total if usage else None,
+                    cost.amount if cost else None,
+                    cost.currency if cost else None,
+                    cost.price_version if cost else None,
+                    cost.time_band if cost else None,
+                    finish_reason, truncated,
+                    request_model, response_model, response_model_state,
+                    _json.dumps(thinking_effective, ensure_ascii=False)
+                    if thinking_effective is not None else None,
+                ),
+            )
+        except LedgerError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise LedgerError("写入 provider_usage 失败：%s" % _reason(exc)) from None
+
+    def fetch_provider_usage(self, request_id: str):
+        row = self._conn.execute(
+            """
+            SELECT usage_source, input_cache_hit_tokens, input_cache_miss_tokens,
+                   output_tokens, total_tokens, cost_estimated, cost_currency,
+                   price_version, time_band, finish_reason, truncated,
+                   request_model, response_model, response_model_state
+            FROM provider_usage WHERE request_id = %s ORDER BY attempt_no
+            """,
+            (request_id,),
+        ).fetchall()
+        keys = ("usage_source", "cache_hit_input", "cache_miss_input", "output_tokens",
+                "total_tokens", "cost_estimated", "cost_currency", "price_version",
+                "time_band", "finish_reason", "truncated", "request_model",
+                "response_model", "response_model_state")
+        return [dict(zip(keys, r)) for r in row]
+
     # ---------------------------------------------------------------- 读
 
     def fetch(self, request_id: str) -> Optional[Dict[str, Any]]:

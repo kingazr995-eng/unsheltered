@@ -36,13 +36,20 @@ class Usage:
 
 @dataclass(frozen=True)
 class ChatCompletion:
-    """一次成功调用的统一结果。"""
+    """一次成功调用的统一结果。
+
+    usage 是从 Optional 的：供应商可能不返回 usage，那种情况下不得伪造数据，
+    由上层按「不可计量」处理。
+    """
 
     text: str
     finish_reason: Optional[str]
-    usage: Usage
+    usage: Optional[Usage]
     http_status: int
-    model: str
+    model: str                                  # 请求用的模型 ID
+    response_model: Optional[str] = None        # 响应回显的模型 ID（可能缺失）
+    truncated: bool = False                     # finish_reason == 'length'
+    thinking_effective: Optional[Dict[str, Any]] = None
 
 
 Message = Dict[str, str]

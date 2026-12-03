@@ -90,6 +90,7 @@ class ProviderError(Exception):
         message: str = "",
         http_status: Optional[int] = None,
         provider_message: str = "",
+        usage_snapshot: Optional[dict] = None,
     ) -> None:
         self.code = code
         self.http_status = http_status
@@ -98,6 +99,8 @@ class ProviderError(Exception):
         # 只保留截断后的、不含敏感内容的说明
         self.safe_message = (message or code.value)[:MAX_MESSAGE_CHARS]
         self.provider_message = (provider_message or "")[:MAX_MESSAGE_CHARS]
+        # 供应商那一侧的观察（可能含可确认的 usage）。失败也要能记账。
+        self.usage_snapshot = usage_snapshot
         super().__init__("%s: %s" % (code.value, self.safe_message))
 
     def to_ledger_fields(self):

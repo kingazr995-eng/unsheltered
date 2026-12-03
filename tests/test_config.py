@@ -12,6 +12,9 @@ from unsheltered import config
 
 
 def test_missing_required_names_the_variable_not_the_secret(monkeypatch, tmp_path):
+    # 显式声明本用例测的是 TCP 模式：否则前面跑过的数据库测试会把
+    # POSTGRES_SOCKET_DIR 留在环境里，socket 模式不要求 HOST/PASSWORD，断言就会失效。
+    monkeypatch.delenv("POSTGRES_SOCKET_DIR", raising=False)
     for key in ("POSTGRES_HOST", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("POSTGRES_PASSWORD", "super-secret-value")

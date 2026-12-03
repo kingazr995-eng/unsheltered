@@ -1,15 +1,18 @@
 """DeepSeek Provider Adapter（OpenAI 兼容协议）。
 
-约束：
-1. 模型 ID、地址、超时、参数全部来自配置，本文件不硬编码模型名与地址；
-2. API Key 由调用方从安全配置注入，不写入日志、不进入异常消息；
-3. 只做「构造请求 → 经 Transport 发送 → 解析响应 → 映射统一结构」；
-4. 厂商原始响应不出本文件。
+Batch 1.1 修复点：
+1. 解析失败时**保留 HTTP 状态**（200 就不该显示成 None）；
+2. 先解析 usage，再做内容判定 —— 这样「200 但内容为空」也能记下供应商真实用量；
+3. 记录 finish_reason 与 truncated（finish_reason == 'length'）；
+4. 记录请求模型与响应回显模型，缺失不填、不一致要能被上层发现；
+5. 记录下发时实际生效的 thinking 配置（不做全局默认）。
+
+约定：厂商原始响应不出本文件；密钥只用于构造请求头，永不进入异常或日志。
 """
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 from ..errors import ErrorCode, ProviderError, classify_http_status
 from ..modelconfig import ModelSpec, Timeouts
@@ -17,11 +20,10 @@ from ..transport import HTTPRequest, HTTPTransport, TransportError
 from .base import ChatCompletion, Message, Usage
 
 CHAT_PATH = "/chat/completions"
+THINKING_KEY = "thinking"
 
 
 class DeepSeekProvider:
-    """DeepSeek（OpenAI 兼容）适配器。"""
-
     def __init__(
         self,
         provider_name: str,
@@ -38,22 +40,14 @@ class DeepSeekProvider:
         self.name = provider_name
         self.model_name = model.name
         self._model = model
-        self._api_key = api_key      # 只用于构造请求头，永不外泄
+        self._api_key = api_key
         self._transport = transport
         self._base_url = base_url.rstrip("/")
         self._timeouts = timeouts
 
-    # ---------------------------------------------------------------- 请求构造
+    # ---------------------------------------------------------------- 参数
 
-    def build_request(
-        self,
-        messages: Sequence[Message],
-        params: Optional[Dict[str, Any]] = None,
-        timeout_s: Optional[float] = None,
-    ) -> HTTPRequest:
-        if not messages:
-            raise ProviderError(ErrorCode.INVALID_REQUEST, "messages 不能为空")
-
+    def _merge_params(self, params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         merged: Dict[str, Any] = dict(self._model.default_params)
         if params:
             merged.update(params)
@@ -61,21 +55,40 @@ class DeepSeekProvider:
         max_tokens = merged.get("max_tokens")
         if max_tokens is not None:
             try:
-                max_tokens_int = int(max_tokens)
+                value = int(max_tokens)
             except (TypeError, ValueError):
                 raise ProviderError(ErrorCode.INVALID_REQUEST, "max_tokens 必须是整数") from None
-            if max_tokens_int <= 0:
+            if value <= 0:
                 raise ProviderError(ErrorCode.INVALID_REQUEST, "max_tokens 必须大于 0")
-            if max_tokens_int > self._model.max_output:
+            if value > self._model.max_output:
                 raise ProviderError(
                     ErrorCode.INVALID_REQUEST,
-                    "max_tokens=%d 超过模型上限 %d" % (max_tokens_int, self._model.max_output),
+                    "max_tokens=%d 超过模型上限 %d" % (value, self._model.max_output),
                 )
-            merged["max_tokens"] = max_tokens_int
+            merged["max_tokens"] = value
+        return merged
+
+    # ---------------------------------------------------------------- 请求
+
+    def build_request(
+        self,
+        messages: Sequence[Message],
+        params: Optional[Dict[str, Any]] = None,
+        timeout_s: Optional[float] = None,
+    ) -> HTTPRequest:
+        return self._build_request(messages, self._merge_params(params), timeout_s)
+
+    def _build_request(
+        self,
+        messages: Sequence[Message],
+        merged: Dict[str, Any],
+        timeout_s: Optional[float],
+    ) -> HTTPRequest:
+        if not messages:
+            raise ProviderError(ErrorCode.INVALID_REQUEST, "messages 不能为空")
 
         body = {"model": self._model.name, "messages": list(messages)}
         body.update(merged)
-
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = (
             ("content-type", "application/json"),
@@ -99,12 +112,12 @@ class DeepSeekProvider:
         params: Optional[Dict[str, Any]] = None,
         timeout_s: Optional[float] = None,
     ) -> ChatCompletion:
-        request = self.build_request(messages, params, timeout_s)
+        merged = self._merge_params(params)
+        request = self._build_request(messages, merged, timeout_s)
 
         try:
             response = self._transport.send(request)
         except TransportError as exc:
-            # 请求是否已发出决定错误性质：不能把"不确定"伪装成"失败"
             if exc.sent:
                 raise ProviderError(
                     ErrorCode.OUTCOME_UNKNOWN,
@@ -118,46 +131,89 @@ class DeepSeekProvider:
         if response.status_code != 200:
             raise self._http_error(response.status_code, response.body)
 
-        return self._parse_success(response.status_code, response.body)
+        return self._parse_success(response.status_code, response.body, merged)
 
-    # ---------------------------------------------------------------- 响应解析
+    # ---------------------------------------------------------------- 解析
 
-    def _parse_success(self, status: int, body: bytes) -> ChatCompletion:
+    def _snapshot(self, usage: Optional[Usage], finish_reason: Optional[str],
+                  response_model: Optional[str], merged: Dict[str, Any]) -> Dict[str, Any]:
+        """供应商那一侧的观察。失败时也随异常带走，供账本记录。"""
+        return {
+            "usage": usage,
+            "finish_reason": finish_reason,
+            "request_model": self._model.name,
+            "response_model": response_model,
+            "truncated": finish_reason == "length",
+            "thinking": merged.get(THINKING_KEY),
+        }
+
+    def _parse_success(self, status: int, body: bytes,
+                       merged: Dict[str, Any]) -> ChatCompletion:
+        # 结构层面的失败：没有可用的快照，但仍要保留 HTTP 状态
         try:
             payload = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ProviderError(ErrorCode.RESPONSE_INVALID,
-                                "响应不是合法 JSON（%d 字节）" % len(body)) from None
+                                "响应不是合法 JSON（%d 字节）" % len(body),
+                                http_status=status) from None
 
         if not isinstance(payload, dict):
-            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应顶层不是对象")
+            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应顶层不是对象",
+                                http_status=status)
 
         choices = payload.get("choices")
         if not isinstance(choices, list) or not choices:
-            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应缺少 choices")
+            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应缺少 choices",
+                                http_status=status)
 
         choice = choices[0]
         if not isinstance(choice, dict):
-            raise ProviderError(ErrorCode.RESPONSE_INVALID, "choices[0] 不是对象")
+            raise ProviderError(ErrorCode.RESPONSE_INVALID, "choices[0] 不是对象",
+                                http_status=status)
         message = choice.get("message")
         if not isinstance(message, dict):
-            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应缺少 message")
+            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应缺少 message",
+                                http_status=status)
 
         content = message.get("content")
-        if not isinstance(content, str) or content == "":
-            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应内容为空")
+        finish_reason = choice.get("finish_reason")
+        response_model = payload.get("model")
+        if not isinstance(response_model, str) or not response_model.strip():
+            response_model = None                     # 缺失就不填，标记 unverified
 
+        # 先解析 usage：即使内容不可用，「花了多少」也必须能记下来
         usage_raw = payload.get("usage")
-        if not isinstance(usage_raw, dict):
-            raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应缺少 usage（无法计量）")
-        usage = self._parse_usage(usage_raw)
+        usage: Optional[Usage] = None
+        if isinstance(usage_raw, dict):
+            usage = self._parse_usage(usage_raw)
+
+        snapshot = self._snapshot(usage, finish_reason, response_model, merged)
+
+        if not isinstance(content, str) or content == "":
+            raise ProviderError(
+                ErrorCode.RESPONSE_INVALID,
+                "响应内容为空（finish_reason=%r）" % (finish_reason,),
+                http_status=status,
+                usage_snapshot=snapshot,
+            )
+
+        if usage is None:
+            raise ProviderError(
+                ErrorCode.RESPONSE_INVALID,
+                "响应缺少 usage（无法计量，不做估算）",
+                http_status=status,
+                usage_snapshot=snapshot,
+            )
 
         return ChatCompletion(
             text=content,
-            finish_reason=choice.get("finish_reason"),
+            finish_reason=finish_reason,
             usage=usage,
             http_status=status,
-            model=str(payload.get("model") or self._model.name),
+            model=self._model.name,
+            response_model=response_model,
+            truncated=(finish_reason == "length"),
+            thinking_effective=merged.get(THINKING_KEY),
         )
 
     def _parse_usage(self, raw: Dict[str, Any]) -> Usage:
@@ -171,8 +227,7 @@ class DeepSeekProvider:
                 raise ProviderError(ErrorCode.RESPONSE_INVALID,
                                     "usage.%s 不是整数" % name) from None
             if number < 0:
-                raise ProviderError(ErrorCode.RESPONSE_INVALID,
-                                    "usage.%s 为负数" % name)
+                raise ProviderError(ErrorCode.RESPONSE_INVALID, "usage.%s 为负数" % name)
             return number
 
         prompt_tokens = _int("prompt_tokens")
@@ -182,14 +237,11 @@ class DeepSeekProvider:
         hit_raw = raw.get("prompt_cache_hit_tokens")
         hit = int(hit_raw) if hit_raw is not None else 0
         miss_raw = raw.get("prompt_cache_miss_tokens")
-        if miss_raw is not None:
-            miss = int(miss_raw)
-        else:
-            miss = max(prompt_tokens - hit, 0)
+        miss = int(miss_raw) if miss_raw is not None else max(prompt_tokens - hit, 0)
         if hit + miss != prompt_tokens:
-            # 官方字段自相矛盾时，以 prompt_tokens 为准，把差额算作未命中
             miss = max(prompt_tokens - hit, 0)
-        return Usage(cache_hit_input=hit, cache_miss_input=miss, output=completion, total=total)
+        return Usage(cache_hit_input=hit, cache_miss_input=miss,
+                     output=completion, total=total)
 
     def _http_error(self, status: int, body: bytes) -> ProviderError:
         provider_message = ""
@@ -204,7 +256,7 @@ class DeepSeekProvider:
                 elif data.get("message"):
                     provider_message = str(data.get("message"))[:200]
         except (UnicodeDecodeError, json.JSONDecodeError):
-            provider_message = ""      # 不把原始 body 塞进异常（可能含请求回显）
+            provider_message = ""
 
         code = classify_http_status(status)
         return ProviderError(
