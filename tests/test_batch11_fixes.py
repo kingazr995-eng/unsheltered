@@ -40,9 +40,9 @@ PEAK_CLOCK = lambda: datetime(2026, 6, 1, 2, 0, tzinfo=timezone.utc)   # noqa: E
 
 @pytest.fixture
 def db(pg_env):
-    import psycopg
+    from dbtest import open_guarded
 
-    conn = psycopg.connect(pg_env["settings"].dsn, autocommit=True)
+    conn = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
     yield conn
     conn.close()
 
@@ -146,22 +146,45 @@ def test_untruncated_response_is_not_flagged(db):
 
 # ---------------------------------------------------------------- 5 + 6
 
-def test_response_model_mismatch_is_flagged(db):
+def test_response_model_mismatch_fails_closed(db):
+    """A4：响应模型与请求不一致 → 业务失败，内容不交付，但供应商用量与费用保留。"""
     gateway, _ = build(db, FakeTransport.json(
         200, payload(echo_model="deepseek-other")))
     result = gateway.call(MESSAGES)
+
+    assert result.status == "failed", "mismatch 必须失败关闭"
+    assert result.ok is False
+    assert result.completion is None, "内容不得交付给上层业务处理"
+    assert result.error.code.value == "MODEL_IDENTITY_MISMATCH"
+    assert result.error.http_status == 200, "HTTP 状态仍要保留"
+
+    call = Ledger(db).fetch(result.request_id)
+    assert call["status"] == "failed"
+    assert call["cost_estimated"] is None, "Phase 1 约束：失败行不得有费用"
 
     row = usage_rows(db, result.request_id)[0]
     assert row["request_model"] == "deepseek-flash"
     assert row["response_model"] == "deepseek-other"
     assert row["response_model_state"] == "mismatch"
-    assert any("response_model_mismatch" in w for w in result.warnings)
+    assert row["cost_estimated"] > 0, "供应商侧费用必须保留（钱确实花了）"
+    assert row["usage_source"] == "provider_response"
+
+
+def test_mismatch_usage_is_still_recorded_with_tokens(db):
+    gateway, _ = build(db, FakeTransport.json(200, payload(echo_model="other-model")))
+    result = gateway.call(MESSAGES)
+    row = usage_rows(db, result.request_id)[0]
+    assert (row["cache_hit_input"], row["cache_miss_input"],
+            row["output_tokens"]) == (0, 12, 16)
+    assert row["cost_estimated"] == Decimal("0.00002280")
 
 
 def test_missing_response_model_is_marked_unverified(db):
     gateway, _ = build(db, FakeTransport.json(200, payload(echo_model=None)))
     result = gateway.call(MESSAGES)
 
+    assert result.ok is True, "missing 按批准策略允许交付"
+    assert result.completion is not None
     row = usage_rows(db, result.request_id)[0]
     assert row["response_model"] is None, "缺失就不填，不得自行补上"
     assert row["response_model_state"] == "missing"

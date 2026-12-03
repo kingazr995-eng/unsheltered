@@ -452,7 +452,8 @@ def test_concurrent_reserve_only_one_wins(pg_env):
     barrier = threading.Barrier(2)
 
     def worker():
-        conn = psycopg.connect(settings.dsn, autocommit=False)
+        from dbtest import open_guarded
+        conn = open_guarded(settings, pg_env["pgdata"], autocommit=False)
         try:
             barrier.wait(timeout=5)
             try:

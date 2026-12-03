@@ -62,9 +62,9 @@ def payload(text="答案"):
 
 @pytest.fixture
 def db(pg_env):
-    import psycopg
+    from dbtest import open_guarded
 
-    conn = psycopg.connect(pg_env["settings"].dsn, autocommit=True)
+    conn = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
     yield conn
     conn.close()
 
@@ -222,9 +222,9 @@ def test_without_key_every_call_is_new(db):
 
 def test_database_failure_prevents_sending(pg_env):
     """数据库提交失败时，绝不能出现"请求已发但没有记录"的状态。"""
-    import psycopg
+    from dbtest import open_guarded
 
-    conn = psycopg.connect(pg_env["settings"].dsn, autocommit=True)
+    conn = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
     transport = CountingTransport([FakeTransport.json(200, payload())])
     gateway = build(conn, transport)
     conn.close()                                   # 让写入必然失败
@@ -238,11 +238,11 @@ def test_database_failure_prevents_sending(pg_env):
 
 def test_concurrent_same_key_sends_only_one_request(pg_env):
     """两个独立连接同时提交同键：供应商只应收到一次请求。"""
-    import psycopg
+    from dbtest import open_guarded
 
     settings = pg_env["settings"]
-    conn_a = psycopg.connect(settings.dsn, autocommit=True)
-    conn_b = psycopg.connect(settings.dsn, autocommit=True)
+    conn_a = open_guarded(settings, pg_env["pgdata"], autocommit=True)
+    conn_b = open_guarded(settings, pg_env["pgdata"], autocommit=True)
     transport = CountingTransport([FakeTransport.json(200, payload())])
     barrier = threading.Barrier(2)
     outcomes = []

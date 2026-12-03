@@ -34,9 +34,9 @@ def db(pg_env):
 
     测试库是临时集群，写入的行不会污染持久开发库。
     """
-    import psycopg
+    from dbtest import open_guarded
 
-    conn = psycopg.connect(pg_env["settings"].dsn, autocommit=True)
+    conn = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
     yield conn
     conn.close()
 
@@ -247,11 +247,11 @@ def test_in_flight_is_committed_before_the_request_is_sent(pg_env):
 
     这是"崩溃也能看到发生过什么"的唯一可验证方式。
     """
-    import psycopg
+    from dbtest import open_guarded
 
     settings = pg_env["settings"]
-    conn = psycopg.connect(settings.dsn, autocommit=True)   # 允许真实提交
-    observer = psycopg.connect(settings.dsn, autocommit=True)
+    conn = open_guarded(settings, pg_env["pgdata"], autocommit=True)   # 允许真实提交
+    observer = open_guarded(settings, pg_env["pgdata"], autocommit=True)
     fixed_id = str(uuid.uuid4())
     seen = {}
 

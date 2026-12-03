@@ -31,10 +31,10 @@ def test_status_lists_all_files(pg_env):
 
 def test_tampered_migration_is_rejected(pg_env):
     """改已执行的迁移文件必须报错 —— 否则本地和线上会悄悄分叉。"""
-    import psycopg
+    from dbtest import open_guarded
 
     # 单独开一个库，避免污染主测试库
-    with psycopg.connect(pg_env["settings"].dsn, autocommit=True) as admin:
+    with open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True) as admin:
         admin.execute("DROP DATABASE IF EXISTS tamper_test")
         admin.execute("CREATE DATABASE tamper_test")
 
@@ -57,5 +57,5 @@ def test_tampered_migration_is_rejected(pg_env):
     assert "checksum" in str(exc.value)
 
     # 收尾：删掉临时库（这是测试专用的库，不是业务数据）
-    with psycopg.connect(pg_env["settings"].dsn, autocommit=True) as admin:
+    with open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True) as admin:
         admin.execute("DROP DATABASE IF EXISTS tamper_test")

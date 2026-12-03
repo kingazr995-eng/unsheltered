@@ -180,9 +180,9 @@ def test_duplicate_attempt_number_is_rejected(conn):
 
 def test_database_failure_becomes_ledger_error(pg_env):
     """连接断开后写账本必须报 LedgerError，不能假装成功。"""
-    import psycopg
+    from dbtest import open_guarded
 
-    conn = psycopg.connect(pg_env["settings"].dsn)
+    conn = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=False)
     ledger = Ledger(conn)
     conn.close()
     with pytest.raises(LedgerError) as exc:

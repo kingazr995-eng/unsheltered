@@ -357,21 +357,26 @@ Batch 2 需要补的是：**在真实 Gateway 调用路径上的并发测试**�
 
 ---
 
-## 6.5 模型身份不一致时的失败关闭策略（已定，**未实施**）
+## 6.5 模型身份不一致时的失败关闭策略（**已实施，Batch 1.1 / A4**）
 
 审批要求：模型身份不一致时要**失败关闭（fail-closed）**，不是仅告警。
 
 | 情形 | 当前实现（Batch 1.1） | 已定策略（待实施） |
 |---|---|---|
-| `response_model` 与请求模型**不一致** | 业务成功 + `response_model_state=mismatch` + 告警 | **判失败**：`error_class = MODEL_IDENTITY_MISMATCH`，不返回内容 |
-| `response_model` **缺失** | 业务成功 + `state=missing` + 告警 | **判失败**：`MODEL_IDENTITY_UNVERIFIED`（无法验证身份就不接受结果） |
+| `response_model` 与请求模型**不一致** | 业务成功 + 告警（旧） | **判失败**：`MODEL_IDENTITY_MISMATCH`，内容不交付；供应商 usage 与费用仍记录（已实施） |
+| `response_model` **缺失** | 业务成功 + 告警 | **允许交付**，但保留 `state=missing` 与 `response_model_missing:unverified` 警告（已实施；审批决定：不因缺失拒付，但必须标记未验证） |
 | 一致 | 成功 | 不变 |
 
 理由：内容可用不等于"这条结果来自我要求的模型"。若中间层换了模型，
 下游所有引用该结果的知识卡都会带着错误的身份标签，事后无法追溯。
 
-**实现状态：NOT_IMPLEMENTED。** 本轮只做幂等，按"禁止顺带开发"的纪律未改动判定逻辑；
-现有 15 个 Batch 1.1 测试仍按"仅告警"的行为通过。实施时需要同步改这 3 个测试并新增失败用例。
+**实现状态：IMPLEMENTED**（`gateway.py` 成功分支前置判定；`errors.py` 新增 `MODEL_IDENTITY_MISMATCH`）。
+测试：`test_response_model_mismatch_fails_closed`、`test_mismatch_usage_is_still_recorded_with_tokens`、
+`test_missing_response_model_is_marked_unverified`（已按新契约改写）。
+
+**风险说明（missing 允许交付）**：响应未回显模型时无法证明身份，但拒绝交付会因供应商行为变化
+而大面积失败。当前策略是"交付但标记未验证"，下游若需要强身份保证，应显式检查
+`provider_usage.response_model_state`。
 
 ---
 

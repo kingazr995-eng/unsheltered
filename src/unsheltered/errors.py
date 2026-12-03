@@ -23,6 +23,7 @@ class ErrorCode(str, Enum):
     CONNECTION_ERROR = "CONNECTION_ERROR"               # 连接建立失败（请求确定未发出）
     RESPONSE_INVALID = "RESPONSE_INVALID"               # 有响应但无法解析/结构不符
     OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"                 # 已发出，无法确定服务端是否处理
+    MODEL_IDENTITY_MISMATCH = "MODEL_IDENTITY_MISMATCH" # 响应模型与请求模型不一致（失败关闭）
 
 
 # HTTP 状态码 → 错误分类
@@ -59,6 +60,7 @@ NOT_RETRYABLE_ALWAYS = {
     ErrorCode.INSUFFICIENT_BALANCE,
     ErrorCode.RESPONSE_INVALID,
     ErrorCode.OUTCOME_UNKNOWN,
+    ErrorCode.MODEL_IDENTITY_MISMATCH,
 }
 
 MAX_MESSAGE_CHARS = 300

@@ -160,6 +160,25 @@ class Gateway:
             )
             return self._finalise_error(request_id, wrapped, started)
 
+        # 模型身份失败关闭：响应回显的模型与请求不一致时，不交付内容。
+        # missing（响应未回显模型）按已批准策略：保留未验证警告，允许交付。
+        if completion.response_model is not None and completion.response_model != completion.model:
+            identity_error = ProviderError(
+                ErrorCode.MODEL_IDENTITY_MISMATCH,
+                "响应模型与请求模型不一致：请求 %s，响应 %s（内容不交付）"
+                % (completion.model, completion.response_model),
+                http_status=completion.http_status,
+                usage_snapshot={
+                    "usage": completion.usage,
+                    "finish_reason": completion.finish_reason,
+                    "request_model": completion.model,
+                    "response_model": completion.response_model,
+                    "truncated": completion.truncated,
+                    "thinking": completion.thinking_effective,
+                },
+            )
+            return self._finalise_error(request_id, identity_error, started)
+
         latency_ms = _elapsed_ms(started)
         usage: Optional[Usage] = completion.usage
         if usage is None:
