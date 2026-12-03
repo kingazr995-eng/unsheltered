@@ -1,0 +1,72 @@
+"""pytest 公共装置。
+
+数据库测试用 pgserver（内嵌 PostgreSQL 16 + pgvector），因为本机没有 Docker。
+生产部署仍然走 docker compose —— 两边的 PG 大版本与 pgvector 版本保持一致。
+
+每个测试跑在一个事务里，结束时回滚：测试之间互不污染，也不需要清表。
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
+from unsheltered import migrations  # noqa: E402
+from unsheltered.config import load_settings  # noqa: E402
+
+
+class _Rollback(Exception):
+    """用于在事务结束时回滚（psycopg3 的惯用法）。"""
+
+
+@pytest.fixture(scope="session")
+def pg_env():
+    """启动一个内嵌 PostgreSQL，跑完 10 个迁移，整场会话复用。"""
+    pgserver = pytest.importorskip("pgserver")
+    from urllib.parse import parse_qs, urlparse
+
+    pgdata = tempfile.mkdtemp(prefix="unsheltered-pg-")
+    server = pgserver.get_server(pgdata)
+    try:
+        parsed = urlparse(server.get_uri())
+        query = parse_qs(parsed.query)
+        os.environ["POSTGRES_SOCKET_DIR"] = query.get("host", ["/tmp"])[0]
+        os.environ["POSTGRES_DB"] = parsed.path.lstrip("/") or "postgres"
+        os.environ["POSTGRES_USER"] = parsed.username or "postgres"
+        os.environ.pop("POSTGRES_PASSWORD", None)
+
+        settings = load_settings(dotenv_path=os.path.join(ROOT, ".env.nonexistent"))
+        applied = migrations.apply_all(settings, verbose=False)
+        assert applied, "迁移一个都没执行，测试环境不可信"
+
+        yield {"settings": settings, "server": server, "applied": applied}
+    finally:
+        try:
+            server.cleanup()
+        except Exception:  # noqa: BLE001 - 清理失败不应掩盖测试结果
+            pass
+        shutil.rmtree(pgdata, ignore_errors=True)
+
+
+@pytest.fixture
+def conn(pg_env):
+    """一个会在测试结束时回滚的事务连接。"""
+    import psycopg
+
+    settings = pg_env["settings"]
+    connection = psycopg.connect(settings.dsn)
+    connection.autocommit = False
+    try:
+        with connection.transaction():
+            yield connection
+            raise _Rollback()
+    except _Rollback:
+        pass
+    finally:
+        connection.close()

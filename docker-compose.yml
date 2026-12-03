@@ -1,0 +1,45 @@
+# UNSHELTERED · Phase 1
+#
+# 说明：本机没有 Docker，这个 compose 文件**未经本机运行验证**（见 docs/06-部署手册.md）。
+# 结构正确性由 tests/test_deploy_config.py 静态校验（服务、健康检查、依赖顺序、无明文密钥）。
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: unsheltered-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # 中文排序与编码固定，避免换机器后排序结果变化
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      # 只绑定本机回环：不要在公网暴露数据库
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  migrate:
+    build:
+      context: .
+    container_name: unsheltered-migrate
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_SOCKET_DIR: ""
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["migrate"]
+    restart: "no"
+
+volumes:
+  db_data:

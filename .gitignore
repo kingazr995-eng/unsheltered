@@ -1,0 +1,19 @@
+# ---------- 数据库数据卷 ----------
+.venv/
+data/
+
+# ---------- 密钥与本地配置 ----------
+.env
+*.env
+!.env.example
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# ---------- 编辑器 / 系统 ----------
+.DS_Store
+.idea/
+.vscode/

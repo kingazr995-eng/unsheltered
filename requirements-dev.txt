@@ -1,0 +1,4 @@
+# 开发与测试依赖（不进生产镜像）
+-r requirements.txt
+pytest>=7.4
+pyyaml>=6.0
