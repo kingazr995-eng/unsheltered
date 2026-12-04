@@ -98,7 +98,8 @@ def create_workspace(*, out_root: str, research_id: str, title: Optional[str] = 
     return workspace
 
 
-def ensure_evidence_review(out_root: str, research_id: str) -> Dict[str, Any]:
+def ensure_evidence_review(out_root: str, research_id: str,
+                           conn=None) -> Dict[str, Any]:
     base = _base(out_root, research_id)
     pack = _read_json(os.path.join(base, "research_pack.json"))
     if not pack:
@@ -130,20 +131,44 @@ def ensure_evidence_review(out_root: str, research_id: str) -> Dict[str, Any]:
     for eid in reviews:
         if eid not in pack_ids:
             reviews[eid]["stale"] = True
+    try:
+        from .evidence_store import review_map
+        db_reviews = review_map(conn, list(pack_ids)) if conn is not None else {}
+    except Exception:
+        db_reviews = {}
+    for eid, db in db_reviews.items():
+        if eid in reviews:
+            reviews[eid].update({
+                "human_status": db["decision"],
+                "reviewer": db.get("reviewer"),
+                "reason": db.get("reason") or "",
+                "db_review": db,
+            })
     _write_json(path, doc)
     return doc
 
 
 def set_evidence_review(out_root: str, research_id: str, *, evidence_id: str,
-                        status: str, reviewer: str, reason: str = "") -> Dict[str, Any]:
+                        status: str, reviewer: str, reason: str = "",
+                        conn=None) -> Dict[str, Any]:
     if status not in EVIDENCE_REVIEW_STATUSES:
         raise ValueError("非法 Evidence 审核状态：%s" % status)
     if not reviewer.strip():
         raise ValueError("reviewer 不能为空；不得伪造人工审核")
     base = _base(out_root, research_id)
-    doc = ensure_evidence_review(out_root, research_id)
+    doc = ensure_evidence_review(out_root, research_id, conn=conn)
     if evidence_id not in doc["reviews"]:
         raise ValueError("evidence_id 不在当前 Research Pack：%s" % evidence_id)
+    db_review_id = None
+    if conn is not None and status != "pending_review":
+        try:
+            from .evidence_store import record_review, table_exists
+            if table_exists(conn, "evidence_reviews"):
+                db_review_id = record_review(
+                    conn, evidence_id, status, reviewer, reason)
+        except Exception:
+            # 文件 overlay 仍保留；DB 失败不得伪造 DB 成功。
+            db_review_id = None
     review = doc["reviews"][evidence_id]
     before = review.get("human_status")
     review.setdefault("history", []).append({
@@ -155,6 +180,7 @@ def set_evidence_review(out_root: str, research_id: str, *, evidence_id: str,
         "reviewer": reviewer,
         "reason": reason,
         "updated_at": _now(),
+        "db_review_id": db_review_id,
     })
     _write_json(os.path.join(base, "evidence_review.json"), doc)
     return doc["reviews"][evidence_id]
@@ -260,7 +286,7 @@ def run_research_task(conn, *, out_root: str, research_id: str,
     comparison = build_comparison(conn, out_root=out_root, research_id=research_id)
     findings = ensure_findings(conn, out_root=out_root, research_id=research_id)
     task_findings = add_task_findings(out_root, research_id)
-    review = ensure_evidence_review(out_root, research_id)
+    review = ensure_evidence_review(out_root, research_id, conn=conn)
     brief = build_brief(conn, out_root=out_root, research_id=research_id)
     base = _base(out_root, research_id)
     brief_version_id = None

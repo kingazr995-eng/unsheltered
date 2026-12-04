@@ -77,6 +77,39 @@ def _chunk_info(conn, chunk_id: str):
     return row
 
 
+def _quote_span(chunk, quote: str):
+    """在单页 chunk 的正文/ranges 中定位 quote，返回页内字符范围。
+
+    chunking 约定 body = "\n".join(page_text[r[0]:r[1]])；
+    因此只有当 ranges 与 body 的分段可一一对应时，才返回 page_char。
+    """
+    body = chunk[1] or ""
+    ranges = chunk[7] or []
+    if quote not in body:
+        return None
+    pos = body.find(quote)
+    if pos < 0 or chunk[3] != (chunk[4] if chunk[4] is not None else chunk[3]):
+        return None
+    pieces = body.split("\n")
+    if len(pieces) != len(ranges):
+        return None
+    # 将 body 偏移映射到 ranges；quote 可跨多个分段。
+    starts = []
+    offset = 0
+    for piece, rng in zip(pieces, ranges):
+        starts.append((offset, offset + len(piece), int(rng[0]), int(rng[1])))
+        offset += len(piece) + 1
+    end = pos + len(quote)
+    mapped = []
+    for b0, b1, c0, c1 in starts:
+        a, b = max(pos, b0), min(end, b1)
+        if a < b:
+            mapped.append([c0 + (a - b0), c0 + (b - b0)])
+    if not mapped:
+        return None
+    return mapped[0][0], mapped[-1][1], mapped
+
+
 def _insert_span(conn, evidence_id: str, chunk, quote: str,
                  precision: str = "chunk") -> str:
     if quote not in (chunk[1] or ""):
@@ -84,6 +117,12 @@ def _insert_span(conn, evidence_id: str, chunk, quote: str,
     page_start = chunk[3]
     page_end = chunk[4] if chunk[4] is not None else page_start
     char_start, char_end = chunk[5], chunk[6]
+    span = _quote_span(chunk, quote) if page_start == page_end else None
+    if span:
+        char_start, char_end, mapped = span
+        precision = "page_char"
+    else:
+        mapped = chunk[7] or []
     return str(conn.execute(
         """INSERT INTO evidence_spans
            (evidence_id,page_start,page_end,char_start,char_end,ranges,
@@ -91,7 +130,7 @@ def _insert_span(conn, evidence_id: str, chunk, quote: str,
            VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s,'verified')
            RETURNING id""",
         (evidence_id, page_start, page_end, char_start, char_end,
-         json.dumps(chunk[7] or [], ensure_ascii=False), precision, _sha(quote))).fetchone()[0])
+         json.dumps(mapped, ensure_ascii=False), precision, _sha(quote))).fetchone()[0])
 
 
 def promote_candidate(conn, candidate_key: str, *, unit_code: str,
@@ -202,6 +241,23 @@ def revise_evidence(conn, evidence_id: str, *, quote: str, reviewer: str,
                   replacement_evidence_id=str(new_id))
     return {"status": "revised", "evidence_id": str(new_id),
             "supersedes": evidence_id}
+
+
+def review_map(conn, evidence_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    if not table_exists(conn, "v_evidence_latest_review"):
+        return {}
+    if not evidence_ids:
+        return {}
+    rows = conn.execute(
+        """SELECT evidence_id,decision,reviewer,reason,replacement_evidence_id,created_at
+           FROM v_evidence_latest_review WHERE evidence_id = ANY(%s)""",
+        (evidence_ids,)).fetchall()
+    return {
+        str(r[0]): {"decision": r[1], "reviewer": r[2], "reason": r[3],
+                    "replacement_evidence_id": str(r[4]) if r[4] else None,
+                    "created_at": r[5].isoformat()}
+        for r in rows
+    }
 
 
 def persist_brief_version(conn, *, research_id: str, markdown: str,

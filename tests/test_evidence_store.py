@@ -19,7 +19,13 @@ def _chunk(conn, did):
 
 def _setup_candidate(conn):
     seed = _seed(conn)
-    chunk_id, body = _chunk(conn, seed["did"])
+    _old_chunk, body = _chunk(conn, seed["did"])
+    # chunks 是 append-only；新建一个 ranges 可一一映射的 chunk 来验证 page_char。
+    chunk_id = conn.execute(
+        """INSERT INTO chunks
+           (document_id,ordinal,kind,body,char_start,char_end,page_start,page_end,locator,ranges)
+           VALUES (%s,99,'paragraph',%s,0,%s,1,1,'p.99',%s::jsonb) RETURNING id""",
+        (seed["did"], body, len(body), json.dumps([[0, len(body)]]))).fetchone()[0]
     run = conn.execute("""INSERT INTO extraction_runs (document_id,status,created_by)
                           VALUES (%s,'running','test') RETURNING id""", (seed["did"],)).fetchone()[0]
     result = {
@@ -56,7 +62,7 @@ def test_candidate_promote_review_revision(conn):
     assert attrs == ("direct", "low")
     span = conn.execute("SELECT page_start,precision,validation_status FROM evidence_spans WHERE evidence_id=%s",
                         (evid,)).fetchone()
-    assert span[0] >= 1 and span[1] == "chunk" and span[2] == "verified"
+    assert span[0] >= 1 and span[1] == "page_char" and span[2] == "verified"
     with pytest.raises(EvidenceStoreError):
         record_review(conn, evid, "accepted", "", "reason")
     revised = revise_evidence(conn, evid, quote=body, reviewer="test-reviewer",

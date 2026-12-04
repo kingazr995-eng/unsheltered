@@ -79,3 +79,29 @@ def test_evidence_review_requires_reviewer_and_preserves_pending(conn, tmp_path)
     doc = json.load(open(os.path.join(str(tmp_path), "RES-C03-REVIEW", "evidence_review.json"),
                          encoding="utf-8"))
     assert doc["reviews"][eid]["human_status"] == "needs_revision"
+
+
+def test_db_evidence_review_reaches_brief(conn, tmp_path):
+    _seed(conn)
+    result = run_research_task(
+        conn, out_root=str(tmp_path), research_id="RES-C03-DBREVIEW",
+        title="数据库审核联动", research_question="审核状态能否进入 Brief？",
+        scope={"geography": "测试"}, time_range={"start_year": 2024, "end_year": 2024},
+        dimensions=["审核"], keywords=None, unit_codes=["SRC-FACT-B2S11-01"],
+    )
+    eid = next(iter(json.load(open(os.path.join(str(tmp_path), "RES-C03-DBREVIEW",
+                                                "evidence_review.json"),
+                                  encoding="utf-8"))["reviews"]))
+    from unsheltered.services.research_task import set_evidence_review
+    from unsheltered.services.research_workflow import build_brief
+    updated = set_evidence_review(str(tmp_path), "RES-C03-DBREVIEW", evidence_id=eid,
+                                  status="needs_revision", reviewer="db-test-reviewer",
+                                  reason="需要补证", conn=conn)
+    assert updated["db_review_id"]
+    assert conn.execute("SELECT decision FROM evidence_reviews WHERE evidence_id=%s",
+                        (eid,)).fetchone()[0] == "needs_revision"
+    built = build_brief(conn, out_root=str(tmp_path), research_id="RES-C03-DBREVIEW")
+    assert built["status"] == "ok"
+    brief = json.load(open(os.path.join(str(tmp_path), "RES-C03-DBREVIEW",
+                                       "research_brief.json"), encoding="utf-8"))
+    assert brief["evidence_reviews"][eid]["human_status"] == "needs_revision"

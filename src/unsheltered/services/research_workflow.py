@@ -384,6 +384,19 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
     evidence_reviews = review_doc.get("reviews") if isinstance(review_doc.get("reviews"), dict) else {}
     fidelity_doc = _read_json(os.path.join(base, "evidence_fidelity.json")) or {}
     fidelity_by_id = {r.get("evidence_id"): r for r in fidelity_doc.get("records", [])}
+    try:
+        from .evidence_store import review_map
+        evidence_ids = [str(e.get("evidence_id")) for e in pack.get("evidence", [])]
+        db_reviews = review_map(conn, evidence_ids)
+    except Exception:
+        db_reviews = {}
+    for eid, db in db_reviews.items():
+        cur = evidence_reviews.setdefault(eid, {
+            "evidence_id": eid, "model_status": "ai_extracted",
+            "human_status": "pending_review", "reviewer": None, "reason": "",
+        })
+        cur.update({"human_status": db["decision"], "reviewer": db.get("reviewer"),
+                    "reason": db.get("reason") or "", "db_review": db})
     verified = [f for f in findings if f.get("finding_type") == "verified_fact" and f.get("status") == "confirmed"]
     leads = [f for f in findings if f.get("finding_type") == "evidence_lead"]
     inferences = [f for f in findings if f.get("finding_type") == "inference"]

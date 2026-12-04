@@ -297,11 +297,12 @@ def cmd_research_workflow(args) -> int:
         elif args.research_action == "evidence-review":
             from .services.research_task import ensure_evidence_review, set_evidence_review
             if args.review_action == "list":
-                result = ensure_evidence_review(args.out, args.research_id)
+                result = ensure_evidence_review(args.out, args.research_id, conn=conn)
             else:
                 result = set_evidence_review(
                     args.out, args.research_id, evidence_id=args.evidence_id,
-                    status=args.status, reviewer=args.reviewer, reason=args.reason or "")
+                    status=args.status, reviewer=args.reviewer, reason=args.reason or "",
+                    conn=conn)
         elif args.research_action == "list":
             from .services.research_task import list_research
             result = list_research(args.out)
