@@ -1,0 +1,9 @@
+{
+  "parser": "pymupdf",
+  "version": "1.26.6",
+  "sample_params": {
+    "a1": {"text_extraction": "page_text", "layout_analysis": false, "ocr": false},
+    "n1": {"text_extraction": "page_text", "layout_analysis": false, "ocr": false}
+  },
+  "fixed": {"deterministic": true, "single_thread": true}
+}

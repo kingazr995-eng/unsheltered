@@ -1,0 +1,28 @@
+{
+  "schema": "unsheltered-model-manifest/v1",
+  "note": "每个模型文件必须有原始仓库、revision commit、文件名、大小、SHA-256、许可；缺一项即视为不可用。",
+  "models": [
+    {
+      "purpose": "layout",
+      "repo_id": "docling-project/docling-layout-heron",
+      "revision_requested": "main",
+      "revision_commit": "<下载时解析到的 commit SHA>",
+      "license": "<从官方模型卡抄录>",
+      "source": "official-huggingface",
+      "files": [
+        {"name": "<filename>", "size": 0, "sha256": "<64 hex>"}
+      ]
+    },
+    {
+      "purpose": "table_structure",
+      "repo_id": "docling-project/docling-models",
+      "revision_requested": "v2.3.0",
+      "revision_commit": "<v2.3.0 对应 commit SHA>",
+      "license": "<从官方模型卡抄录>",
+      "source": "official-huggingface",
+      "files": [
+        {"name": "<filename>", "size": 0, "sha256": "<64 hex>"}
+      ]
+    }
+  ]
+}

@@ -29,3 +29,6 @@ inbox/*
 # C1-2 测试产物：含原文摘录、真值表、解析输出，禁止入库（版权约束，见 docs/35）
 artifacts/
 !artifacts/.gitkeep
+
+# C1-2A 解析器隔离环境（不装依赖前为空壳，不入库）
+.parse-envs/
