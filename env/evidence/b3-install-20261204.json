@@ -1,0 +1,91 @@
+{
+  "schema": "unsheltered-env-install-evidence/v1",
+  "task": "C1-2A B-3",
+  "at": "2026-12-04T14:54:50+08:00",
+  "host": {
+    "os": "macOS 26.6.2 arm64",
+    "uv": "uv 0.13.1 (62faed335 2026-10-13 aarch64-apple-darwin)"
+  },
+  "python": {
+    "version": "3.12.12",
+    "path": "/Users/zhuoma/.local/share/uv/python/cpython-3.12.12-macos-aarch64-none/bin/python3.12"
+  },
+  "install_method": "uv pip sync --python <venv python> --require-hashes <lock>",
+  "locks": {
+    "pymupdf": {
+      "sha256": "775ee9f8f1eacd8b61fdd1f75ad4be44603a6a18a208ecd2b55d4597ccb2c8fe"
+    },
+    "pdfplumber": {
+      "sha256": "f659e39eccb45d2d2def2abe8ac04478599a9c8f91cc121fc6d2acc8c56d6474"
+    },
+    "docling": {
+      "sha256": "8db2e01b5e2c4b8cd7987b539cc5f64cbf5f638aa0a3d4bfa9fe8ddebd3aa1bb"
+    }
+  },
+  "venvs": {
+    "pymupdf": {
+      "python": ".parse-envs/pymupdf/.venv/bin/python",
+      "packages": [
+        "pymupdf==1.26.6"
+      ],
+      "size_before": "60K",
+      "size_after": "55M"
+    },
+    "pdfplumber": {
+      "python": ".parse-envs/pdfplumber/.venv/bin/python",
+      "packages": [
+        "cffi==2.1.1",
+        "charset-normalizer==3.5.3",
+        "cryptography==51.0.1",
+        "pdfminer-six==20260107",
+        "pdfplumber==0.11.11",
+        "pillow==13.0.0",
+        "pycparser==3.12",
+        "pypdfium2==5.15.2"
+      ],
+      "size_before": "60K",
+      "size_after": "45M"
+    },
+    "docling": {
+      "status": "not_installed_per_authorization",
+      "size": "60K",
+      "packages": []
+    }
+  },
+  "import_smoke": {
+    "pymupdf": "1.26.6",
+    "pdfplumber": "0.11.11",
+    "pdfminer": "20260107",
+    "python": "3.12.12"
+  },
+  "lock_vs_actual": {
+    "pymupdf": {
+      "lock": 1,
+      "actual": 1,
+      "exact_match": true
+    },
+    "pdfplumber": {
+      "lock": 8,
+      "actual": 8,
+      "exact_match": true
+    }
+  },
+  "main_venv": {
+    "python": "3.9.6",
+    "parser_deps": 0,
+    "site_packages_size": "61M",
+    "touched": false
+  },
+  "database": {
+    "fingerprint_short": "58998eb0aae9fe80e3760126e86f4fcc",
+    "unchanged": true
+  },
+  "not_done": [
+    "Docling 安装（未授权）",
+    "模型下载（未授权）",
+    "样本校验（未授权）",
+    "PDF 解析（未授权）",
+    "OCR 测试（未授权）",
+    "数据库变更（未授权）"
+  ]
+}
