@@ -217,9 +217,7 @@ def _manual_conflict_pairs(units: List[Dict[str, Any]],
         found = [by_code[c] for c in codes if c in by_code]
         if len(found) < 2:
             continue
-        nums = {u["code"]: _numbers(u.get("statement", "")) for u in found}
-        if len(set(nums.values())) <= 1:
-            continue
+        # 研究者显式指定的比较组必须保留；数值相同或缺失不代表无需比较。
         pairs.append({
             "kind": "manual_group",
             "label": label or "manual comparison group",
