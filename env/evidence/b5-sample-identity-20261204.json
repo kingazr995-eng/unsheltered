@@ -1,0 +1,29 @@
+{
+  "schema": "c1-2a-b5-stage-evidence/v1",
+  "stage": "C1-2A-B5",
+  "at": "2026-12-04T07:16:00Z",
+  "stage_result": "BLOCKED_SAMPLE_MISSING",
+  "expected_samples": {
+    "a1": {"description": "2022 甘南统计年鉴（文本型）", "expected_sha256": "821c1fc36c58b886d826fb7720d2b0c918325f560be4b355b97263ea157f6973"},
+    "n1": {"description": "2023 甘南统计年鉴（扫描版）", "expected_sha256": "8ff736efdc19402eed6eef07c036cc13baf56171251a3415c8c0af876f79b506"}
+  },
+  "search": {
+    "roots": ["~/Desktop", "~/Downloads", "~/Documents", "~/projects"],
+    "patterns": ["*年鉴*", "*甘南*", "*统计*", "*2022*", "*2023*", "*GNZ*", "最近 24h 新增 *.pdf"],
+    "matches": 0
+  },
+  "identity_checks": {
+    "a1": {"result": "FILE_MISSING", "checked_path": "~/Desktop/甘南统计年鉴2022.pdf", "sha256_verified": false},
+    "n1": {"result": "FILE_MISSING", "checked_path": "~/Desktop/甘南统计年鉴2023.pdf", "sha256_verified": false}
+  },
+  "permission_gate": {
+    "a1": {"status": "UNRESOLVED", "note": "政府网站公开发布不等于全文可自由复制/处理/保存；需明确的著作权例外或授权范围"},
+    "n1": {"status": "UNRESOLVED", "note": "官方出版物不自动视为公有领域；来源与使用权限需记录"},
+    "parsing_allowed": false,
+    "reason": "两份样本权限均未确认；即使文件到位，也只允许身份核验，不允许正文解析"
+  },
+  "not_done": ["单页冒烟测试", "正文读取/解析", "GT", "OCR", "Docling", "数据库变更", "外部数据传输"],
+  "tools_delivered": {"scripts/verify_sample.py": "只读身份核验（存在性/SHA/大小/页数/元数据），不提取正文"},
+  "external_transfer": false,
+  "database": {"fingerprint_short": "58998eb0aae9fe80e3760126e86f4fcc", "unchanged": true}
+}

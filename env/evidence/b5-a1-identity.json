@@ -1,0 +1,10 @@
+{
+  "checked_at": "2026-12-04T07:16:44Z",
+  "content_extracted": false,
+  "expected_sha256": "821c1fc36c58b886d826fb7720d2b0c918325f560be4b355b97263ea157f6973",
+  "external_transfer": false,
+  "path": "/Users/zhuoma/Desktop/甘南统计年鉴2022.pdf",
+  "result": "FILE_MISSING",
+  "sample": "a1",
+  "schema": "c1-2a-b5-sample-identity/v1"
+}

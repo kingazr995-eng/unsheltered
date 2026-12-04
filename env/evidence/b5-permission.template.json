@@ -1,0 +1,22 @@
+{
+  "schema": "c1-2a-b5-permission-record/v1",
+  "note": "样本正文解析的前置门禁。未填写并被批准前，禁止读取任何样本正文。",
+  "samples": {
+    "a1": {
+      "status": "UNRESOLVED",
+      "permission_basis": "<著作权例外依据 或 授权范围原文>",
+      "authorized_by": "<批准人>",
+      "authorized_at": "<ISO8601>",
+      "scope": "<允许的处理范围，例如：仅本地文本抽取用于解析器对比，不复制传播>",
+      "restrictions": ["仅本地处理", "不外传", "产物不进入公开报告"]
+    },
+    "n1": {
+      "status": "UNRESOLVED",
+      "permission_basis": "<来源与使用权限说明>",
+      "authorized_by": "<批准人>",
+      "authorized_at": "<ISO8601>",
+      "scope": "<允许范围>",
+      "restrictions": ["仅本地处理", "不外传", "仅测试无文本层识别，不启用 OCR"]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "checked_at": "2026-12-04T07:16:44Z",
+  "content_extracted": false,
+  "expected_sha256": "8ff736efdc19402eed6eef07c036cc13baf56171251a3415c8c0af876f79b506",
+  "external_transfer": false,
+  "path": "/Users/zhuoma/Desktop/甘南统计年鉴2023.pdf",
+  "result": "FILE_MISSING",
+  "sample": "n1",
+  "schema": "c1-2a-b5-sample-identity/v1"
+}
