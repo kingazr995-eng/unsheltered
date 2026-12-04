@@ -191,3 +191,99 @@ def test_search_is_read_only(conn):
     after = tuple(conn.execute("select count(*) from knowledge_units").fetchone()
                   + conn.execute("select count(*) from knowledge_evidence").fetchone())
     assert before == after
+
+
+def _insert_unit(conn, code, kind, statement, source_id, locator, quote, evidence):
+    uid = conn.execute("""INSERT INTO knowledge_units
+        (code,kind,statement,source_id,locator,quote,source_quality,freshness,
+         evidence_status,provenance,review_state)
+        VALUES (%s,%s,%s,%s,%s,%s,'primary','period','single_source','imported','ai_extracted')
+        RETURNING id""", (code, kind, statement, source_id, locator, quote)).fetchone()[0]
+    for chunk_id, stance, ev_quote, ev_locator in evidence:
+        conn.execute("""INSERT INTO knowledge_evidence
+            (knowledge_unit_id,chunk_id,stance,locator,quote)
+            VALUES (%s,%s,%s,%s,%s)""", (uid, chunk_id, stance, ev_locator, ev_quote))
+    return uid
+
+
+def _other_source_chunk(conn):
+    sid = conn.execute("""INSERT INTO sources (kind,title,year,language)
+        VALUES ('report','B2 other source',2024,'en') RETURNING id""").fetchone()[0]
+    sfid = conn.execute("""INSERT INTO source_files
+        (source_id,sha256,size_bytes,mime,storage_path)
+        VALUES (%s,%s,10,'application/pdf','/tmp/b2-other.pdf') RETURNING id""",
+        (sid, "d" * 64)).fetchone()[0]
+    did = conn.execute("""INSERT INTO documents
+        (source_id,source_file_id,file_sha256,version,is_current,kind,parser,
+         page_count,status,language)
+        VALUES (%s,%s,%s,1,true,'manual','manual',1,'pending','en') RETURNING id""",
+        (sid, sfid, "d" * 64)).fetchone()[0]
+    body = "Evidence belongs to another source document."
+    cid = conn.execute("""INSERT INTO chunks
+        (document_id,ordinal,kind,body,char_start,char_end,page_start,locator)
+        VALUES (%s,0,'paragraph',%s,0,%s,1,'p.1') RETURNING id""",
+        (did, body, len(body))).fetchone()[0]
+    return {"sid": sid, "did": did, "chunk_id": cid, "body": body}
+
+
+def test_limit_boundaries(conn):
+    _seed(conn)
+    one = ks.search_knowledge(conn, kind="fact", limit=1)
+    assert one["status"] == "ok" and one["count"] == 1
+    many = ks.search_knowledge(conn, kind="fact", limit=100)
+    expected = conn.execute(
+        "select count(*) from knowledge_units where kind='fact' and deleted_at is null").fetchone()[0]
+    assert many["status"] == "ok" and many["count"] == expected
+    assert ks.search_knowledge(conn, kind="fact", limit=0)["status"] == "invalid_query"
+    assert ks.search_knowledge(conn, kind="fact", limit=101)["status"] == "invalid_query"
+
+
+def test_multi_condition_combinations(conn):
+    _seed(conn)
+    exact = ks.search_knowledge(conn, code="SRC-FACT-B2S11-01", kind="fact")
+    assert exact["status"] == "ok" and exact["count"] == 1
+    mismatch = ks.search_knowledge(conn, code="SRC-FACT-B2S11-01", kind="opinion")
+    assert mismatch["status"] == "not_found" and mismatch["count"] == 0
+    query = ks.search_knowledge(conn, kind="method", query="观看历史")
+    assert query["status"] == "ok"
+    assert query["count"] == 1 and query["records"][0]["code"] == "SRC-METHOD-B2S7-01"
+    empty = ks.search_knowledge(conn, kind="fact", query="GDPR", code="SRC-OPINION-B2S8-01")
+    assert empty["status"] == "not_found"
+
+
+def test_document_source_mismatch_reported(conn):
+    data = _seed(conn)
+    other = _other_source_chunk(conn)
+    code = "EDGE-SRCMISMATCH"
+    _insert_unit(conn, code, "fact", "source mismatch unit", data["sid"],
+                 "p.1", other["body"],
+                 [(other["chunk_id"], "supports", other["body"], "p.1")])
+    r = ks.get_knowledge(conn, code)
+    assert r["status"] == "evidence_unavailable"
+    assert any(p.startswith("document_source_mismatch:") for p in r["problems"])
+    assert any(p.startswith("source_mismatch:") for p in r["problems"])
+    assert len(r["evidence"]) == 1
+    ev = r["evidence"][0]
+    assert ev["chunk"] is not None
+    assert ev["document"] is not None
+    assert ev["source"] is not None
+    assert ev["source"]["id"] == str(other["sid"])
+
+
+def test_partial_evidence_corruption_reported_without_dropping(conn):
+    data = _seed(conn)
+    code = "EDGE-PARTIAL"
+    _insert_unit(conn, code, "fact", "partial evidence unit", data["sid"],
+                 "p.1", data["chunks"]["c1"],
+                 [(data["chunks"]["c1"], "supports", data["chunks"]["c1"], "p.1"),
+                  (data["chunks"]["c2"], "supports", "not in this chunk", "p.99")])
+    r = ks.get_knowledge(conn, code)
+    assert r["status"] == "evidence_unavailable"
+    assert len(r["evidence"]) == 2, "部分损坏时不得丢弃任何 evidence"
+    valid = [e for e in r["evidence"] if e["quote"] == data["chunks"]["c1"]]
+    corrupt = [e for e in r["evidence"] if e["quote"] == "not in this chunk"]
+    assert len(valid) == 1 and len(corrupt) == 1
+    assert valid[0]["chunk"] is not None and valid[0]["document"] is not None
+    assert corrupt[0]["chunk"] is not None
+    assert any(p.startswith("quote_not_in_chunk:") for p in r["problems"])
+    assert any(p.startswith("locator_mismatch:") for p in r["problems"])
