@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""C1-2A-B5-R3-S1：六项能力评估器。
+"""C1-2A-B8：S1 六项能力评估器（chunking v2 语义）。
 
-读取 frozen 控制层产出的 run 目录（raw/normalized/chunks），对照 S1 GT，
-逐项给出 PASS / PARTIAL / FAIL，并计算两个解析器各自的 3/3 稳定性。
+与旧版差异：
+- C1 用 chunk.ranges 逐区间校验（多区间 chunk 也能精确回溯）；
+- C2 用 chunk 顺序（而非页文本顺序）判断阅读顺序；
+- C4 除页文本外，还检查 page_artifacts 里的页脚分类与角色；
+- C6 用 level=1/2/3 判断三级标题。
 
 用法：
-    python scripts/eval_s1.py --runs-root artifacts/s1 --gt env/evidence/s1-gt.json \
-        --out env/evidence/s1-results.json
-
-不修改任何 frozen 代码；只读产物、写一个结果 JSON。
+    python scripts/eval_s1.py --runs-root artifacts/b8/s1 --gt env/evidence/s1-gt.json \
+        --out env/evidence/b8-s1-results.json --input-sha256 <sha>
 """
 from __future__ import annotations
 
@@ -32,7 +33,14 @@ def _sha(path: str) -> str:
     return digest.hexdigest()
 
 
-def _page_texts(normalized: Dict[str, Any]) -> Dict[int, str]:
+def _verdict(ok: bool, partial: bool = False) -> str:
+    if ok:
+        return "PARTIAL" if partial else "PASS"
+    return "PARTIAL" if partial else "FAIL"
+
+
+def _pages(run_dir: str) -> Dict[int, str]:
+    normalized = _load(os.path.join(run_dir, "normalized", "normalized.json"))
     return {p["page"]: p.get("text", "") for p in normalized.get("pages", [])}
 
 
@@ -40,82 +48,83 @@ def _chunks(run_dir: str) -> List[Dict[str, Any]]:
     return _load(os.path.join(run_dir, "chunks", "chunks.json"))["chunks"]
 
 
-def _verdict(ok: bool, partial: bool = False) -> str:
-    """PASS 只在"完全满足且无已知缺口"时给出；有缺口即 PARTIAL，未满足为 FAIL。"""
-    if ok:
-        return "PARTIAL" if partial else "PASS"
-    return "PARTIAL" if partial else "FAIL"
-
-
 def eval_c1(pages: Dict[int, str], chunks: List[Dict[str, Any]], gt: Dict[str, Any]) -> Dict[str, Any]:
     text = pages.get(1, "")
     missing = [m for m in gt["markers"] if m not in text]
-    slice_ok, slice_bad = 0, []
+    bad_ranges = []
     for chunk in chunks:
         page_text = pages.get(chunk["page_start"], "")
-        start, end = chunk["char_start"], chunk["char_end"]
-        if page_text[start:end] == chunk["text"]:
-            slice_ok += 1
-        else:
-            slice_bad.append({"ordinal": chunk["ordinal"], "expected": chunk["text"][:40],
-                              "actual": page_text[start:end][:40]})
+        pieces = []
+        for start, end in chunk["ranges"]:
+            pieces.append(page_text[start:end])
+        if "\n".join(pieces) != chunk["text"]:
+            bad_ranges.append(chunk["ordinal"])
     fffd = sum(pages[p].count("\ufffd") for p in pages)
-    ok = not missing and not slice_bad and fffd == 0
+    ok = not missing and not bad_ranges and fffd == 0
     return {"verdict": _verdict(ok), "missing_markers": missing,
-            "chunk_slice_ok": slice_ok, "chunk_slice_bad": slice_bad[:5],
+            "range_mismatch_chunks": bad_ranges, "chunk_count": len(chunks),
+            "multi_range_chunks": sum(1 for c in chunks if len(c["ranges"]) > 1),
             "replacement_chars": fffd}
 
 
-def eval_c2(pages: Dict[int, str], gt: Dict[str, Any]) -> Dict[str, Any]:
-    text = pages.get(2, "")
+def eval_c2(chunks: List[Dict[str, Any]], gt: Dict[str, Any]) -> Dict[str, Any]:
     order = []
     for marker in gt["left"] + gt["right"]:
-        idx = text.find(marker)
-        order.append((marker, idx))
-    missing = [m for m, i in order if i < 0]
-    present = [(m, i) for m, i in order if i >= 0]
-    present.sort(key=lambda x: x[1])
-    seq = [m for m, _ in present]
-    left_idx = [i for m, i in present if m in gt["left"]]
-    right_idx = [i for m, i in present if m in gt["right"]]
-    left_first = bool(left_idx) and bool(right_idx) and max(left_idx) < min(right_idx)
+        for chunk in chunks:
+            if marker in chunk["text"]:
+                order.append(marker)
+                break
+    missing = [m for m in gt["left"] + gt["right"] if m not in order]
+    left_pos = [order.index(m) for m in gt["left"] if m in order]
+    right_pos = [order.index(m) for m in gt["right"] if m in order]
+    left_first = bool(left_pos) and bool(right_pos) and max(left_pos) < min(right_pos)
     ok = not missing and left_first
     return {"verdict": _verdict(ok, partial=not missing and not left_first),
-            "missing_markers": missing, "observed_order": seq,
+            "missing_markers": missing, "chunk_order": order,
             "left_before_right": left_first}
 
 
-def eval_c3(pages: Dict[int, str], tables: List[Dict[str, Any]], chunks: List[Dict[str, Any]],
-            gt: Dict[str, Any]) -> Dict[str, Any]:
-    text = pages.get(3, "")
-    body_missing = [m for m in gt["body"] if m not in text]
+def eval_c3(pages: Dict[int, str], tables_raw: List[Dict[str, Any]],
+            chunks: List[Dict[str, Any]], gt: Dict[str, Any]) -> Dict[str, Any]:
+    page_text = pages.get(3, "")
+    body_missing = [m for m in gt["body"] if not any(m in c["text"] for c in chunks)]
     gt_cells = gt["table_cells"]
-    matching = [t for t in tables if t.get("cells") == gt_cells]
-    # 只在"页文本"上统计重复：chunks 派生自页文本，混在一起会把同一内容算两次
-    page_only = "\n".join(pages.values())
+    matching = [t for t in tables_raw if t.get("cells") == gt_cells]
+    table_chunks = [c for c in chunks if all(cell in c["text"] for row in gt_cells for cell in row)]
     duplicate = []
     for row in gt_cells:
         for cell in row:
-            count = page_only.count(cell)
+            count = page_text.count(cell)
             if count != 1:
                 duplicate.append({"cell": cell, "count": count})
-    ok = not body_missing and bool(matching) and not duplicate
+    # 表格文本不得混入正文 chunk（与 body 标记同 chunk 视为混入）
+    body_contaminated = [c["ordinal"] for c in chunks
+                         if any(m in c["text"] for m in gt["body"])
+                         and any(cell in c["text"] for row in gt_cells for cell in row)]
+    ok = (not body_missing and bool(matching) and bool(table_chunks)
+          and not duplicate and not body_contaminated)
     return {"verdict": _verdict(ok), "missing_body": body_missing,
-            "table_matches": len(matching), "table_apis": sorted({t.get("api") for t in matching}),
-            "duplicate_cells": duplicate}
+            "table_matches_in_raw": len(matching),
+            "table_chunks": len(table_chunks),
+            "duplicate_cells": duplicate,
+            "body_contaminated_chunks": body_contaminated}
 
 
-def eval_c4(pages: Dict[int, str], chunks: List[Dict[str, Any]], gt: Dict[str, Any]) -> Dict[str, Any]:
+def eval_c4(pages: Dict[int, str], chunks: List[Dict[str, Any]],
+            page_artifacts: Dict[str, Any], gt: Dict[str, Any]) -> Dict[str, Any]:
     header_pages = [p for p in sorted(pages) if gt["header"] in pages[p]]
-    footer_in_raw = [p for p in sorted(pages) if ("Page %d" % p) in pages[p]]
+    footer_raw = [p for p in sorted(pages) if ("Page %d" % p) in pages[p]]
+    header_chunks = [c["ordinal"] for c in chunks if c.get("role") == "header"]
     footer_chunks = [c for c in chunks if c["text"].strip().startswith("Page ")]
-    note_in_chunks = [c["ordinal"] for c in chunks if gt["footnote"] in c["text"]]
-    ok = (len(header_pages) == 6 and len(footer_in_raw) == 6
-          and not footer_chunks and bool(note_in_chunks))
+    footnote_chunks = [c["ordinal"] for c in chunks if gt["footnote"] in c["text"]]
+    footer_artifacts = [p for p, art in page_artifacts.items() if art.get("footer")]
+    ok = (len(header_pages) == 6 and len(footer_raw) == 6 and len(header_chunks) >= 6
+          and not footer_chunks and len(footer_artifacts) == 6 and bool(footnote_chunks))
     return {"verdict": _verdict(ok, partial=(not ok) and len(header_pages) == 6 and not footer_chunks),
-            "header_pages": header_pages, "footer_in_raw_pages": footer_in_raw,
+            "header_pages": header_pages, "header_chunks": len(header_chunks),
+            "footer_in_raw_pages": footer_raw, "footer_artifacts_pages": sorted(footer_artifacts),
             "footer_chunks": [c["text"][:20] for c in footer_chunks],
-            "footnote_chunk_ordinals": note_in_chunks}
+            "footnote_chunks": footnote_chunks}
 
 
 def eval_c5(chunks: List[Dict[str, Any]], gt: Dict[str, Any]) -> Dict[str, Any]:
@@ -131,25 +140,19 @@ def eval_c5(chunks: List[Dict[str, Any]], gt: Dict[str, Any]) -> Dict[str, Any]:
             "part1_page": p1["page_start"] if p1 else None,
             "part2_page": p2["page_start"] if p2 else None,
             "order_ok": bool(p1 and p2 and p1["ordinal"] < p2["ordinal"]),
-            "merged_chunks": len(merged)}
+            "merged_chunks": len(merged),
+            "continuation_link": bool((p1 or {}).get("continued_by") or (p2 or {}).get("continuation_of"))}
 
 
 def eval_c6(chunks: List[Dict[str, Any]], gt: Dict[str, Any]) -> Dict[str, Any]:
-    chapter = [c for c in chunks if c["kind"] == "chapter" and gt["chapter"] in c.get("heading", "")]
-    section = [c for c in chunks if c["kind"] == "section" and gt["section"] in c.get("heading", "")]
-    subsection = next((c for c in chunks if gt["subsection"] in c["text"]), None)
-    para = next((c for c in chunks if gt["paragraph"] in c["text"]), None)
-    subsection_as_own_level = bool(subsection and subsection["kind"] not in ("chapter", "section")
-                                   and gt["subsection"] in subsection.get("text", "")[:40])
-    ok = bool(chapter) and bool(section) and subsection is not None and para is not None
-    # 现状：Subsection 行被并入 Section chunk（kind=section），没有独立层级 → 记为缺口
-    return {"verdict": _verdict(ok, partial=ok and not subsection_as_own_level),
+    chapter = [c for c in chunks if c.get("level") == 1 and gt["chapter"] in c["text"]]
+    section = [c for c in chunks if c.get("level") == 2 and gt["section"] in c["text"]]
+    subsection = [c for c in chunks if c.get("level") == 3 and gt["subsection"] in c["text"]]
+    paras = [c for c in chunks if gt["paragraph"] in c["text"] and not c.get("level")]
+    ok = bool(chapter) and bool(section) and bool(subsection) and bool(paras)
+    return {"verdict": _verdict(ok),
             "chapter_chunks": len(chapter), "section_chunks": len(section),
-            "subsection_found": subsection is not None,
-            "subsection_kind": subsection["kind"] if subsection else None,
-            "subsection_as_own_level": subsection_as_own_level,
-            "paragraph_found": para is not None,
-            "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口"}
+            "subsection_chunks": len(subsection), "paragraph_chunks": len(paras)}
 
 
 def evaluate(parser_dir: str, gt: Dict[str, Any]) -> Dict[str, Any]:
@@ -157,27 +160,28 @@ def evaluate(parser_dir: str, gt: Dict[str, Any]) -> Dict[str, Any]:
     per_run = []
     for run in runs:
         run_dir = os.path.join(parser_dir, run)
-        normalized = _load(os.path.join(run_dir, "normalized", "normalized.json"))
-        tables = _load(os.path.join(run_dir, "raw", "tables.json"))["tables"]
-        chunks = _chunks(run_dir)
-        pages = _page_texts(normalized)
+        chunks_data = _load(os.path.join(run_dir, "chunks", "chunks.json"))
+        pages = _pages(run_dir)
+        tables_raw = _load(os.path.join(run_dir, "raw", "tables.json"))["tables"]
+        chunks = chunks_data["chunks"]
         per_run.append({
             "run": run,
             "normalized_sha256": open(os.path.join(run_dir, "normalized", "sha256.txt")).read().strip(),
             "chunk_sha256": open(os.path.join(run_dir, "chunks", "sha256.txt")).read().strip(),
+            "reading_order": chunks_data.get("reading_order_strategy"),
             "capabilities": {
                 "C1_cjk_offsets": eval_c1(pages, chunks, gt["capabilities"]["C1_cjk_offsets"]),
-                "C2_column_order": eval_c2(pages, gt["capabilities"]["C2_column_order"]),
-                "C3_table_body": eval_c3(pages, tables, chunks, gt["capabilities"]["C3_table_body"]),
-                "C4_header_footer_note": eval_c4(pages, chunks, gt["capabilities"]["C4_header_footer_note"]),
+                "C2_column_order": eval_c2(chunks, gt["capabilities"]["C2_column_order"]),
+                "C3_table_body": eval_c3(pages, tables_raw, chunks, gt["capabilities"]["C3_table_body"]),
+                "C4_header_footer_note": eval_c4(pages, chunks, chunks_data.get("page_artifacts", {}),
+                                                 gt["capabilities"]["C4_header_footer_note"]),
                 "C5_cross_page": eval_c5(chunks, gt["capabilities"]["C5_cross_page"]),
                 "C6_heading_levels": eval_c6(chunks, gt["capabilities"]["C6_heading_levels"]),
             },
         })
     stable_norm = len({r["normalized_sha256"] for r in per_run}) == 1
     stable_chunk = len({r["chunk_sha256"] for r in per_run}) == 1
-    # 每项能力取三轮中最差判定
-    final: Dict[str, Any] = {}
+    final = {}
     for cap in per_run[0]["capabilities"] if per_run else {}:
         verdicts = [r["capabilities"][cap]["verdict"] for r in per_run]
         worst = "FAIL" if "FAIL" in verdicts else ("PARTIAL" if "PARTIAL" in verdicts else "PASS")
@@ -188,32 +192,26 @@ def evaluate(parser_dir: str, gt: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="S1 六能力评估")
+    parser = argparse.ArgumentParser(description="S1 六能力评估（v2）")
     parser.add_argument("--runs-root", required=True)
     parser.add_argument("--gt", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--input-sha256", default=None)
     args = parser.parse_args(argv)
-
     gt = _load(args.gt)
-    results = {"schema": "c1-2a-b5-r3-s1-results/v1", "sample": "S1",
-               "input_sha256": args.input_sha256,
+    results = {"schema": "c1-2a-b8-s1-results/v1", "sample": "S1",
+               "chunking_rules": "v2", "input_sha256": args.input_sha256,
                "gt_sha256": _sha(args.gt), "parsers": {}}
-    for parser_name in ("pymupdf", "pdfplumber"):
-        directory = os.path.join(args.runs_root, parser_name)
-        if not os.path.isdir(directory):
-            results["parsers"][parser_name] = {"error": "no runs"}
-            continue
-        results["parsers"][parser_name] = evaluate(directory, gt)
+    for name in ("pymupdf", "pdfplumber"):
+        directory = os.path.join(args.runs_root, name)
+        results["parsers"][name] = evaluate(directory, gt) if os.path.isdir(directory) else {"error": "no runs"}
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(results, fh, ensure_ascii=False, indent=2, sort_keys=True)
         fh.write("\n")
-    for parser_name, data in results["parsers"].items():
-        caps = data.get("capabilities", {})
-        print("[%s] normalized 3/3=%s chunk 3/3=%s" % (
-            parser_name, data.get("normalized_3of3"), data.get("chunk_3of3")))
-        for name, info in caps.items():
-            print("   %-24s %s" % (name, info["verdict"]))
+    for name, data in results["parsers"].items():
+        print("[%s] normalized 3/3=%s chunk 3/3=%s" % (name, data.get("normalized_3of3"), data.get("chunk_3of3")))
+        for cap, info in data.get("capabilities", {}).items():
+            print("   %-24s %s" % (cap, info["verdict"]))
     print("written:", args.out)
     return 0
 

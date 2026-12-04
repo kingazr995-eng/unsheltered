@@ -1,0 +1,86 @@
+{
+  "schema": "c1-2a-b8-evidence/v1",
+  "chunking_rules": "v2",
+  "row_major": {
+    "pymupdf": {
+      "chunk_sha256": "ad2f1304e9c7a1354e6c944cb8943d0ee056ff31af657c8b7148150f615e0b59",
+      "order": [
+        "L1",
+        "R1",
+        "L2",
+        "R2",
+        "L3",
+        "R3",
+        "L4",
+        "R4"
+      ]
+    },
+    "pdfplumber": {
+      "chunk_sha256": "045f8bb12c7f9e2765ddb9208e32dae0d6b1a09f381803155852934d357924f4",
+      "order": [
+        "L1",
+        "R1",
+        "L2",
+        "R2",
+        "L3",
+        "R3",
+        "L4",
+        "R4"
+      ]
+    }
+  },
+  "s2_cross_page": {
+    "pymupdf": {
+      "part1_page": 1,
+      "part2_page": 2,
+      "continued_by": 4,
+      "continuation_of": 2,
+      "chunk_count": 5
+    },
+    "pdfplumber": {
+      "part1_page": 1,
+      "part2_page": 2,
+      "continued_by": 4,
+      "continuation_of": 2,
+      "chunk_count": 5
+    }
+  },
+  "s1": {
+    "input_sha256": "06817f62a5cb246f9a88f84f6bb2d3a3365e12f4c23d39bcfcb2f92808d443fe",
+    "s2_input_sha256": "fef4ba51072a292f285ec881562e47ccb5a77737492baea77133dd750b950c10",
+    "results_file": "env/evidence/b8-s1-results.json"
+  },
+  "frozen_evidence_untouched": {
+    "b4": "bc01bce243309dcf",
+    "b5": "bb3f15a9ccd437c1",
+    "s1_gt": "14163e434afc6aeb"
+  },
+  "column_major": {
+    "pymupdf": {
+      "chunk_sha256": "510e87770481ba5a5368c50ab3eb418a9d36f5443ef32b22dbec11ec799123b2",
+      "order": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "R1",
+        "R2",
+        "R3",
+        "R4"
+      ]
+    },
+    "pdfplumber": {
+      "chunk_sha256": "6b73f849da022487d8c663e2adca8ccc7e34307325253169c44a6935ed463127",
+      "order": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "R1",
+        "R2",
+        "R3",
+        "R4"
+      ]
+    }
+  }
+}

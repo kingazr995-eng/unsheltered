@@ -72,23 +72,22 @@ def test_generator_makes_six_pages_without_embedded_fonts(tmp_path):
     assert MARKERS[0] in check.stdout
 
 
-def test_eval_c1_detects_broken_slice():
-    """构造一个 chunk 文本与页文本不一致的场景，C1 必须 FAIL。"""
+def test_eval_c1_detects_range_mismatch():
+    """v2：chunk.text 必须等于 ranges 逐段切片拼接；不一致时 C1 必须 FAIL。"""
     ev = _load_eval()
     pages = {1: "标题A\n正文B", 2: ""}
     chunks = [{"ordinal": 0, "page_start": 1, "page_end": 1, "kind": "paragraph",
-               "text": "标题A 正文B", "char_start": 0, "char_end": 7}]
-    gt = {"markers": ["标题A"]}
-    result = ev.eval_c1(pages, chunks, gt)
+               "text": "标题A 正文B", "ranges": [[0, 3]]}]
+    result = ev.eval_c1(pages, chunks, {"markers": ["标题A"]})
     assert result["verdict"] == "FAIL"
-    assert result["chunk_slice_bad"]
+    assert result["range_mismatch_chunks"]
 
 
-def test_eval_c1_accepts_exact_slice():
+def test_eval_c1_accepts_exact_ranges():
     ev = _load_eval()
     pages = {1: "标题A\n正文B"}
     chunks = [{"ordinal": 0, "page_start": 1, "page_end": 1, "kind": "paragraph",
-               "text": "标题A", "char_start": 0, "char_end": 3}]
+               "text": "标题A", "ranges": [[0, 3]]}]
     result = ev.eval_c1(pages, chunks, {"markers": ["标题A"]})
     assert result["verdict"] == "PASS"
 
