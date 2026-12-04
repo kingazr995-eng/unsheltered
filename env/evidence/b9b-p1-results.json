@@ -1,0 +1,1275 @@
+{
+  "gt": "env/evidence/p1-gt.json",
+  "parsers": {
+    "pdfplumber": {
+      "capabilities": {
+        "T1_text_extraction": {
+          "detail": {
+            "cjk_chars": 6184,
+            "missing_anchors": [],
+            "missing_headings": [],
+            "pages_with_text": 8,
+            "replacement_chars": 0,
+            "table_caption_found": true,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T2_reading_order": {
+          "detail": {
+            "expected_order": [
+              "header",
+              "title",
+              "subtitle",
+              "author",
+              "abstract",
+              "keywords",
+              "heading:一、情境教学在国",
+              "heading:二、表演体会情境",
+              "heading:（一）进入角色",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "first_mismatch": null,
+            "gt_columns": 1,
+            "multi_column_pages_detected": [],
+            "observed_order": [
+              "header",
+              "title",
+              "subtitle",
+              "author",
+              "abstract",
+              "keywords",
+              "heading:一、情境教学在国",
+              "heading:二、表演体会情境",
+              "heading:（一）进入角色",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T3_tables": {
+          "detail": {
+            "pages": {
+              "5": {
+                "apis": [
+                  "extract_tables",
+                  "find_tables"
+                ],
+                "found": 2,
+                "match": "exact"
+              },
+              "6": {
+                "apis": [
+                  "extract_tables",
+                  "find_tables"
+                ],
+                "found": 2,
+                "match": "exact"
+              }
+            },
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T4_header_footer": {
+          "detail": {
+            "covered_by_review": [
+              "李吉林：《情境教学的探索过程及理论依据》",
+              "李吉林：《情境教学特点浅说》，《课程•教",
+              "徐琴：《汉语作为母语与第二语言课程目标的",
+              "刘珣：《对外汉语教育学引论》，北京语言大",
+              "李吉林：《情境教学的理论与实践》，《人民",
+              "刘珣：《对外汉语教育学引论》，北京语言大"
+            ],
+            "footer_role_chunks": 0,
+            "footnote_anchor_recall": "4/10",
+            "footnote_chunks": 4,
+            "header_pages": 8,
+            "missing_footnote_anchors": [
+              "李吉林：《情境教学的探索过程及理论依据》",
+              "李吉林：《情境教学特点浅说》，《课程•教",
+              "徐琴：《汉语作为母语与第二语言课程目标的",
+              "刘珣：《对外汉语教育学引论》，北京语言大",
+              "李吉林：《情境教学的理论与实践》，《人民",
+              "刘珣：《对外汉语教育学引论》，北京语言大"
+            ],
+            "page_number_pages": 8,
+            "uncovered_missing": [],
+            "unresolved_chunks": 13,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T5_cross_page": {
+          "detail": {
+            "head_linked": true,
+            "head_page": 2,
+            "link_created": true,
+            "predecessor_page": 1,
+            "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+            "tail_page": 1,
+            "total_links": 10,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T6_heading_levels": {
+          "detail": {
+            "found_levels": [
+              2,
+              3
+            ],
+            "gt_headings_found": 8,
+            "gt_headings_total": 8,
+            "gt_levels": [
+              2,
+              3
+            ],
+            "recognized_headings": [
+              {
+                "level": 2,
+                "text": "一、情境教学在国际中文教学中的可行性"
+              },
+              {
+                "level": 2,
+                "text": "二、表演体会情境在国际中文词汇教学中的应用分析"
+              },
+              {
+                "level": 3,
+                "text": "（一）进入角色"
+              },
+              {
+                "level": 3,
+                "text": "（二）扮演角色"
+              },
+              {
+                "level": 2,
+                "text": "三、表演体会情境在国际中文教学中的应用反思"
+              },
+              {
+                "level": 3,
+                "text": "（一）表演体会情境的有效性"
+              },
+              {
+                "level": 3,
+                "text": "（二）表演体会情境的局限性和建议"
+              }
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": null,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [],
+              "observed_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "PASS"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "covered_by_review": [
+                "李吉林：《情境教学的探索过程及理论依据》",
+                "李吉林：《情境教学特点浅说》，《课程•教",
+                "徐琴：《汉语作为母语与第二语言课程目标的",
+                "刘珣：《对外汉语教育学引论》，北京语言大",
+                "李吉林：《情境教学的理论与实践》，《人民",
+                "刘珣：《对外汉语教育学引论》，北京语言大"
+              ],
+              "footer_role_chunks": 0,
+              "footnote_anchor_recall": "4/10",
+              "footnote_chunks": 4,
+              "header_pages": 8,
+              "missing_footnote_anchors": [
+                "李吉林：《情境教学的探索过程及理论依据》",
+                "李吉林：《情境教学特点浅说》，《课程•教",
+                "徐琴：《汉语作为母语与第二语言课程目标的",
+                "刘珣：《对外汉语教育学引论》，北京语言大",
+                "李吉林：《情境教学的理论与实践》，《人民",
+                "刘珣：《对外汉语教育学引论》，北京语言大"
+              ],
+              "page_number_pages": 8,
+              "uncovered_missing": [],
+              "unresolved_chunks": 13,
+              "verdict": "PASS"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": true,
+              "predecessor_page": 1,
+              "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+              "tail_page": 1,
+              "total_links": 10,
+              "verdict": "PASS"
+            },
+            "T6_heading_levels": {
+              "found_levels": [
+                2,
+                3
+              ],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [
+                {
+                  "level": 2,
+                  "text": "一、情境教学在国际中文教学中的可行性"
+                },
+                {
+                  "level": 2,
+                  "text": "二、表演体会情境在国际中文词汇教学中的应用分析"
+                },
+                {
+                  "level": 3,
+                  "text": "（一）进入角色"
+                },
+                {
+                  "level": 3,
+                  "text": "（二）扮演角色"
+                },
+                {
+                  "level": 2,
+                  "text": "三、表演体会情境在国际中文教学中的应用反思"
+                },
+                {
+                  "level": 3,
+                  "text": "（一）表演体会情境的有效性"
+                },
+                {
+                  "level": 3,
+                  "text": "（二）表演体会情境的局限性和建议"
+                }
+              ],
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "707377b80df4b9f11dae2e95d34a24eec830ba24cf817de43d7a635833aeb616",
+          "normalized_sha256": "5af08fd5cb4caa8ef2dd481cffbd8e2c7ec508e11693417eb1c82f19dedc042e",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": null,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [],
+              "observed_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "PASS"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "covered_by_review": [
+                "李吉林：《情境教学的探索过程及理论依据》",
+                "李吉林：《情境教学特点浅说》，《课程•教",
+                "徐琴：《汉语作为母语与第二语言课程目标的",
+                "刘珣：《对外汉语教育学引论》，北京语言大",
+                "李吉林：《情境教学的理论与实践》，《人民",
+                "刘珣：《对外汉语教育学引论》，北京语言大"
+              ],
+              "footer_role_chunks": 0,
+              "footnote_anchor_recall": "4/10",
+              "footnote_chunks": 4,
+              "header_pages": 8,
+              "missing_footnote_anchors": [
+                "李吉林：《情境教学的探索过程及理论依据》",
+                "李吉林：《情境教学特点浅说》，《课程•教",
+                "徐琴：《汉语作为母语与第二语言课程目标的",
+                "刘珣：《对外汉语教育学引论》，北京语言大",
+                "李吉林：《情境教学的理论与实践》，《人民",
+                "刘珣：《对外汉语教育学引论》，北京语言大"
+              ],
+              "page_number_pages": 8,
+              "uncovered_missing": [],
+              "unresolved_chunks": 13,
+              "verdict": "PASS"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": true,
+              "predecessor_page": 1,
+              "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+              "tail_page": 1,
+              "total_links": 10,
+              "verdict": "PASS"
+            },
+            "T6_heading_levels": {
+              "found_levels": [
+                2,
+                3
+              ],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [
+                {
+                  "level": 2,
+                  "text": "一、情境教学在国际中文教学中的可行性"
+                },
+                {
+                  "level": 2,
+                  "text": "二、表演体会情境在国际中文词汇教学中的应用分析"
+                },
+                {
+                  "level": 3,
+                  "text": "（一）进入角色"
+                },
+                {
+                  "level": 3,
+                  "text": "（二）扮演角色"
+                },
+                {
+                  "level": 2,
+                  "text": "三、表演体会情境在国际中文教学中的应用反思"
+                },
+                {
+                  "level": 3,
+                  "text": "（一）表演体会情境的有效性"
+                },
+                {
+                  "level": 3,
+                  "text": "（二）表演体会情境的局限性和建议"
+                }
+              ],
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "707377b80df4b9f11dae2e95d34a24eec830ba24cf817de43d7a635833aeb616",
+          "normalized_sha256": "5af08fd5cb4caa8ef2dd481cffbd8e2c7ec508e11693417eb1c82f19dedc042e",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": null,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [],
+              "observed_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "PASS"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "covered_by_review": [
+                "李吉林：《情境教学的探索过程及理论依据》",
+                "李吉林：《情境教学特点浅说》，《课程•教",
+                "徐琴：《汉语作为母语与第二语言课程目标的",
+                "刘珣：《对外汉语教育学引论》，北京语言大",
+                "李吉林：《情境教学的理论与实践》，《人民",
+                "刘珣：《对外汉语教育学引论》，北京语言大"
+              ],
+              "footer_role_chunks": 0,
+              "footnote_anchor_recall": "4/10",
+              "footnote_chunks": 4,
+              "header_pages": 8,
+              "missing_footnote_anchors": [
+                "李吉林：《情境教学的探索过程及理论依据》",
+                "李吉林：《情境教学特点浅说》，《课程•教",
+                "徐琴：《汉语作为母语与第二语言课程目标的",
+                "刘珣：《对外汉语教育学引论》，北京语言大",
+                "李吉林：《情境教学的理论与实践》，《人民",
+                "刘珣：《对外汉语教育学引论》，北京语言大"
+              ],
+              "page_number_pages": 8,
+              "uncovered_missing": [],
+              "unresolved_chunks": 13,
+              "verdict": "PASS"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": true,
+              "predecessor_page": 1,
+              "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+              "tail_page": 1,
+              "total_links": 10,
+              "verdict": "PASS"
+            },
+            "T6_heading_levels": {
+              "found_levels": [
+                2,
+                3
+              ],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [
+                {
+                  "level": 2,
+                  "text": "一、情境教学在国际中文教学中的可行性"
+                },
+                {
+                  "level": 2,
+                  "text": "二、表演体会情境在国际中文词汇教学中的应用分析"
+                },
+                {
+                  "level": 3,
+                  "text": "（一）进入角色"
+                },
+                {
+                  "level": 3,
+                  "text": "（二）扮演角色"
+                },
+                {
+                  "level": 2,
+                  "text": "三、表演体会情境在国际中文教学中的应用反思"
+                },
+                {
+                  "level": 3,
+                  "text": "（一）表演体会情境的有效性"
+                },
+                {
+                  "level": 3,
+                  "text": "（二）表演体会情境的局限性和建议"
+                }
+              ],
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "707377b80df4b9f11dae2e95d34a24eec830ba24cf817de43d7a635833aeb616",
+          "normalized_sha256": "5af08fd5cb4caa8ef2dd481cffbd8e2c7ec508e11693417eb1c82f19dedc042e",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    },
+    "pymupdf": {
+      "capabilities": {
+        "T1_text_extraction": {
+          "detail": {
+            "cjk_chars": 6184,
+            "missing_anchors": [],
+            "missing_headings": [],
+            "pages_with_text": 8,
+            "replacement_chars": 0,
+            "table_caption_found": true,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T2_reading_order": {
+          "detail": {
+            "expected_order": [
+              "header",
+              "title",
+              "subtitle",
+              "author",
+              "abstract",
+              "keywords",
+              "heading:一、情境教学在国",
+              "heading:二、表演体会情境",
+              "heading:（一）进入角色",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "first_mismatch": null,
+            "gt_columns": 1,
+            "multi_column_pages_detected": [],
+            "observed_order": [
+              "header",
+              "title",
+              "subtitle",
+              "author",
+              "abstract",
+              "keywords",
+              "heading:一、情境教学在国",
+              "heading:二、表演体会情境",
+              "heading:（一）进入角色",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T3_tables": {
+          "detail": {
+            "pages": {
+              "5": {
+                "apis": [
+                  "find_tables"
+                ],
+                "found": 1,
+                "match": "exact"
+              },
+              "6": {
+                "apis": [
+                  "find_tables"
+                ],
+                "found": 1,
+                "match": "exact"
+              }
+            },
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T4_header_footer": {
+          "detail": {
+            "covered_by_review": [],
+            "footer_role_chunks": 0,
+            "footnote_anchor_recall": "10/10",
+            "footnote_chunks": 4,
+            "header_pages": 8,
+            "missing_footnote_anchors": [],
+            "page_number_pages": 8,
+            "uncovered_missing": [],
+            "unresolved_chunks": 7,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T5_cross_page": {
+          "detail": {
+            "head_linked": true,
+            "head_page": 2,
+            "link_created": true,
+            "predecessor_page": 1,
+            "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+            "tail_page": 1,
+            "total_links": 10,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T6_heading_levels": {
+          "detail": {
+            "found_levels": [
+              2,
+              3
+            ],
+            "gt_headings_found": 8,
+            "gt_headings_total": 8,
+            "gt_levels": [
+              2,
+              3
+            ],
+            "recognized_headings": [
+              {
+                "level": 2,
+                "text": "一、情境教学在国际中文教学中的可行性 "
+              },
+              {
+                "level": 2,
+                "text": "二、表演体会情境在国际中文词汇教学中的应用分析 "
+              },
+              {
+                "level": 3,
+                "text": "（一）进入角色 "
+              },
+              {
+                "level": 3,
+                "text": "（二）扮演角色 "
+              },
+              {
+                "level": 2,
+                "text": "三、表演体会情境在国际中文教学中的应用反思 "
+              },
+              {
+                "level": 3,
+                "text": "（一）表演体会情境的有效性 "
+              },
+              {
+                "level": 3,
+                "text": "（二）表演体会情境的局限性和建议 "
+              }
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": null,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [],
+              "observed_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "PASS"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "covered_by_review": [],
+              "footer_role_chunks": 0,
+              "footnote_anchor_recall": "10/10",
+              "footnote_chunks": 4,
+              "header_pages": 8,
+              "missing_footnote_anchors": [],
+              "page_number_pages": 8,
+              "uncovered_missing": [],
+              "unresolved_chunks": 7,
+              "verdict": "PASS"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": true,
+              "predecessor_page": 1,
+              "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+              "tail_page": 1,
+              "total_links": 10,
+              "verdict": "PASS"
+            },
+            "T6_heading_levels": {
+              "found_levels": [
+                2,
+                3
+              ],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [
+                {
+                  "level": 2,
+                  "text": "一、情境教学在国际中文教学中的可行性 "
+                },
+                {
+                  "level": 2,
+                  "text": "二、表演体会情境在国际中文词汇教学中的应用分析 "
+                },
+                {
+                  "level": 3,
+                  "text": "（一）进入角色 "
+                },
+                {
+                  "level": 3,
+                  "text": "（二）扮演角色 "
+                },
+                {
+                  "level": 2,
+                  "text": "三、表演体会情境在国际中文教学中的应用反思 "
+                },
+                {
+                  "level": 3,
+                  "text": "（一）表演体会情境的有效性 "
+                },
+                {
+                  "level": 3,
+                  "text": "（二）表演体会情境的局限性和建议 "
+                }
+              ],
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "0c7f19e70e1e21548feefa9fb4b33e1a90f6cdefb40ddc5de1e7ca9b2dc57b1e",
+          "normalized_sha256": "81583eaef0f8cdfeface49d6b95630bd499e1dac71668caebe06a0e0a1c2467a",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": null,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [],
+              "observed_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "PASS"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "covered_by_review": [],
+              "footer_role_chunks": 0,
+              "footnote_anchor_recall": "10/10",
+              "footnote_chunks": 4,
+              "header_pages": 8,
+              "missing_footnote_anchors": [],
+              "page_number_pages": 8,
+              "uncovered_missing": [],
+              "unresolved_chunks": 7,
+              "verdict": "PASS"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": true,
+              "predecessor_page": 1,
+              "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+              "tail_page": 1,
+              "total_links": 10,
+              "verdict": "PASS"
+            },
+            "T6_heading_levels": {
+              "found_levels": [
+                2,
+                3
+              ],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [
+                {
+                  "level": 2,
+                  "text": "一、情境教学在国际中文教学中的可行性 "
+                },
+                {
+                  "level": 2,
+                  "text": "二、表演体会情境在国际中文词汇教学中的应用分析 "
+                },
+                {
+                  "level": 3,
+                  "text": "（一）进入角色 "
+                },
+                {
+                  "level": 3,
+                  "text": "（二）扮演角色 "
+                },
+                {
+                  "level": 2,
+                  "text": "三、表演体会情境在国际中文教学中的应用反思 "
+                },
+                {
+                  "level": 3,
+                  "text": "（一）表演体会情境的有效性 "
+                },
+                {
+                  "level": 3,
+                  "text": "（二）表演体会情境的局限性和建议 "
+                }
+              ],
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "0c7f19e70e1e21548feefa9fb4b33e1a90f6cdefb40ddc5de1e7ca9b2dc57b1e",
+          "normalized_sha256": "81583eaef0f8cdfeface49d6b95630bd499e1dac71668caebe06a0e0a1c2467a",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": null,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [],
+              "observed_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "PASS"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "covered_by_review": [],
+              "footer_role_chunks": 0,
+              "footnote_anchor_recall": "10/10",
+              "footnote_chunks": 4,
+              "header_pages": 8,
+              "missing_footnote_anchors": [],
+              "page_number_pages": 8,
+              "uncovered_missing": [],
+              "unresolved_chunks": 7,
+              "verdict": "PASS"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": true,
+              "predecessor_page": 1,
+              "predecessor_text": "言教学有诸多相似点，将情境教学运用到国际中文教学",
+              "tail_page": 1,
+              "total_links": 10,
+              "verdict": "PASS"
+            },
+            "T6_heading_levels": {
+              "found_levels": [
+                2,
+                3
+              ],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [
+                {
+                  "level": 2,
+                  "text": "一、情境教学在国际中文教学中的可行性 "
+                },
+                {
+                  "level": 2,
+                  "text": "二、表演体会情境在国际中文词汇教学中的应用分析 "
+                },
+                {
+                  "level": 3,
+                  "text": "（一）进入角色 "
+                },
+                {
+                  "level": 3,
+                  "text": "（二）扮演角色 "
+                },
+                {
+                  "level": 2,
+                  "text": "三、表演体会情境在国际中文教学中的应用反思 "
+                },
+                {
+                  "level": 3,
+                  "text": "（一）表演体会情境的有效性 "
+                },
+                {
+                  "level": 3,
+                  "text": "（二）表演体会情境的局限性和建议 "
+                }
+              ],
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "0c7f19e70e1e21548feefa9fb4b33e1a90f6cdefb40ddc5de1e7ca9b2dc57b1e",
+          "normalized_sha256": "81583eaef0f8cdfeface49d6b95630bd499e1dac71668caebe06a0e0a1c2467a",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    }
+  },
+  "sample": "P1",
+  "schema": "c1-2a-p1-results/v1"
+}

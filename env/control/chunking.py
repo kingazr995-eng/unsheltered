@@ -294,8 +294,15 @@ def chunk_document(normalized: Dict[str, Any], tables: List[Dict[str, Any]],
                        if l.get("bbox") and l["bbox"][1] > page_height * FOOTNOTE_RATIO]
         small_bottom = [l for l in bottom_zone
                         if _height(l) > 0 and _height(l) <= median_height * FOOTNOTE_HEIGHT_RATIO]
-        marker_bottom = [l for l in bottom_zone
-                         if FOOTNOTE_MARK_RE.match(l["text"].strip())]
+        page_has_references = any(l["text"].strip() == "参考文献" for l in lines)
+        marker_bottom = []
+        for l in bottom_zone:
+            text_stripped = l["text"].strip()
+            if not FOOTNOTE_MARK_RE.match(text_stripped):
+                continue
+            if page_has_references and text_stripped.startswith("["):
+                continue
+            marker_bottom.append(l)
         # 脚注起点优先取"标记行"的 y；没有标记才退回小字号行
         if marker_bottom:
             # 容差 2pt：脚注正文行与标记行常在同一基线上，浮点误差会导致漏判
@@ -346,6 +353,20 @@ def chunk_document(normalized: Dict[str, Any], tables: List[Dict[str, Any]],
             else:
                 classified.append({**line, "role": role, "level": level,
                                    "structure_status": status})
+
+        fn_lines = [c for c in classified if c["role"] == "footnote"]
+        if fn_lines and footnote_from is not None:
+            ys = sorted(c["bbox"][1] for c in classified if c.get("bbox"))
+            gaps = [b - a for a, b in zip(ys, ys[1:]) if b > a]
+            median_gap = statistics.median(gaps) if gaps else 20.0
+            for c in classified:
+                if c["role"] in ("body", "unresolved") and c.get("bbox") \
+                        and c["bbox"][1] >= footnote_from:
+                    near = any(abs(c["bbox"][1] - f["bbox"][1]) <= median_gap * 1.6
+                               for f in fn_lines if f.get("bbox"))
+                    if near:
+                        c["role"] = "footnote"
+                        c["structure_status"] = "confirmed"
 
         footer_lines = [c for c in classified if c["role"] == "footer"]
         if footer_lines:
@@ -483,6 +504,37 @@ def chunk_document(normalized: Dict[str, Any], tables: List[Dict[str, Any]],
                 groups.setdefault(box_index, []).append(seg)
             for idx, segs in groups.items():
                 make(segs, "table", "confirmed", extra={"table_index": idx})
+
+        # 兜底：页面文本行若未被任何 chunk 覆盖，生成 unresolved（原文绝不丢失）
+        covered = []
+        for chunk in page_chunks:
+            covered.extend(chunk.get("ranges", []))
+        def _overlaps(start: int, end: int) -> bool:
+            return any(start < r[1] and end > r[0] for r in covered)
+        raw_offset = 0
+        for raw_line in text.split("\n"):
+            start, end = raw_offset, raw_offset + len(raw_line)
+            raw_offset = end + 1
+            stripped_raw = raw_line.strip()
+            if not stripped_raw:
+                continue
+            if _overlaps(start, end):
+                continue
+            if FOOTER_RE.match(stripped_raw):
+                # 页码标签：归入 page_artifacts，不当作未解析内容
+                page_artifacts.setdefault(str(page_no), {}).setdefault("footer", []).append(
+                    {"text": stripped_raw, "char_start": start, "char_end": end,
+                     "structure_status": "confirmed"})
+                continue
+            page_chunks.append({
+                "role": "unresolved", "kind": "paragraph", "level": None, "heading": None,
+                "text": text[start:end],
+                "ranges": [[start, end]],
+                "char_start": start, "char_end": end,
+                "page": page_no, "bbox": None, "column": 0,
+                "structure_status": "review_required",
+                "unresolved_reason": "line_not_covered_by_chunks",
+            })
 
         header_chunks = [c for c in page_chunks if c["role"] == "header"]
         others = [c for c in page_chunks if c["role"] != "header"]

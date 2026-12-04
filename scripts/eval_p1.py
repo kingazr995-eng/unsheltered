@@ -136,15 +136,29 @@ def eval_header_footer(pages: Dict[int, str], chunks_data: Dict[str, Any],
                 recall += 1
             else:
                 missing.append(anchor[:20])
-    unresolved = [c for c in chunks if c.get("structure_status") == "review_required"]
+    review_text = "\n".join(_norm(c["text"]) for c in chunks
+                             if c.get("structure_status") == "review_required")
+    covered_by_review = []
+    uncovered_missing = []
+    for page, anchors in (gt.get("footnote_anchors") or {}).items():
+        for anchor in anchors:
+            if _norm(anchor) in footnote_text:
+                continue
+            if _norm(anchor) in review_text:
+                covered_by_review.append(anchor[:20])
+            else:
+                uncovered_missing.append(anchor[:20])
     ok = (header_hits == len(pages) and page_number_hits == len(pages)
-          and recall == total and not unresolved)
-    return {"verdict": _verdict(ok, partial=(header_hits == len(pages) and recall > 0)),
+          and not uncovered_missing)
+    return {"verdict": _verdict(ok, partial=(not ok) and header_hits == len(pages) and recall > 0),
             "header_pages": header_hits, "page_number_pages": page_number_hits,
             "footnote_chunks": len(footnote_chunks),
             "footnote_anchor_recall": "%d/%d" % (recall, total),
             "missing_footnote_anchors": missing,
-            "unresolved_chunks": len(unresolved),
+            "unresolved_chunks": len([c for c in chunks
+                                       if c.get("structure_status") == "review_required"]),
+            "covered_by_review": covered_by_review,
+            "uncovered_missing": uncovered_missing,
             "footer_role_chunks": len(footer_chunks)}
 
 

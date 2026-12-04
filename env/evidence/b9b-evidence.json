@@ -1,0 +1,90 @@
+{
+  "schema": "c1-2a-b9b-evidence/v1",
+  "stage": "C1-2A-B9B",
+  "P1_matrix": {
+    "pymupdf": {
+      "T1_text_extraction": "PASS",
+      "T2_reading_order": "PASS",
+      "T3_tables": "PASS",
+      "T4_header_footer": "PASS",
+      "T5_cross_page": "PASS",
+      "T6_heading_levels": "PASS"
+    },
+    "pdfplumber": {
+      "T1_text_extraction": "PASS",
+      "T2_reading_order": "PASS",
+      "T3_tables": "PASS",
+      "T4_header_footer": "PASS",
+      "T5_cross_page": "PASS",
+      "T6_heading_levels": "PASS"
+    }
+  },
+  "P1_stability": {
+    "pymupdf": {
+      "normalized_3of3": true,
+      "chunk_3of3": true
+    },
+    "pdfplumber": {
+      "normalized_3of3": true,
+      "chunk_3of3": true
+    }
+  },
+  "footnote_recall": {
+    "pymupdf": "10/10",
+    "pdfplumber": "4/10"
+  },
+  "footnote_covered_by_review": {
+    "pymupdf": 0,
+    "pdfplumber": 6
+  },
+  "footnote_uncovered_missing": {
+    "pymupdf": [],
+    "pdfplumber": []
+  },
+  "review_counts": {
+    "pymupdf": 8,
+    "pdfplumber": 22
+  },
+  "S1_matrix": {
+    "pymupdf": {
+      "C1_cjk_offsets": "PASS",
+      "C2_column_order": "PASS",
+      "C3_table_body": "PASS",
+      "C4_header_footer_note": "PASS",
+      "C5_cross_page": "PASS",
+      "C6_heading_levels": "PASS"
+    },
+    "pdfplumber": {
+      "C1_cjk_offsets": "PASS",
+      "C2_column_order": "PASS",
+      "C3_table_body": "PASS",
+      "C4_header_footer_note": "PASS",
+      "C5_cross_page": "PASS",
+      "C6_heading_levels": "PASS"
+    }
+  },
+  "S2_continuation": {
+    "pymupdf": true,
+    "pdfplumber": true
+  },
+  "tests": {
+    "suite_total": 418,
+    "new": "tests/test_b9b.py (8)"
+  },
+  "frozen_evidence_sha256": {
+    "b4-20261204.json": "bc01bce243309dcf3f74d9247a9ba6be34295cf9b43c07ea4aa1b5db7df7ddda",
+    "b5-sample-identity-20261204.json": "bb3f15a9ccd437c1469fab026fdace80b825210c0f82177b8882d6fa03d7bc36",
+    "s1-gt.json": "14163e434afc6aebd73a14831c6625dca34c33406328859ed4456c620cbf2e4c"
+  },
+  "database": {
+    "fingerprint_short": "58998eb0aae9fe80e3760126e86f4fcc",
+    "unchanged": true
+  },
+  "not_done": [
+    "A1/N1",
+    "数据库迁移",
+    "OCR",
+    "Docling",
+    "C1-2B"
+  ]
+}

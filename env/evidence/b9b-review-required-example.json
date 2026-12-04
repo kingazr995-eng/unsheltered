@@ -1,0 +1,372 @@
+{
+  "schema": "c1-2a-b9b-review-required-example/v1",
+  "note": "P1（CC BY 4.0）两解析器 review_required.json 合并示例；内容为最小定位摘录。",
+  "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+  "parsers": {
+    "pymupdf": {
+      "count": 8,
+      "items": [
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "1947d5f881879f4a",
+          "page": 4,
+          "parser": "pymupdf",
+          "ranges": [
+            [
+              1201,
+              1218
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1201,
+              1218
+            ]
+          ],
+          "text_preview": "交际能力和利用汉语进行思维的能力。"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "4911c03946d21b95",
+          "page": 4,
+          "parser": "pymupdf",
+          "ranges": [
+            [
+              1166,
+              1200
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1166,
+              1200
+            ]
+          ],
+          "text_preview": "兴趣，集中学生的注意力，提高汉语学习的效率，又能锻炼学生的创造能力，"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "48f40c25eb15a53b",
+          "page": 5,
+          "parser": "pymupdf",
+          "ranges": [
+            [
+              1168,
+              1180
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1168,
+              1180
+            ]
+          ],
+          "text_preview": "人，以下为成绩对比表："
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "page_layout",
+          "id": "7f0f705f9d442d4f",
+          "layout_evidence": {
+            "body_lines": 65,
+            "gutter_candidates": 3,
+            "gutter_width": 104,
+            "page_height": 809.7
+          },
+          "page": 6,
+          "parser": "pymupdf",
+          "ranges": [],
+          "reason": "layout_uncertain:multiple_gutters_unsupported",
+          "review_status": "pending",
+          "source_range": [],
+          "text_preview": ""
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "2bd4c931f695a55d",
+          "page": 6,
+          "parser": "pymupdf",
+          "ranges": [
+            [
+              1176,
+              1210
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1176,
+              1210
+            ]
+          ],
+          "text_preview": "成，会影响到学生升学和毕业。情境表演的局限性还体现在造成课堂秩序混乱"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "2c620ac0b559cace",
+          "page": 6,
+          "parser": "pymupdf",
+          "ranges": [
+            [
+              1211,
+              1245
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1211,
+              1245
+            ]
+          ],
+          "text_preview": "上。教师如果课堂组织能力较弱，很容易造成课堂秩序的混乱。有些汉语课堂"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "73c9facc4c7b1d70",
+          "page": 7,
+          "parser": "pymupdf",
+          "ranges": [
+            [
+              1158,
+              1163
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1158,
+              1163
+            ]
+          ],
+          "text_preview": "参考文献"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "be70bf34de3e7888",
+          "page": 7,
+          "parser": "pymupdf",
+          "ranges": [
+            [
+              1164,
+              1210
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1164,
+              1210
+            ]
+          ],
+          "text_preview": "[1] 李吉林: «情境教学的探索过程及理论依据»,«江苏教育法» 1987, 第23 期。"
+        }
+      ]
+    },
+    "pdfplumber": {
+      "count": 22,
+      "items": [
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "provisional_heading",
+          "id": "a0f4647ae3130e1b",
+          "page": 1,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              514,
+              532
+            ]
+          ],
+          "reason": "low_confidence_classification",
+          "review_status": "pending",
+          "source_range": [
+            [
+              514,
+              532
+            ]
+          ],
+          "text_preview": "一、情境教学在国际中文教学中的可行性",
+          "text_sha256": "f6efa4566252af445382fdcdd6f808e33a0223e407f13f7c5eee87f506a6e004"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "3c1fd7bcd13f7cc9",
+          "page": 1,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              1032,
+              1075
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1032,
+              1075
+            ]
+          ],
+          "text_preview": "李吉林：《情境教学的探索过程及理论依据》，《江苏教育法》1987年第23期，第51页。"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "ee8f3942aed2dd5a",
+          "page": 1,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              1076,
+              1120
+            ]
+          ],
+          "reason": "line_not_covered_by_chunks",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1076,
+              1120
+            ]
+          ],
+          "text_preview": "2 李吉林：《情境教学特点浅说》，《课程•教材•教法》1987年第4期，第15-18页。"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "581a85df01e27e50",
+          "page": 2,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              1240,
+              1287
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1240,
+              1287
+            ]
+          ],
+          "text_preview": "徐琴：《汉语作为母语与第二语言课程目标的比较研究》，《现代语文》2015年第1期，第117页。"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "67c96732017b952c",
+          "page": 2,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              912,
+              1326
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              912,
+              1326
+            ]
+          ],
+          "text_preview": "5二语习得者虽然大多数为\n成人，但在教学过程中将其稚化，把音乐、表演、游戏贯穿在感知、理解、模\n仿的学习过程中，能充分发"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "provisional_heading",
+          "id": "b49bfddc2f7664e0",
+          "page": 3,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              859,
+              882
+            ]
+          ],
+          "reason": "low_confidence_classification",
+          "review_status": "pending",
+          "source_range": [
+            [
+              859,
+              882
+            ]
+          ],
+          "text_preview": "二、表演体会情境在国际中文词汇教学中的应用分析",
+          "text_sha256": "c3f182336ac8f945a3d1c4e5139f6469da1e3d4625c0c4b9179319301d31b075"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "provisional_heading",
+          "id": "fd46a5a493c99d3d",
+          "page": 3,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              1026,
+              1033
+            ]
+          ],
+          "reason": "low_confidence_classification",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1026,
+              1033
+            ]
+          ],
+          "text_preview": "（一）进入角色",
+          "text_sha256": "68aba8a05df572cc5a92ca46f4d949cfc28340dfac2e0c4bf93b011ec5d9a3a0"
+        },
+        {
+          "document_id": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+          "element_type": "unresolved_text",
+          "id": "d00e8b3e7e849298",
+          "page": 3,
+          "parser": "pdfplumber",
+          "ranges": [
+            [
+              1118,
+              1156
+            ]
+          ],
+          "reason": "unresolved_text",
+          "review_status": "pending",
+          "source_range": [
+            [
+              1118,
+              1156
+            ]
+          ],
+          "text_preview": "李吉林：《情境教学的理论与实践》，《人民教育法》1991年第5期，第27页。"
+        }
+      ]
+    }
+  },
+  "full_files": {
+    "pymupdf": "artifacts/b9b/p1/pymupdf/review_required.json",
+    "pdfplumber": "artifacts/b9b/p1/pdfplumber/review_required.json"
+  }
+}
