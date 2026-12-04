@@ -33,13 +33,14 @@ class ReviewError(RuntimeError):
     pass
 
 
-def _unit_by_code(conn, code: str):
+def _unit_by_code(conn, code: str, for_update: bool = False):
     if not isinstance(code, str) or not code.strip():
         raise ReviewError("code 不能为空")
+    suffix = " FOR UPDATE" if for_update else ""
     row = conn.execute(
         """SELECT id, code, kind, statement, review_state,
                   reviewed_by, reviewed_at
-           FROM knowledge_units WHERE code=%s AND deleted_at IS NULL""",
+           FROM knowledge_units WHERE code=%s AND deleted_at IS NULL""" + suffix,
         (code.strip(),)).fetchone()
     if row is None:
         raise ReviewError("知识不存在：%s" % code)
@@ -113,20 +114,52 @@ def decide_review(conn, code: str, decision: str, reviewer: str,
     reviewer = (reviewer or "").strip()
     if not reviewer:
         raise ReviewError("reviewer 不能为空")
-    reason = (reason or "").strip() or None
-    if decision in REASON_REQUIRED and not reason:
-        raise ReviewError("%s 必须提供 reason" % decision)
-    row = _unit_by_code(conn, code)
-    unit_id, unit_code, _kind, _stmt, before, _old_by, _old_at = row
-    target = TRANSITIONS[decision].get(before)
-    if target is None:
-        raise ReviewError("非法状态转换：%s → %s（decision=%s）"
-                          % (before, target if target is not None else "?", decision))
-    evidence_rows = conn.execute(
-        "SELECT id FROM knowledge_evidence WHERE knowledge_unit_id=%s ORDER BY id",
-        (unit_id,)).fetchall()
-    evidence_ids = [str(r[0]) for r in evidence_rows]
+
+    # 状态读取、证据查询、历史快照、状态更新、审计写入必须在同一事务。
     with conn.transaction():
+        row = _unit_by_code(conn, code, for_update=True)
+        unit_id, unit_code, _kind, _stmt, before, _old_by, _old_at = row
+        reason = (reason or "").strip() or None
+        if decision in REASON_REQUIRED and not reason:
+            raise ReviewError("%s 必须提供 reason" % decision)
+        if before == "needs_evidence" and decision == "confirm" and not reason:
+            raise ReviewError("needs_evidence 转 reviewed 必须说明补证或重新解释依据")
+
+        target = TRANSITIONS[decision].get(before)
+        if target is None:
+            raise ReviewError("非法状态转换：%s → %s（decision=%s）"
+                              % (before, "?" if target is None else target, decision))
+
+        evidence_rows = conn.execute(
+            "SELECT id FROM knowledge_evidence WHERE knowledge_unit_id=%s ORDER BY id",
+            (unit_id,)).fetchall()
+        evidence_ids = sorted(str(r[0]) for r in evidence_rows)
+
+        previous = conn.execute(
+            """SELECT detail FROM audit_log
+               WHERE entity='knowledge_units' AND entity_id=%s
+                 AND action='knowledge.review.decide'
+               ORDER BY at DESC, id DESC LIMIT 1""", (unit_id,)).fetchone()
+        previous_ids = []
+        if previous and isinstance(previous[0], dict):
+            snapshot = previous[0].get("evidence_ids")
+            if isinstance(snapshot, list):
+                previous_ids = sorted(str(x) for x in snapshot)
+
+        current_set, previous_set = set(evidence_ids), set(previous_ids)
+        if not previous_ids:
+            change_kind = "initial"
+            evidence_added = []
+        elif current_set == previous_set:
+            change_kind = "none"
+            evidence_added = []
+        elif current_set - previous_set:
+            change_kind = "added"
+            evidence_added = sorted(current_set - previous_set)
+        else:
+            # evidence 不可删除；出现“只有减少”说明数据异常，必须中止，不伪造 none。
+            raise ReviewError("evidence 集合出现缺失，无法生成合法变更审计")
+
         updated = conn.execute(
             """UPDATE knowledge_units
                SET review_state=%s, reviewed_by=%s, reviewed_at=now()
@@ -135,10 +168,15 @@ def decide_review(conn, code: str, decision: str, reviewer: str,
             (target, reviewer, unit_id, before)).fetchone()
         if updated is None:
             raise ReviewError("审核状态已被并发修改：%s" % unit_code)
+
         detail = {
             "code": unit_code, "decision": decision, "before": before,
             "after": target, "reviewer": reviewer, "reason": reason,
-            "evidence_ids": evidence_ids, "evidence_count": len(evidence_ids),
+            "previous_evidence_ids": previous_ids,
+            "evidence_ids": evidence_ids,
+            "evidence_added": evidence_added,
+            "evidence_change_kind": change_kind,
+            "evidence_count": len(evidence_ids),
         }
         audit_id = conn.execute(
             """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
@@ -146,7 +184,10 @@ def decide_review(conn, code: str, decision: str, reviewer: str,
                RETURNING id""",
             (actor or reviewer, unit_id,
              json.dumps(detail, ensure_ascii=False))).fetchone()[0]
+
     return {"status": "ok", "code": unit_code, "decision": decision,
             "before": before, "after": target, "reviewer": reviewer,
-            "reason": reason, "evidence_ids": evidence_ids,
+            "reason": reason, "previous_evidence_ids": previous_ids,
+            "evidence_ids": evidence_ids, "evidence_added": evidence_added,
+            "evidence_change_kind": change_kind,
             "evidence_count": len(evidence_ids), "audit_id": int(audit_id)}

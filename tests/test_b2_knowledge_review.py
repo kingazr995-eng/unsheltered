@@ -124,3 +124,87 @@ def test_needs_evidence_can_be_reopened_and_confirmed(conn):
     assert r["after"] == "rejected"
     r = kr.decide_review(conn, "SRC-OPINION-B2S11-02", "need_evidence", "alice", "重新补证")
     assert r["before"] == "rejected" and r["after"] == "needs_evidence"
+
+
+def test_needs_confirm_requires_nonempty_reason(conn):
+    _seed(conn)
+    kr.decide_review(conn, "SRC-FACT-B2S9-01", "need_evidence", "alice", "补证")
+    for reason in (None, "", "   "):
+        with pytest.raises(kr.ReviewError):
+            kr.decide_review(conn, "SRC-FACT-B2S9-01", "confirm", "alice", reason)
+    state = conn.execute("select review_state from knowledge_units where code=%s",
+                         ("SRC-FACT-B2S9-01",)).fetchone()[0]
+    assert state == "needs_evidence"
+
+
+def test_evidence_change_initial_and_none(conn):
+    _seed(conn)
+    first = kr.decide_review(conn, "SRC-FACT-B2S11-01", "confirm", "alice", "首次确认")
+    assert first["evidence_change_kind"] == "initial"
+    assert first["previous_evidence_ids"] == []
+    assert first["evidence_added"] == []
+    kr.decide_review(conn, "SRC-FACT-B2S9-01", "need_evidence", "alice", "补证")
+    second = kr.decide_review(conn, "SRC-FACT-B2S9-01", "confirm", "alice", "解释原证据")
+    assert second["evidence_change_kind"] == "none"
+    assert second["previous_evidence_ids"] == second["evidence_ids"]
+    assert second["evidence_added"] == []
+
+
+def test_evidence_added_and_ids_from_database(conn):
+    _seed(conn)
+    kr.decide_review(conn, "SRC-FACT-B2S9-01", "need_evidence", "alice", "补证")
+    unit_id = conn.execute("select id from knowledge_units where code=%s",
+                           ("SRC-FACT-B2S9-01",)).fetchone()[0]
+    row = conn.execute("""select c.id,c.body,c.locator from chunks c
+                          where c.id not in (select chunk_id from knowledge_evidence
+                                             where knowledge_unit_id=%s)
+                          order by c.id limit 1""", (unit_id,)).fetchone()
+    assert row is not None
+    new_ev = conn.execute("""insert into knowledge_evidence
+        (knowledge_unit_id,chunk_id,stance,locator,quote)
+        values (%s,%s,'context',%s,%s) returning id""",
+        (unit_id, row[0], row[2], row[1][:100])).fetchone()[0]
+    r = kr.decide_review(conn, "SRC-FACT-B2S9-01", "confirm", "alice", "新增证据后确认")
+    assert r["evidence_change_kind"] == "added"
+    assert str(new_ev) in r["evidence_added"]
+    current = {str(x[0]) for x in conn.execute(
+        "select id from knowledge_evidence where knowledge_unit_id=%s", (unit_id,)).fetchall()}
+    assert set(r["evidence_ids"]) == current
+    audit = conn.execute("""select detail from audit_log
+        where action='knowledge.review.decide' and entity_id=%s
+        order by id desc limit 1""", (unit_id,)).fetchone()[0]
+    assert audit["evidence_ids"] == r["evidence_ids"]
+    assert audit["evidence_change_kind"] == "added"
+
+
+def test_audit_failure_rolls_back_state_and_audit(conn):
+    _seed(conn)
+    unit_id = conn.execute("select id from knowledge_units where code=%s",
+                           ("SRC-FACT-B2S11-01",)).fetchone()[0]
+    before_state = conn.execute("select review_state from knowledge_units where id=%s",
+                                (unit_id,)).fetchone()[0]
+    before_audit = conn.execute("""select count(*) from audit_log
+        where action='knowledge.review.decide' and entity_id=%s""", (unit_id,)).fetchone()[0]
+    before_evidence = conn.execute("select count(*) from knowledge_evidence where knowledge_unit_id=%s",
+                                   (unit_id,)).fetchone()[0]
+
+    class FailAuditConn:
+        def __init__(self, real):
+            self.real = real
+
+        def execute(self, sql, params=()):
+            if "INSERT INTO audit_log" in sql and "knowledge.review.decide" in sql:
+                raise RuntimeError("simulated audit failure")
+            return self.real.execute(sql, params)
+
+        def transaction(self):
+            return self.real.transaction()
+
+    with pytest.raises(RuntimeError):
+        kr.decide_review(FailAuditConn(conn), "SRC-FACT-B2S11-01", "confirm", "alice", "确认")
+    assert conn.execute("select review_state from knowledge_units where id=%s",
+                        (unit_id,)).fetchone()[0] == before_state
+    assert conn.execute("""select count(*) from audit_log
+        where action='knowledge.review.decide' and entity_id=%s""", (unit_id,)).fetchone()[0] == before_audit
+    assert conn.execute("select count(*) from knowledge_evidence where knowledge_unit_id=%s",
+                        (unit_id,)).fetchone()[0] == before_evidence
