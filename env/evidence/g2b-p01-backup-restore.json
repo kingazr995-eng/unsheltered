@@ -1,0 +1,39 @@
+{
+  "schema": "g2b-p0.1-backup-restore/v1",
+  "created_at": "2026-12-05T01:27:00+08:00",
+  "database_dump": {
+    "path": "backups/g2b-p0.1-unsheltered-20261204T172717Z.dump",
+    "sha256": "d6e1e4474452d66c670765a3bb90671b984969a58c151fe97d400ae50572f55c",
+    "size_bytes": 173307
+  },
+  "files_backup": {
+    "path": "backups/g2b-p0.1-files-20261204T172717Z.tar.gz",
+    "sha256": "0e3055cd7ff34d6adb6793117eb23a93fbbdcd44a8d5707390869d9d96ccf5b3",
+    "size_bytes": 29912,
+    "includes": [
+      "inbox",
+      "env/evidence",
+      "config"
+    ],
+    "managed_storage": "N/A (directory absent)"
+  },
+  "persistent_baseline": {
+    "migrations": 17,
+    "tables": 36,
+    "rows": 190,
+    "fingerprint": "58998eb0aae9fe80e3760126e86f4fcc5b2a3d94c40c5685c6ad2c677396747b"
+  },
+  "restore_drill": {
+    "cluster": "pgserver temporary PG16+pgvector",
+    "database_name": "unsheltered",
+    "restored_migrations": 17,
+    "restored_tables": 36,
+    "restored_rows": 190,
+    "restored_fingerprint": "58998eb0aae9fe80e3760126e86f4fcc5b2a3d94c40c5685c6ad2c677396747b",
+    "match": true
+  },
+  "notes": [
+    "Fingerprint includes database names; restore must use same DB name",
+    "pg_restore --list alone is insufficient; actual restore performed"
+  ]
+}
