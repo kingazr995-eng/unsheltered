@@ -1,0 +1,29 @@
+{
+  "schema": "g2a-r1-probe/v1",
+  "results": {
+    "B1_B2": {
+      "valid": true,
+      "invalid_all_rejected": true,
+      "invalid_cases": 8
+    },
+    "C1": {
+      "rejected": true,
+      "error": "manifest 哈希不匹配：期望 81583eaef0f8cdfeface49d6b95630bd499e1dac71668caebe06a0e0a1c2467a，实际 b9d247be987a434ed66de4231bce905add094d7fb5e47605a2ab62d481d04726"
+    },
+    "C2": {
+      "rejected": true,
+      "error": "Blob 完整性校验失败：期望 393a630c883ddef360d95c150ea7ed2099a91f75bfdabe4c54db1be4f57ed894，实际 d121be3103007b41edf96f8262925f8c7d61894afe9a041843b631f69445bc57（文件可能被篡改）",
+      "audit_ok": false,
+      "mismatches": 1,
+      "documents_created": 0
+    },
+    "sample": {
+      "sha256": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+      "document_id": "259250ac-9fac-476c-9d4b-45aaf8ecdd38",
+      "parsing_run_id": "3e779976-6da7-4354-8807-5ad27f8685e1",
+      "chunk_count": 91
+    }
+  },
+  "python": "3.9.6",
+  "p1_sha256": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379"
+}
