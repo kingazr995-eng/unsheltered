@@ -181,6 +181,33 @@ def cmd_g2a_search(args) -> int:
     return 0
 
 
+def cmd_knowledge_import(args) -> int:
+    from .services.knowledge_import import (ImportValidationError, dry_run,
+                                            import_items, load_jsonl)
+
+    items, load_errors = load_jsonl(args.file)
+    if load_errors:
+        print(json.dumps({"errors": load_errors}, ensure_ascii=False, indent=2))
+        return 1
+    settings, conn = _g2a_conn()
+    try:
+        if args.dry_run:
+            print(json.dumps(dry_run(conn, items), ensure_ascii=False, indent=2))
+            return 0
+        if not args.execute:
+            print("拒绝写入：必须显式加 --execute（否则请用 --dry-run）", file=sys.stderr)
+            return 2
+        try:
+            result = import_items(conn, items, batch_id=args.batch_id, actor=args.actor)
+        except ImportValidationError as exc:
+            print(json.dumps({"errors": exc.errors}, ensure_ascii=False, indent=2))
+            return 1
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_g2a_verify_blobs(args) -> int:
     from .services.blob_audit import verify_all
 
@@ -348,6 +375,15 @@ def main(argv=None) -> int:
     search.add_argument("--query", required=True)
     search.add_argument("--limit", type=int, default=20)
     search.set_defaults(func=cmd_g2a_search)
+
+    kimp = sub.add_parser("knowledge-import", help="G2-B：JSONL 知识导入（默认 dry-run）")
+    kimp.add_argument("file")
+    mode = kimp.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="只校验/预览，不写库")
+    mode.add_argument("--execute", action="store_true", help="执行导入（写库）")
+    kimp.add_argument("--batch-id")
+    kimp.add_argument("--actor", default="cli")
+    kimp.set_defaults(func=cmd_knowledge_import)
 
     verify = sub.add_parser("verify-blobs", help="G2-A：巡检已登记 Blob 的完整性")
     verify.add_argument("--storage")
