@@ -2,8 +2,23 @@
   "parser": "pdfplumber",
   "version": "0.11.11",
   "sample_params": {
-    "a1": {"extract_text": true, "extract_tables": "text_strategy", "layout": false},
-    "n1": {"extract_text": true, "extract_tables": "text_strategy", "layout": false}
+    "a1": {
+      "extract_text": true,
+      "extract_tables": "text_strategy",
+      "layout": false
+    },
+    "n1": {
+      "extract_text": true,
+      "extract_tables": "text_strategy",
+      "layout": false
+    },
+    "synthetic": {
+      "extract_text": true,
+      "extract_tables": "text_strategy",
+      "layout": false
+    }
   },
-  "fixed": {"single_thread": true}
+  "fixed": {
+    "single_thread": true
+  }
 }

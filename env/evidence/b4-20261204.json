@@ -1,0 +1,120 @@
+{
+  "schema": "c1-2a-b4-evidence/v1",
+  "task": "C1-2A-B4",
+  "at": "2026-12-04T15:05:16+08:00",
+  "input": {
+    "path": "artifacts/b4/synthetic.pdf",
+    "sha256": "2fa6cd1a921a6b910798d02cd08fafe4d13a943f0b5217d3637b8e780d661c49",
+    "bytes": 2420
+  },
+  "synthetic_generator": {
+    "path": "scripts/gen_synthetic_pdf.py",
+    "sha256": "dadb6a9a1a0d4f4865aa3897937c1476d7f8c5da18c33d3a04257a88eb00b403",
+    "content": "纯标准库生成，无第三方/版权内容"
+  },
+  "parsers": {
+    "pymupdf": {
+      "version": "1.26.6",
+      "python": "3.12.12",
+      "runs": [
+        {
+          "run": 1,
+          "raw_meta_sha256": "99df7e31283e48fc3658f9f226bf3fd9f8102ac2eee768dd08e0abe6cf6fe835",
+          "normalized_sha256": "a749b45b5801c9cf68dfef103af0ffe069a9b06caa465d0ac59bd5d651259d97",
+          "chunk_sha256": "318e46285338fd9dfc619db8d0792c2fae54f61ea445196aacb0846cf12dce3d"
+        },
+        {
+          "run": 2,
+          "raw_meta_sha256": "59f5cdea487e237758184bcb21a12d6bbfaa14c842f9d67d333b2bdfd73c76c6",
+          "normalized_sha256": "a749b45b5801c9cf68dfef103af0ffe069a9b06caa465d0ac59bd5d651259d97",
+          "chunk_sha256": "318e46285338fd9dfc619db8d0792c2fae54f61ea445196aacb0846cf12dce3d"
+        },
+        {
+          "run": 3,
+          "raw_meta_sha256": "2b3a237a12f74dc5d0f3910bb3392012baf124f66fe882e5070353a64e4b8807",
+          "normalized_sha256": "a749b45b5801c9cf68dfef103af0ffe069a9b06caa465d0ac59bd5d651259d97",
+          "chunk_sha256": "318e46285338fd9dfc619db8d0792c2fae54f61ea445196aacb0846cf12dce3d"
+        }
+      ],
+      "chunk_count": 4,
+      "tables": 1,
+      "table_api": "find_tables"
+    },
+    "pdfplumber": {
+      "version": "0.11.11",
+      "python": "3.12.12",
+      "runs": [
+        {
+          "run": 1,
+          "raw_meta_sha256": "03fbcbb0f8c15860451051324b4a01b5d2e76000319af4a45d2330525d869721",
+          "normalized_sha256": "3641cb611c375eff212984911e336be828ca632d460001824d0e292cc13316ac",
+          "chunk_sha256": "041085360c06343837070a56cb3ba8bfcc57f65e9ccf811776a8de7f9a37cb1b"
+        },
+        {
+          "run": 2,
+          "raw_meta_sha256": "a67310088dbbcb3e3858b05e1513a4ac5f204da4f24acd0dd235a7589504ab62",
+          "normalized_sha256": "3641cb611c375eff212984911e336be828ca632d460001824d0e292cc13316ac",
+          "chunk_sha256": "041085360c06343837070a56cb3ba8bfcc57f65e9ccf811776a8de7f9a37cb1b"
+        },
+        {
+          "run": 3,
+          "raw_meta_sha256": "29a2b40d0b09f1fb7c9b108cd61c5c88b59030072b1c64f58140a0c658ce9cb5",
+          "normalized_sha256": "3641cb611c375eff212984911e336be828ca632d460001824d0e292cc13316ac",
+          "chunk_sha256": "041085360c06343837070a56cb3ba8bfcc57f65e9ccf811776a8de7f9a37cb1b"
+        }
+      ],
+      "chunk_count": 4,
+      "tables": 2,
+      "table_apis": [
+        "find_tables",
+        "extract_tables"
+      ]
+    }
+  },
+  "invariants": {
+    "normalized_3of3": {
+      "pymupdf": true,
+      "pdfplumber": true
+    },
+    "chunk_3of3": {
+      "pymupdf": true,
+      "pdfplumber": true
+    },
+    "raw_meta_3of3": {
+      "pymupdf": false,
+      "pdfplumber": false,
+      "expected": false,
+      "reason": "meta.json 故意记录时间/主机/路径；raw 不要求跨轮一致"
+    },
+    "raw_readonly_mode": "0444",
+    "raw_not_overwritten": "run1 raw 在 run2/run3 之后哈希不变（测试断言）"
+  },
+  "control_layer": {
+    "env/control/run_parse.py": "400793c620f7ef4eedb9afda415a97379b2ebfd1c3c981de7369b31cbceeb640",
+    "env/control/normalize.py": "f468663d57352e30d7f7b49d8ea917730e21d47cd8c0e747d15655bb0621a1e8",
+    "env/control/chunking.py": "a0abbb8e5d25f586a718787ad34aa0edf38aaece7e8cfc3aab2bfada383d5ddc",
+    "env/control/_common.py": "bed9a9e1b3dac2e7b758132cc88bf1e08a88f4b71f9c7e533324fe190472121a"
+  },
+  "tests": {
+    "file": "tests/test_control_layer.py",
+    "count": 13,
+    "suite_total": 377
+  },
+  "main_venv": {
+    "python": "3.9.6",
+    "parser_deps": 0,
+    "touched": false
+  },
+  "database": {
+    "fingerprint_short": "58998eb0aae9fe80e3760126e86f4fcc",
+    "unchanged": true
+  },
+  "not_done": [
+    "A1/N1 真实样本",
+    "真实 GT",
+    "Docling",
+    "依赖/锁文件修改",
+    "src/ 业务代码",
+    "数据库变更"
+  ]
+}
