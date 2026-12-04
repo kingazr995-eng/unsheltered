@@ -101,13 +101,15 @@ audit_log（横切）
 
 **为什么不用触发器**：复合外键是声明式、可被 `pg_dump`/恢复/并发写入统一强制，且无需维护触发器逻辑；触发器仅作为复合外键不可用时的备选（本设计不采用）。
 
-**与迁移 018 的关系（显式整改）**：
-- 迁移 018 建立了 `documents_file_sha256_unique UNIQUE(file_sha256)`；该约束在"一份文件多解析版本"模型下会阻塞历史版本。
-- 迁移 020 **不是简单删除约束**，而是替换为更精确的约束：
-  1. `documents(source_file_id, version)` UNIQUE（版本唯一）；
-  2. `documents(file_sha256) WHERE is_current` 部分唯一索引（同一文件只有一个当前版本）；
-  3. 保留 `documents.file_sha256 ~ '^[0-9a-f]{64}$'` 校验。
-- 理由：保留"当前版本与文件哈希一一对应"的完整性意图，同时允许历史版本；迁移与回滚均需单独审批。
+**与迁移 018 的关系（显式整改，与 §9 约束生命周期表一致）**：
+- 迁移 018 建立了 `documents_file_sha256_unique UNIQUE(file_sha256)`；该约束在"一个 `source_file` 可产生多个解析版本"的模型下会阻塞历史版本，由迁移 020 按 §9 的 C1 生命周期替换。
+- 迁移 020 建立/替换为以下**数据库级**约束：
+  1. `source_files UNIQUE(id, sha256)`（复合外键目标）；
+  2. `documents(source_file_id, file_sha256) → source_files(id, sha256)` 复合外键——**哈希一致性由数据库级约束保证**，不依赖应用层；
+  3. `documents(source_file_id, version)` UNIQUE——**版本唯一性按 `source_file_id` 维度**；
+  4. `documents(source_file_id) WHERE is_current AND source_file_id IS NOT NULL` 部分唯一索引——**current 唯一性按 `source_file_id` 维度**；
+  5. 保留 `documents.file_sha256 ~ '^[0-9a-f]{64}$'` 校验。
+- 018 的全局 `UNIQUE(file_sha256)` 不再保留；回滚 020 时按 §9 的 C1 规则先做数据预检、通过后恢复（不兼容则中止，不假成功）。迁移与回滚均需单独审批。
 
 ### 2.4 类型专属字段策略
 
@@ -162,7 +164,7 @@ audit_log（横切）
 
 **唯一约束调整（迁移 020）**：
 1. `UNIQUE(source_file_id, version)`（版本唯一，替换 015 的 source 级版本唯一）；
-2. `UNIQUE(file_sha256) WHERE is_current`（保留 018"同一文件当前版本唯一"的完整性意图）；
+2. `UNIQUE(file_sha256) WHERE is_current`（保留 018 的"当前版本唯一"完整性意图；由于 `source_files.sha256` 全局唯一，该索引与 per-`source_file_id` current 约束等价，作为冗余保护）；
 3. **复合外键**强制 `file_sha256` 与 `source_files.sha256` 一致（§2.3.1）；
 4. 018 的 `UNIQUE(file_sha256)` 由 020 移除（详见 §9 约束生命周期表）；不是"删除约束了事"，而是用上述 1–3 精确替代。
 
@@ -418,7 +420,7 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 | C5 | `documents_source_file_hash_fkey`（复合 FK，020） | 020（**依赖 023 与 C4**） | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | 强制 file_sha256 = source_files.sha256 |
 | C6 | `documents_one_current_per_file_idx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | per source_file current 唯一 |
 | C7 | `documents_version_per_file_unique`（UNIQUE，020） | 020 | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | per source_file 版本唯一 |
-| C8 | `documents_file_sha256_current_uidx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | 保留 018 的完整性意图（当前版本唯一） |
+| C8 | `documents_file_sha256_current_uidx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | 与 C6 等价（`source_files.sha256` 全局唯一），冗余保护 |
 | C9 | `documents_source_file_id_fkey`（FK→source_files.id，020） | 020 | 020 回滚 DROP | — | 归属外键 |
 | C10 | `documents_source_file_id_check`（CHECK 020） | 020 | 020 回滚 DROP | — | source_file_id 非空则 file_sha256 非空 |
 | C11 | `parsing_runs.task_id`（FK→task_runs.id，020） | 020（**依赖 023**） | 020 回滚先 DROP 该 FK | — | 020 必须在 023 之后应用；回滚 020 先于 023 |
