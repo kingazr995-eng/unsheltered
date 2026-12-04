@@ -1,0 +1,33 @@
+{
+  "schema": "c1-2a-p1-sample/v1",
+  "sample_id": "P1",
+  "status": "downloaded_and_verified",
+  "manifest": {
+    "title": "情境教学在国际中文词汇教学中的应用研究——以表演体会情境为例",
+    "author": "迟玲",
+    "affiliation": "兰州大学文学院",
+    "doi": "10.5281/zenodo.14167264",
+    "zenodo_record": 14167264,
+    "record_url": "https://zenodo.org/records/14167264",
+    "file_name": "92. 迟玲 720-727.pdf",
+    "license": "cc-by-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+    "size_bytes": 887950,
+    "pages": 8,
+    "downloaded_at": "2026-12-04",
+    "local_path": "artifacts/p1/P1.pdf（gitignored，未入库）"
+  },
+  "attribution": "本文引用/再分发需署名作者 迟玲，注明来源 Zenodo 记录 10.5281/zenodo.14167264 与许可 CC BY 4.0",
+  "license_checks": {
+    "zenodo_metadata_license": "cc-by-4.0",
+    "redistribution_allowed": true,
+    "attribution_required": true,
+    "no_ocr_needed": true
+  },
+  "content_extracted_into_repo": {
+    "pdf_committed": false,
+    "gt_contains_quotes": "仅锚点句/表格单元格，最小化；用于测试断言",
+    "report_contains_quotes": "仅短锚点与错误案例片段"
+  }
+}

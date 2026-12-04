@@ -1,0 +1,967 @@
+{
+  "gt": "env/evidence/p1-gt.json",
+  "parsers": {
+    "pdfplumber": {
+      "capabilities": {
+        "T1_text_extraction": {
+          "detail": {
+            "cjk_chars": 6184,
+            "missing_anchors": [],
+            "missing_headings": [],
+            "pages_with_text": 8,
+            "replacement_chars": 0,
+            "table_caption_found": true,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T2_reading_order": {
+          "detail": {
+            "expected_order": [
+              "header",
+              "title",
+              "subtitle",
+              "author",
+              "abstract",
+              "keywords",
+              "heading:一、情境教学在国",
+              "heading:二、表演体会情境",
+              "heading:（一）进入角色",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "first_mismatch": 1,
+            "gt_columns": 1,
+            "multi_column_pages_detected": [
+              "1",
+              "3",
+              "4",
+              "5",
+              "6",
+              "7",
+              "8"
+            ],
+            "observed_order": [
+              "header",
+              "abstract",
+              "keywords",
+              "title",
+              "subtitle",
+              "author",
+              "heading:一、情境教学在国",
+              "heading:（一）进入角色",
+              "heading:二、表演体会情境",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "verdict": "FAIL"
+          },
+          "per_run": [
+            "FAIL",
+            "FAIL",
+            "FAIL"
+          ],
+          "verdict": "FAIL"
+        },
+        "T3_tables": {
+          "detail": {
+            "pages": {
+              "5": {
+                "apis": [
+                  "extract_tables",
+                  "find_tables"
+                ],
+                "found": 2,
+                "match": "exact"
+              },
+              "6": {
+                "apis": [
+                  "extract_tables",
+                  "find_tables"
+                ],
+                "found": 2,
+                "match": "exact"
+              }
+            },
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T4_header_footer": {
+          "detail": {
+            "footer_role_chunks": 0,
+            "footnote_role_chunks": 80,
+            "header_pages": 8,
+            "page_number_pages": 8,
+            "verdict": "PARTIAL"
+          },
+          "per_run": [
+            "PARTIAL",
+            "PARTIAL",
+            "PARTIAL"
+          ],
+          "verdict": "PARTIAL"
+        },
+        "T5_cross_page": {
+          "detail": {
+            "head_linked": true,
+            "head_page": 2,
+            "link_created": false,
+            "predecessor_page": 1,
+            "predecessor_text": "硕士研究生\n一、情境教学在国际中文教学中的可行性",
+            "tail_page": 1,
+            "total_links": 14,
+            "verdict": "PARTIAL"
+          },
+          "per_run": [
+            "PARTIAL",
+            "PARTIAL",
+            "PARTIAL"
+          ],
+          "verdict": "PARTIAL"
+        },
+        "T6_heading_levels": {
+          "detail": {
+            "found_levels": [],
+            "gt_headings_found": 8,
+            "gt_headings_total": 8,
+            "gt_levels": [
+              2,
+              3
+            ],
+            "recognized_headings": [],
+            "verdict": "FAIL"
+          },
+          "per_run": [
+            "FAIL",
+            "FAIL",
+            "FAIL"
+          ],
+          "verdict": "FAIL"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": 1,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [
+                "1",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8"
+              ],
+              "observed_order": [
+                "header",
+                "abstract",
+                "keywords",
+                "title",
+                "subtitle",
+                "author",
+                "heading:一、情境教学在国",
+                "heading:（一）进入角色",
+                "heading:二、表演体会情境",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "FAIL"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "footer_role_chunks": 0,
+              "footnote_role_chunks": 80,
+              "header_pages": 8,
+              "page_number_pages": 8,
+              "verdict": "PARTIAL"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": false,
+              "predecessor_page": 1,
+              "predecessor_text": "硕士研究生\n一、情境教学在国际中文教学中的可行性",
+              "tail_page": 1,
+              "total_links": 14,
+              "verdict": "PARTIAL"
+            },
+            "T6_heading_levels": {
+              "found_levels": [],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [],
+              "verdict": "FAIL"
+            }
+          },
+          "chunk_sha256": "841551991026b41e786c7b565ab61ead68733f15651f27e7de1a97cbce63c04d",
+          "normalized_sha256": "5af08fd5cb4caa8ef2dd481cffbd8e2c7ec508e11693417eb1c82f19dedc042e",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": 1,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [
+                "1",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8"
+              ],
+              "observed_order": [
+                "header",
+                "abstract",
+                "keywords",
+                "title",
+                "subtitle",
+                "author",
+                "heading:一、情境教学在国",
+                "heading:（一）进入角色",
+                "heading:二、表演体会情境",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "FAIL"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "footer_role_chunks": 0,
+              "footnote_role_chunks": 80,
+              "header_pages": 8,
+              "page_number_pages": 8,
+              "verdict": "PARTIAL"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": false,
+              "predecessor_page": 1,
+              "predecessor_text": "硕士研究生\n一、情境教学在国际中文教学中的可行性",
+              "tail_page": 1,
+              "total_links": 14,
+              "verdict": "PARTIAL"
+            },
+            "T6_heading_levels": {
+              "found_levels": [],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [],
+              "verdict": "FAIL"
+            }
+          },
+          "chunk_sha256": "841551991026b41e786c7b565ab61ead68733f15651f27e7de1a97cbce63c04d",
+          "normalized_sha256": "5af08fd5cb4caa8ef2dd481cffbd8e2c7ec508e11693417eb1c82f19dedc042e",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": 1,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [
+                "1",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8"
+              ],
+              "observed_order": [
+                "header",
+                "abstract",
+                "keywords",
+                "title",
+                "subtitle",
+                "author",
+                "heading:一、情境教学在国",
+                "heading:（一）进入角色",
+                "heading:二、表演体会情境",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "FAIL"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "extract_tables",
+                    "find_tables"
+                  ],
+                  "found": 2,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "footer_role_chunks": 0,
+              "footnote_role_chunks": 80,
+              "header_pages": 8,
+              "page_number_pages": 8,
+              "verdict": "PARTIAL"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": false,
+              "predecessor_page": 1,
+              "predecessor_text": "硕士研究生\n一、情境教学在国际中文教学中的可行性",
+              "tail_page": 1,
+              "total_links": 14,
+              "verdict": "PARTIAL"
+            },
+            "T6_heading_levels": {
+              "found_levels": [],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [],
+              "verdict": "FAIL"
+            }
+          },
+          "chunk_sha256": "841551991026b41e786c7b565ab61ead68733f15651f27e7de1a97cbce63c04d",
+          "normalized_sha256": "5af08fd5cb4caa8ef2dd481cffbd8e2c7ec508e11693417eb1c82f19dedc042e",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    },
+    "pymupdf": {
+      "capabilities": {
+        "T1_text_extraction": {
+          "detail": {
+            "cjk_chars": 6184,
+            "missing_anchors": [],
+            "missing_headings": [],
+            "pages_with_text": 8,
+            "replacement_chars": 0,
+            "table_caption_found": true,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T2_reading_order": {
+          "detail": {
+            "expected_order": [
+              "header",
+              "title",
+              "subtitle",
+              "author",
+              "abstract",
+              "keywords",
+              "heading:一、情境教学在国",
+              "heading:二、表演体会情境",
+              "heading:（一）进入角色",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "first_mismatch": 1,
+            "gt_columns": 1,
+            "multi_column_pages_detected": [
+              "1",
+              "5"
+            ],
+            "observed_order": [
+              "header",
+              "subtitle",
+              "author",
+              "abstract",
+              "keywords",
+              "heading:一、情境教学在国",
+              "title",
+              "heading:二、表演体会情境",
+              "heading:（一）进入角色",
+              "heading:（二）扮演角色",
+              "heading:三、表演体会情境",
+              "heading:（一）表演体会情",
+              "heading:（二）表演体会情",
+              "heading:参考文献"
+            ],
+            "verdict": "FAIL"
+          },
+          "per_run": [
+            "FAIL",
+            "FAIL",
+            "FAIL"
+          ],
+          "verdict": "FAIL"
+        },
+        "T3_tables": {
+          "detail": {
+            "pages": {
+              "5": {
+                "apis": [
+                  "find_tables"
+                ],
+                "found": 1,
+                "match": "exact"
+              },
+              "6": {
+                "apis": [
+                  "find_tables"
+                ],
+                "found": 1,
+                "match": "exact"
+              }
+            },
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "T4_header_footer": {
+          "detail": {
+            "footer_role_chunks": 0,
+            "footnote_role_chunks": 11,
+            "header_pages": 8,
+            "page_number_pages": 8,
+            "verdict": "PARTIAL"
+          },
+          "per_run": [
+            "PARTIAL",
+            "PARTIAL",
+            "PARTIAL"
+          ],
+          "verdict": "PARTIAL"
+        },
+        "T5_cross_page": {
+          "detail": {
+            "head_linked": true,
+            "head_page": 2,
+            "link_created": false,
+            "predecessor_page": 1,
+            "predecessor_text": "汇教学中的应用研究 \nhttps:<PATH> ",
+            "tail_page": 1,
+            "total_links": 8,
+            "verdict": "PARTIAL"
+          },
+          "per_run": [
+            "PARTIAL",
+            "PARTIAL",
+            "PARTIAL"
+          ],
+          "verdict": "PARTIAL"
+        },
+        "T6_heading_levels": {
+          "detail": {
+            "found_levels": [],
+            "gt_headings_found": 8,
+            "gt_headings_total": 8,
+            "gt_levels": [
+              2,
+              3
+            ],
+            "recognized_headings": [],
+            "verdict": "FAIL"
+          },
+          "per_run": [
+            "FAIL",
+            "FAIL",
+            "FAIL"
+          ],
+          "verdict": "FAIL"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": 1,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [
+                "1",
+                "5"
+              ],
+              "observed_order": [
+                "header",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "title",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "FAIL"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "footer_role_chunks": 0,
+              "footnote_role_chunks": 11,
+              "header_pages": 8,
+              "page_number_pages": 8,
+              "verdict": "PARTIAL"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": false,
+              "predecessor_page": 1,
+              "predecessor_text": "汇教学中的应用研究 \nhttps:<PATH> ",
+              "tail_page": 1,
+              "total_links": 8,
+              "verdict": "PARTIAL"
+            },
+            "T6_heading_levels": {
+              "found_levels": [],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [],
+              "verdict": "FAIL"
+            }
+          },
+          "chunk_sha256": "14bee1690db396aa33492de538fd00dcde079e081fcb40342cc104d4ee917559",
+          "normalized_sha256": "e8e8ae1da5c84cf9422d105a7a468344315d237f3a3331182f815cf184f7d195",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": 1,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [
+                "1",
+                "5"
+              ],
+              "observed_order": [
+                "header",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "title",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "FAIL"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "footer_role_chunks": 0,
+              "footnote_role_chunks": 11,
+              "header_pages": 8,
+              "page_number_pages": 8,
+              "verdict": "PARTIAL"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": false,
+              "predecessor_page": 1,
+              "predecessor_text": "汇教学中的应用研究 \nhttps:<PATH> ",
+              "tail_page": 1,
+              "total_links": 8,
+              "verdict": "PARTIAL"
+            },
+            "T6_heading_levels": {
+              "found_levels": [],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [],
+              "verdict": "FAIL"
+            }
+          },
+          "chunk_sha256": "14bee1690db396aa33492de538fd00dcde079e081fcb40342cc104d4ee917559",
+          "normalized_sha256": "e8e8ae1da5c84cf9422d105a7a468344315d237f3a3331182f815cf184f7d195",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "T1_text_extraction": {
+              "cjk_chars": 6184,
+              "missing_anchors": [],
+              "missing_headings": [],
+              "pages_with_text": 8,
+              "replacement_chars": 0,
+              "table_caption_found": true,
+              "verdict": "PASS"
+            },
+            "T2_reading_order": {
+              "expected_order": [
+                "header",
+                "title",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "first_mismatch": 1,
+              "gt_columns": 1,
+              "multi_column_pages_detected": [
+                "1",
+                "5"
+              ],
+              "observed_order": [
+                "header",
+                "subtitle",
+                "author",
+                "abstract",
+                "keywords",
+                "heading:一、情境教学在国",
+                "title",
+                "heading:二、表演体会情境",
+                "heading:（一）进入角色",
+                "heading:（二）扮演角色",
+                "heading:三、表演体会情境",
+                "heading:（一）表演体会情",
+                "heading:（二）表演体会情",
+                "heading:参考文献"
+              ],
+              "verdict": "FAIL"
+            },
+            "T3_tables": {
+              "pages": {
+                "5": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                },
+                "6": {
+                  "apis": [
+                    "find_tables"
+                  ],
+                  "found": 1,
+                  "match": "exact"
+                }
+              },
+              "verdict": "PASS"
+            },
+            "T4_header_footer": {
+              "footer_role_chunks": 0,
+              "footnote_role_chunks": 11,
+              "header_pages": 8,
+              "page_number_pages": 8,
+              "verdict": "PARTIAL"
+            },
+            "T5_cross_page": {
+              "head_linked": true,
+              "head_page": 2,
+              "link_created": false,
+              "predecessor_page": 1,
+              "predecessor_text": "汇教学中的应用研究 \nhttps:<PATH> ",
+              "tail_page": 1,
+              "total_links": 8,
+              "verdict": "PARTIAL"
+            },
+            "T6_heading_levels": {
+              "found_levels": [],
+              "gt_headings_found": 8,
+              "gt_headings_total": 8,
+              "gt_levels": [
+                2,
+                3
+              ],
+              "recognized_headings": [],
+              "verdict": "FAIL"
+            }
+          },
+          "chunk_sha256": "14bee1690db396aa33492de538fd00dcde079e081fcb40342cc104d4ee917559",
+          "normalized_sha256": "e8e8ae1da5c84cf9422d105a7a468344315d237f3a3331182f815cf184f7d195",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    }
+  },
+  "sample": "P1",
+  "schema": "c1-2a-p1-results/v1"
+}
