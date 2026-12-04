@@ -1,0 +1,169 @@
+{
+  "schema": "c1-2a-b9a-evidence/v1",
+  "stage": "C1-2A-B9A",
+  "sample": {
+    "P1_sha256": "9a4859c20ef65507b6e35de215bcb4ff8ab82bd80dd7fa5bea9681abd60c9379",
+    "P1_fixture": "tests/fixtures/p1/P1.pdf",
+    "P1_license": "CC BY 4.0"
+  },
+  "before_after_P1": {
+    "before_B8": {
+      "pymupdf": {
+        "T2": "FAIL",
+        "T4": "PARTIAL(11 chunk 误判 footnote)",
+        "T5": "PARTIAL",
+        "T6": "FAIL(0/8)"
+      },
+      "pdfplumber": {
+        "T2": "FAIL",
+        "T4": "PARTIAL(80 chunk 误判 footnote)",
+        "T5": "PARTIAL",
+        "T6": "FAIL(0/8)"
+      }
+    },
+    "after_B9A": {
+      "pymupdf": {
+        "T1_text_extraction": "PASS",
+        "T2_reading_order": "PASS",
+        "T3_tables": "PASS",
+        "T4_header_footer": "PARTIAL",
+        "T5_cross_page": "PASS",
+        "T6_heading_levels": "PASS"
+      },
+      "pdfplumber": {
+        "T1_text_extraction": "PASS",
+        "T2_reading_order": "PASS",
+        "T3_tables": "PASS",
+        "T4_header_footer": "PARTIAL",
+        "T5_cross_page": "PASS",
+        "T6_heading_levels": "PASS"
+      }
+    }
+  },
+  "P1_layout": [],
+  "S1_matrix": {
+    "pymupdf": {
+      "C1_cjk_offsets": "PASS",
+      "C2_column_order": "PASS",
+      "C3_table_body": "PASS",
+      "C4_header_footer_note": "PASS",
+      "C5_cross_page": "PASS",
+      "C6_heading_levels": "PASS"
+    },
+    "pdfplumber": {
+      "C1_cjk_offsets": "PASS",
+      "C2_column_order": "PASS",
+      "C3_table_body": "PASS",
+      "C4_header_footer_note": "PASS",
+      "C5_cross_page": "PASS",
+      "C6_heading_levels": "PASS"
+    }
+  },
+  "structure_status": {
+    "pymupdf": {
+      "confirmed": 84,
+      "provisional": 1,
+      "review_required": 6
+    },
+    "pdfplumber": {
+      "confirmed": 53,
+      "provisional": 8,
+      "review_required": 11
+    }
+  },
+  "unresolved_list": {
+    "pymupdf": [
+      {
+        "page": 4,
+        "text": "兴趣，集中学生的注意力，提高汉语学习的效率，又能锻炼学生的创造能力，"
+      },
+      {
+        "page": 4,
+        "text": "交际能力和利用汉语进行思维的能力。"
+      },
+      {
+        "page": 5,
+        "text": "人，以下为成绩对比表： "
+      },
+      {
+        "page": 6,
+        "text": "成，会影响到学生升学和毕业。情境表演的局限性还体现在造成课堂秩序混乱"
+      },
+      {
+        "page": 6,
+        "text": "上。教师如果课堂组织能力较弱，很容易造成课堂秩序的混乱。有些汉语课堂"
+      },
+      {
+        "page": 7,
+        "text": "参考文献 "
+      }
+    ],
+    "pdfplumber": [
+      {
+        "page": 1,
+        "text": "李吉林：《情境教学的探索过程及理论依据》，《江苏教育法》1987年第23期，第5"
+      },
+      {
+        "page": 2,
+        "text": "徐琴：《汉语作为母语与第二语言课程目标的比较研究》，《现代语文》2015年第1期"
+      },
+      {
+        "page": 2,
+        "text": "5二语习得者虽然大多数为\n成人，但在教学过程中将其稚化，把音乐、表演、游戏贯穿在"
+      },
+      {
+        "page": 3,
+        "text": "李吉林：《情境教学的理论与实践》，《人民教育法》1991年第5期，第27页。"
+      },
+      {
+        "page": 3,
+        "text": "81-1784\nUzbekistan-China: development of"
+      },
+      {
+        "page": 4,
+        "text": "兴趣，集中学生的注意力，提高汉语学习的效率，又能锻炼学生的创造能力，"
+      },
+      {
+        "page": 4,
+        "text": "交际能力和利用汉语进行思维的能力。"
+      },
+      {
+        "page": 5,
+        "text": "人，以下为成绩对比表："
+      },
+      {
+        "page": 6,
+        "text": "成，会影响到学生升学和毕业。情境表演的局限性还体现在造成课堂秩序混乱"
+      },
+      {
+        "page": 6,
+        "text": "上。教师如果课堂组织能力较弱，很容易造成课堂秩序的混乱。有些汉语课堂"
+      },
+      {
+        "page": 7,
+        "text": "参考文献"
+      }
+    ]
+  },
+  "frozen_evidence": {
+    "b4-20261204.json": "bc01bce243309dcf3f74d9247a9ba6be34295cf9b43c07ea4aa1b5db7df7ddda",
+    "b5-sample-identity-20261204.json": "bb3f15a9ccd437c1469fab026fdace80b825210c0f82177b8882d6fa03d7bc36",
+    "s1-gt.json": "14163e434afc6aebd73a14831c6625dca34c33406328859ed4456c620cbf2e4c",
+    "p1-gt.json": "cd03bc0977511604198c3ce2e340a811fede22ab45874190359095122d1d74c5"
+  },
+  "tests": {
+    "suite_total": 410,
+    "new": "tests/test_b9a.py (12)"
+  },
+  "database": {
+    "fingerprint_short": "58998eb0aae9fe80e3760126e86f4fcc",
+    "unchanged": true
+  },
+  "not_done": [
+    "A1/N1",
+    "数据库迁移",
+    "OCR",
+    "Docling",
+    "真实多栏样本"
+  ]
+}

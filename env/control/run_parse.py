@@ -60,17 +60,25 @@ def _extract_pymupdf(path: str) -> Dict[str, Any]:
     doc = pymupdf.open(path)
     pages: List[Dict[str, Any]] = []
     tables: List[Dict[str, Any]] = []
+    images: List[Dict[str, Any]] = []
     for index, page in enumerate(doc):
+        for info in page.get_image_info():
+            images.append({"page": index + 1, "bbox": list(info.get("bbox", [])),
+                           "kind": "image"})
         text = page.get_text("text")
         blocks = []
+        # 逐行取 bbox（段落级 block 会丢失行/表格行位置，B-9A 修正）
         for block in page.get_text("dict").get("blocks", []):
             if block.get("type") != 0:
                 continue
-            block_text = "".join(
-                span.get("text", "") for line in block.get("lines", []) for span in line.get("spans", [])
-            ).strip()
-            if block_text:
-                blocks.append({"bbox": list(block.get("bbox", [])), "text": block_text})
+            for line in block.get("lines", []):
+                spans = line.get("spans", [])
+                line_text = "".join(span.get("text", "") for span in spans).strip()
+                if not line_text:
+                    continue
+                size = max((span.get("size") or 0) for span in spans) if spans else 0
+                blocks.append({"bbox": list(line.get("bbox", [])), "text": line_text,
+                               "size": round(float(size), 1)})
         pages.append({"page": index + 1, "text": text, "blocks": blocks})
 
         finder = page.find_tables()
@@ -86,7 +94,7 @@ def _extract_pymupdf(path: str) -> Dict[str, Any]:
     version = getattr(pymupdf, "__version__", "unknown")
     doc.close()
     return {"parser": "pymupdf", "parser_version": version, "page_count": len(pages),
-            "pages": pages, "tables": tables}
+            "pages": pages, "tables": tables, "images": images}
 
 
 def _extract_pdfplumber(path: str) -> Dict[str, Any]:
@@ -94,8 +102,13 @@ def _extract_pdfplumber(path: str) -> Dict[str, Any]:
 
     pages: List[Dict[str, Any]] = []
     tables: List[Dict[str, Any]] = []
+    images: List[Dict[str, Any]] = []
     with pdfplumber.open(path) as pdf:
         for index, page in enumerate(pdf.pages):
+            for img in page.images or []:
+                images.append({"page": index + 1,
+                               "bbox": [img.get("x0"), img.get("top"), img.get("x1"), img.get("bottom")],
+                               "kind": "image"})
             text = page.extract_text() or ""
             words = page.extract_words() or []
             blocks = [{"bbox": [w["x0"], w["top"], w["x1"], w["bottom"]], "text": w["text"]}
@@ -116,7 +129,7 @@ def _extract_pdfplumber(path: str) -> Dict[str, Any]:
                 tables.append({"page": index + 1, "api": "extract_tables", "cells": grid})
     version = getattr(pdfplumber, "__version__", "unknown")
     return {"parser": "pdfplumber", "parser_version": version, "page_count": len(pages),
-            "pages": pages, "tables": tables}
+            "pages": pages, "tables": tables, "images": images}
 
 
 def main(argv: List[str] = None) -> int:
@@ -173,6 +186,8 @@ def main(argv: List[str] = None) -> int:
         "tables.json": _common.write_json_readonly(os.path.join(raw_dir, "tables.json"),
                                                   {"tables": result["tables"]}),
         "meta.json": _common.write_json_readonly(os.path.join(raw_dir, "meta.json"), meta),
+        "images.json": _common.write_json_readonly(os.path.join(raw_dir, "images.json"),
+                                                   {"images": result.get("images", [])}),
     }
 
     evidence = {

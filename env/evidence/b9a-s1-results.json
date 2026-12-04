@@ -1,0 +1,795 @@
+{
+  "chunking_rules": "v2",
+  "gt_sha256": "14163e434afc6aebd73a14831c6625dca34c33406328859ed4456c620cbf2e4c",
+  "input_sha256": "06817f62a5cb246f9a88f84f6bb2d3a3365e12f4c23d39bcfcb2f92808d443fe",
+  "parsers": {
+    "pdfplumber": {
+      "capabilities": {
+        "C1_cjk_offsets": {
+          "detail": {
+            "chunk_count": 18,
+            "missing_markers": [],
+            "multi_range_chunks": 3,
+            "range_mismatch_chunks": [],
+            "replacement_chars": 0,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C2_column_order": {
+          "detail": {
+            "chunk_order": [
+              "S1-COL-L1",
+              "S1-COL-L2",
+              "S1-COL-L3",
+              "S1-COL-L4",
+              "S1-COL-R1",
+              "S1-COL-R2",
+              "S1-COL-R3",
+              "S1-COL-R4"
+            ],
+            "left_before_right": true,
+            "missing_markers": [],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C3_table_body": {
+          "detail": {
+            "body_contaminated_chunks": [],
+            "duplicate_cells": [],
+            "missing_body": [],
+            "table_chunks": 1,
+            "table_matches_in_raw": 2,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C4_header_footer_note": {
+          "detail": {
+            "footer_artifacts_pages": [
+              "1",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6"
+            ],
+            "footer_chunks": [],
+            "footer_in_raw_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "footnote_chunks": [
+              2
+            ],
+            "header_chunks": 6,
+            "header_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C5_cross_page": {
+          "detail": {
+            "continuation_link": false,
+            "merged_chunks": 0,
+            "order_ok": true,
+            "part1_page": 4,
+            "part2_page": 5,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C6_heading_levels": {
+          "detail": {
+            "chapter_chunks": 1,
+            "paragraph_chunks": 1,
+            "section_chunks": 1,
+            "subsection_chunks": 1,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_count": 18,
+              "missing_markers": [],
+              "multi_range_chunks": 3,
+              "range_mismatch_chunks": [],
+              "replacement_chars": 0,
+              "verdict": "PASS"
+            },
+            "C2_column_order": {
+              "chunk_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "left_before_right": true,
+              "missing_markers": [],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "body_contaminated_chunks": [],
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_chunks": 1,
+              "table_matches_in_raw": 2,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_artifacts_pages": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6"
+              ],
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunks": [
+                2
+              ],
+              "header_chunks": 6,
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "continuation_link": false,
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "paragraph_chunks": 1,
+              "section_chunks": 1,
+              "subsection_chunks": 1,
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "d37189b6f31856eff9e52b78fb23553f7ad7292dc4967c2de984e22fd9d13108",
+          "normalized_sha256": "9eaf2da9d3a692f08436e25cf02f614b31bb5025f1eab5cd680309d144746989",
+          "reading_order": "column-major",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_count": 18,
+              "missing_markers": [],
+              "multi_range_chunks": 3,
+              "range_mismatch_chunks": [],
+              "replacement_chars": 0,
+              "verdict": "PASS"
+            },
+            "C2_column_order": {
+              "chunk_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "left_before_right": true,
+              "missing_markers": [],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "body_contaminated_chunks": [],
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_chunks": 1,
+              "table_matches_in_raw": 2,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_artifacts_pages": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6"
+              ],
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunks": [
+                2
+              ],
+              "header_chunks": 6,
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "continuation_link": false,
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "paragraph_chunks": 1,
+              "section_chunks": 1,
+              "subsection_chunks": 1,
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "d37189b6f31856eff9e52b78fb23553f7ad7292dc4967c2de984e22fd9d13108",
+          "normalized_sha256": "9eaf2da9d3a692f08436e25cf02f614b31bb5025f1eab5cd680309d144746989",
+          "reading_order": "column-major",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_count": 18,
+              "missing_markers": [],
+              "multi_range_chunks": 3,
+              "range_mismatch_chunks": [],
+              "replacement_chars": 0,
+              "verdict": "PASS"
+            },
+            "C2_column_order": {
+              "chunk_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "left_before_right": true,
+              "missing_markers": [],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "body_contaminated_chunks": [],
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_chunks": 1,
+              "table_matches_in_raw": 2,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_artifacts_pages": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6"
+              ],
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunks": [
+                2
+              ],
+              "header_chunks": 6,
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "continuation_link": false,
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "paragraph_chunks": 1,
+              "section_chunks": 1,
+              "subsection_chunks": 1,
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "d37189b6f31856eff9e52b78fb23553f7ad7292dc4967c2de984e22fd9d13108",
+          "normalized_sha256": "9eaf2da9d3a692f08436e25cf02f614b31bb5025f1eab5cd680309d144746989",
+          "reading_order": "column-major",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    },
+    "pymupdf": {
+      "capabilities": {
+        "C1_cjk_offsets": {
+          "detail": {
+            "chunk_count": 18,
+            "missing_markers": [],
+            "multi_range_chunks": 1,
+            "range_mismatch_chunks": [],
+            "replacement_chars": 0,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C2_column_order": {
+          "detail": {
+            "chunk_order": [
+              "S1-COL-L1",
+              "S1-COL-L2",
+              "S1-COL-L3",
+              "S1-COL-L4",
+              "S1-COL-R1",
+              "S1-COL-R2",
+              "S1-COL-R3",
+              "S1-COL-R4"
+            ],
+            "left_before_right": true,
+            "missing_markers": [],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C3_table_body": {
+          "detail": {
+            "body_contaminated_chunks": [],
+            "duplicate_cells": [],
+            "missing_body": [],
+            "table_chunks": 1,
+            "table_matches_in_raw": 1,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C4_header_footer_note": {
+          "detail": {
+            "footer_artifacts_pages": [
+              "1",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6"
+            ],
+            "footer_chunks": [],
+            "footer_in_raw_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "footnote_chunks": [
+              2
+            ],
+            "header_chunks": 6,
+            "header_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C5_cross_page": {
+          "detail": {
+            "continuation_link": false,
+            "merged_chunks": 0,
+            "order_ok": true,
+            "part1_page": 4,
+            "part2_page": 5,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C6_heading_levels": {
+          "detail": {
+            "chapter_chunks": 1,
+            "paragraph_chunks": 1,
+            "section_chunks": 1,
+            "subsection_chunks": 1,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_count": 18,
+              "missing_markers": [],
+              "multi_range_chunks": 1,
+              "range_mismatch_chunks": [],
+              "replacement_chars": 0,
+              "verdict": "PASS"
+            },
+            "C2_column_order": {
+              "chunk_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "left_before_right": true,
+              "missing_markers": [],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "body_contaminated_chunks": [],
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_chunks": 1,
+              "table_matches_in_raw": 1,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_artifacts_pages": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6"
+              ],
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunks": [
+                2
+              ],
+              "header_chunks": 6,
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "continuation_link": false,
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "paragraph_chunks": 1,
+              "section_chunks": 1,
+              "subsection_chunks": 1,
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "8e6cfe2eaac320c74478aadc7fab1808de9905969254d8fcb2c2cb7c0ab7366e",
+          "normalized_sha256": "9e9ae3958aa7021edfafd20936b84277d65caa2a54e9fac05006a45c16737771",
+          "reading_order": "column-major",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_count": 18,
+              "missing_markers": [],
+              "multi_range_chunks": 1,
+              "range_mismatch_chunks": [],
+              "replacement_chars": 0,
+              "verdict": "PASS"
+            },
+            "C2_column_order": {
+              "chunk_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "left_before_right": true,
+              "missing_markers": [],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "body_contaminated_chunks": [],
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_chunks": 1,
+              "table_matches_in_raw": 1,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_artifacts_pages": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6"
+              ],
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunks": [
+                2
+              ],
+              "header_chunks": 6,
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "continuation_link": false,
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "paragraph_chunks": 1,
+              "section_chunks": 1,
+              "subsection_chunks": 1,
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "8e6cfe2eaac320c74478aadc7fab1808de9905969254d8fcb2c2cb7c0ab7366e",
+          "normalized_sha256": "9e9ae3958aa7021edfafd20936b84277d65caa2a54e9fac05006a45c16737771",
+          "reading_order": "column-major",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_count": 18,
+              "missing_markers": [],
+              "multi_range_chunks": 1,
+              "range_mismatch_chunks": [],
+              "replacement_chars": 0,
+              "verdict": "PASS"
+            },
+            "C2_column_order": {
+              "chunk_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "left_before_right": true,
+              "missing_markers": [],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "body_contaminated_chunks": [],
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_chunks": 1,
+              "table_matches_in_raw": 1,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_artifacts_pages": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6"
+              ],
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunks": [
+                2
+              ],
+              "header_chunks": 6,
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "continuation_link": false,
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "paragraph_chunks": 1,
+              "section_chunks": 1,
+              "subsection_chunks": 1,
+              "verdict": "PASS"
+            }
+          },
+          "chunk_sha256": "8e6cfe2eaac320c74478aadc7fab1808de9905969254d8fcb2c2cb7c0ab7366e",
+          "normalized_sha256": "9e9ae3958aa7021edfafd20936b84277d65caa2a54e9fac05006a45c16737771",
+          "reading_order": "column-major",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    }
+  },
+  "sample": "S1",
+  "schema": "c1-2a-b8-s1-results/v1"
+}

@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""C1-2A-B8 分块 v2。
+"""C1-2A-B9A 分块 v3：真实版面上游结构判定加固。
 
-与 v1 的关键区别：
-1. **字符偏移精确**：chunk.text 直接取自不可变规范化文本的切片（保留换行），
-   不再"多行拼空格 + find 回退"；
-2. **阅读顺序独立策略**：column-major（默认）/ row-major；用 bbox 检测栏，栏优先排序；
-   无法判定时保留原序并标记 order_uncertain；
-3. **区域分类**：role ∈ body/header/footer/footnote/table/heading；页脚记录到
-   page_artifacts 但不产 chunk；表格区域独立成 chunk、不混入正文；
-4. **三级标题**：kind 仍只用 chapter/section（兼容 DB 约束），层级放 level=1/2/3；
-5. **跨页连续性**：页末正文无终止标点时，与下一页首段建立 continuation 链接；
-6. **栏重建**：对词级 blocks（pdfplumber）用词 bbox 按栏切分——因为其抽出的文本行
-   可能把左右栏拼在同一行，单纯按行切分无法恢复栏序。
+相对 v2 的核心变化：
+1. **栏判定三态**：single_column / multi_column / uncertain，附带可审计证据；
+   证据不足时**不重排**（保留原始 y/x 顺序），而不是强行分栏；
+2. **脚注联合判定**：标记 + 页底区带 + 行高（字号代理）+ 与正文的分离；
+   禁止纯 `y > 0.65*page_height`；无法确认时记 unresolved；
+3. **标题多特征**：中文编号（第N章/一、/（一）/1./（1））+ 行高显著高于正文
+   + 短行 + 不以标点结尾；仅编号匹配记为 provisional；
+4. **图像/链接元素**：从 raw/images.json 读入，输出 visual_only_elements，不混入文本；
+5. **结构状态**：每个 chunk 带 structure_status ∈ confirmed/provisional/unresolved/review_required；
+6. **偏移不变**：chunk.ranges 仍是不可变规范化文本的逐字切片。
 
 用法：
     python env/control/chunking.py --rundir <run> [--reading-order column-major|row-major]
@@ -23,29 +22,38 @@ import hashlib
 import json
 import os
 import re
+import statistics
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common  # noqa: E402
 
-CHUNKING_RULES_VERSION = "v2"
+CHUNKING_RULES_VERSION = "v3"
 MAX_CHARS = 400
-COLUMN_GAP = 60.0
-PAGE_MARGIN_TOP = 90.0
-FOOTER_RATIO = 0.92
-FOOTNOTE_RATIO = 0.65
+GUTTER_MIN_WIDTH = 40.0
+GUTTER_EMPTY_RATIO = 0.6
+HEADER_RATIO = 0.10
+PAGE_NUMBER_RATIO = 0.94
+FOOTNOTE_RATIO = 0.84
+HEADING_HEIGHT_RATIO = 1.03
+FOOTNOTE_HEIGHT_RATIO = 0.95
 
-FOOTER_RE = re.compile(r"^Page \d+$")
-FOOTNOTE_RE = re.compile(r"^(?:注\d+|\[\d+\]|S1-NOTE)")
-TERMINAL_RE = re.compile(r"[。！？!?…\.”」』]$")
-HEADING_PATTERNS = (
+PAGE_NUMBER_RE = re.compile(r"^\d{1,3}$")
+FOOTER_RE = re.compile(r"^(?:Page\s+\d+|第\s*\d+\s*页|\d{1,3})$")
+FOOTNOTE_MARK_RE = re.compile(r"^(?:\d{1,2}[\s.、]|\[\d+\]|注\s*\d+|S1-NOTE)")
+TERMINAL_RE = re.compile(r"[。！？!?…\.”」』：:；;、]$")
+
+HEADING_PATTERNS: Tuple[Tuple[int, re.Pattern], ...] = (
+    (1, re.compile(r"^第[一二三四五六七八九十百零〇\d]+章")),
     (1, re.compile(r"^Chapter\s+\d+\b")),
-    (1, re.compile(r"^第[一二三四五六七八九十百零\d]+章")),
+    (2, re.compile(r"^[一二三四五六七八九十]+、")),
+    (2, re.compile(r"^第[一二三四五六七八九十百零〇\d]+节")),
     (2, re.compile(r"^Section\s+\d+(?:\.\d+)?\b")),
-    (2, re.compile(r"^第[一二三四五六七八九十百零\d]+节")),
+    (3, re.compile(r"^（[一二三四五六七八九十]+）")),
     (3, re.compile(r"^Subsection\s+\d+(?:\.\d+)+\b")),
-    (3, re.compile(r"^\d+(?:\.\d+){2}\s")),
+    (3, re.compile(r"^\d+\.\s+\S")),
+    (3, re.compile(r"^（\d+）")),
 )
 
 
@@ -61,390 +69,430 @@ def _union(boxes: List[Optional[List[float]]]) -> Optional[List[float]]:
             max(b[2] for b in valid), max(b[3] for b in valid)]
 
 
-def _cluster_columns(xs: List[float]) -> List[Tuple[float, float]]:
-    if not xs:
-        return []
-    values = sorted({round(x, 1) for x in xs})
-    clusters: List[List[float]] = [[values[0]]]
-    for x in values[1:]:
-        if x - clusters[-1][-1] >= COLUMN_GAP:
-            clusters.append([x])
-        else:
-            clusters[-1].append(x)
-    if len(clusters) < 2:
-        return []
-    return [(c[0], c[-1]) for c in clusters]
+# ------------------------------------------------------------ 视觉行（统一两种解析器）
 
-
-def _column_of(x: Optional[float], columns: List[Tuple[float, float]]) -> int:
-    if x is None:
-        return 0
-    x = round(x, 1)
-    for idx, (lo, hi) in enumerate(columns):
-        if lo <= x <= hi:
-            return idx
-    return 0
-
-
-def _heading_level(stripped: str) -> Optional[int]:
-    for level, pattern in HEADING_PATTERNS:
-        if pattern.match(stripped):
-            return level
-    return None
-
-
-# --------------------------------------------------------------- 段落/词级分段
-
-def _line_segments(page: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """行级分段：文本行 + 行 bbox（pymupdf 的 blocks 通常是行级）。"""
+def _visual_lines(page: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """把页面还原成视觉行：text/start/end/bbox/words（可带词 bbox）。"""
     text = page.get("text", "")
-    blocks = page.get("blocks", []) or []
+    blocks = page.get("blocks") or []
+    lines_in_text = [line for line in text.split("\n") if line.strip()]
+    word_level = len(blocks) >= max(1, len(lines_in_text)) + 2
+    result: List[Dict[str, Any]] = []
+    cursor = 0
+
+    if word_level:
+        bands: Dict[int, List[Dict[str, Any]]] = {}
+        for block in blocks:
+            bbox = block.get("bbox") or []
+            if len(bbox) != 4:
+                continue
+            band = int(round(bbox[1] / 4.0))
+            bands.setdefault(band, []).append(block)
+        for band in sorted(bands):
+            words = sorted(bands[band], key=lambda b: b["bbox"][0])
+            located = []
+            for word in words:
+                needle = word["text"]
+                idx = text.find(needle, cursor)
+                if idx < 0:
+                    idx = text.find(needle)
+                if idx < 0:
+                    continue
+                located.append({"text": needle, "start": idx, "end": idx + len(needle),
+                                "bbox": list(word["bbox"])})
+                cursor = idx + len(needle)
+            if not located:
+                continue
+            result.append({"text": text[located[0]["start"]:located[-1]["end"]],
+                           "start": located[0]["start"], "end": located[-1]["end"],
+                           "bbox": _union([w["bbox"] for w in located]), "words": located})
+        return result
+
     by_norm: Dict[str, List[float]] = {}
     for block in blocks:
         key = _space_free(block.get("text", ""))
         if key and key not in by_norm and block.get("bbox"):
             by_norm[key] = list(block["bbox"])
-    segments = []
     offset = 0
     for raw_line in text.split("\n"):
         start, end = offset, offset + len(raw_line)
         offset = end + 1
         if not raw_line.strip():
             continue
-        segments.append({"text": raw_line, "start": start, "end": end,
-                         "bbox": by_norm.get(_space_free(raw_line))})
-    return segments
+        result.append({"text": raw_line, "start": start, "end": end,
+                       "bbox": by_norm.get(_space_free(raw_line)), "words": []})
+    return result
 
 
-def _word_segments(page: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """词级分段：先按 top 重建行，再用行起点检测栏，最后按 (行, 栏) 切出逐字文本段。"""
-    text = page.get("text", "")
-    words = [b for b in (page.get("blocks") or []) if b.get("bbox") and b.get("text")]
-    if not words:
-        return []
-    # 行分组（top 取 4pt 带）
-    bands: Dict[int, List[Dict[str, Any]]] = {}
-    for word in words:
-        band = int(round(word["bbox"][1] / 4.0))
-        bands.setdefault(band, []).append(word)
-    lines = []
-    for band in sorted(bands):
-        items = sorted(bands[band], key=lambda w: w["bbox"][0])
-        lines.append({"band": band, "words": items,
-                      "x0": min(w["bbox"][0] for w in items),
-                      "y0": min(w["bbox"][1] for w in items)})
-    # 栏检测：找"整条空白带"（gutter）——在多数正文行里没有任何词覆盖的 x 区间。
-    # 这样不会被少数横跨两栏的词（标题/说明）误导。
-    body_lines = [l for l in lines if l["y0"] < 760 and l["y0"] > 90]
-    boundaries: List[float] = []
-    if len(body_lines) >= 2:
-        min_x = min(w["bbox"][0] for l in body_lines for w in l["words"])
-        max_x = max(w["bbox"][2] for l in body_lines for w in l["words"])
-        # x 处"被覆盖的行数"；低于 40% 视为 gutter（容忍横跨两栏的标题行）
-        empty_ratio = []
-        for x in range(int(min_x), int(max_x) + 1):
-            covered = sum(1 for l in body_lines
-                          if any(w["bbox"][0] <= x <= w["bbox"][2] for w in l["words"]))
-            empty_ratio.append(1.0 - covered / float(len(body_lines)))
-        runs = []
-        idx = 0
-        while idx < len(empty_ratio):
-            if empty_ratio[idx] >= 0.6:
-                begin = idx
-                while idx < len(empty_ratio) and empty_ratio[idx] >= 0.6:
-                    idx += 1
-                runs.append((begin, idx - 1))
-            else:
+def _height(line: Dict[str, Any]) -> float:
+    bbox = line.get("bbox")
+    return (bbox[3] - bbox[1]) if bbox and len(bbox) == 4 else 0.0
+
+
+# ------------------------------------------------------------ 栏判定（三态 + 证据）
+
+def decide_layout(lines: List[Dict[str, Any]], tables: List[Dict[str, Any]],
+                  images: List[Dict[str, Any]], page_no: int) -> Dict[str, Any]:
+    """栏判定。pdfplumber 的行 bbox 可能横跨两栏，因此栏证据优先用词 bbox。"""
+    valid = [l for l in lines if l.get("bbox")]
+    if not valid:
+        return {"type": "uncertain", "evidence": {"reason": "no_positioned_lines"},
+                "reason": "no_positioned_lines", "columns": [], "body_lines": 0}
+    page_height = max(l["bbox"][3] for l in valid)
+    body = [l for l in valid
+            if l["bbox"][1] > page_height * HEADER_RATIO
+            and l["bbox"][3] < page_height * PAGE_NUMBER_RATIO
+            and not PAGE_NUMBER_RE.match(l["text"].strip())]
+    if len(body) < 3:
+        return {"type": "uncertain", "evidence": {"reason": "too_few_body_lines",
+                                                  "body_lines": len(body)},
+                "reason": "too_few_body_lines", "columns": [], "body_lines": len(body)}
+
+    word_units = [w["bbox"] for l in body for w in l.get("words", []) if w.get("bbox")]
+    units = word_units if word_units else [l["bbox"] for l in body]
+    min_x = min(u[0] for u in units)
+    max_x = max(u[2] for u in units)
+    empty_ratio = []
+    for x in range(int(min_x), int(max_x) + 1):
+        covered = sum(1 for u in units if u[0] <= x <= u[2])
+        empty_ratio.append(1.0 - covered / float(len(units)))
+    runs: List[Tuple[int, int]] = []
+    idx = 0
+    while idx < len(empty_ratio):
+        if empty_ratio[idx] >= GUTTER_EMPTY_RATIO:
+            begin = idx
+            while idx < len(empty_ratio) and empty_ratio[idx] >= GUTTER_EMPTY_RATIO:
                 idx += 1
-        for begin, end in runs:
-            if (end - begin + 1) < 40:
-                continue
-            gutter = (min_x + begin + min_x + end) / 2.0
-            left = sum(1 for l in body_lines if any(w["bbox"][2] <= gutter for w in l["words"]))
-            right = sum(1 for l in body_lines if any(w["bbox"][0] >= gutter for w in l["words"]))
-            if left >= 2 and right >= 2:
-                boundaries.append(gutter)
-    columns: List[Tuple[float, float]] = []
-    if boundaries:
-        edges = [min_x] + boundaries + [max_x]
-        columns = [(edges[i], edges[i + 1]) for i in range(len(edges) - 1)]
+            runs.append((begin, idx - 1))
+        else:
+            idx += 1
+    wide_runs = [(b, e) for b, e in runs if (e - b + 1) >= GUTTER_MIN_WIDTH]
+    evidence: Dict[str, Any] = {
+        "page_height": round(page_height, 1),
+        "body_lines": len(body),
+        "gutter_candidates": len(wide_runs),
+        "gutter_width": (wide_runs[0][1] - wide_runs[0][0] + 1) if wide_runs else 0,
+    }
+    if not wide_runs:
+        return {"type": "single_column", "evidence": evidence,
+                "reason": "no_gutter_candidate", "columns": [], "body_lines": len(body)}
 
-    def word_col(word: Dict[str, Any]) -> int:
-        x0 = word["bbox"][0]
-        for idx, boundary in enumerate(boundaries):
-            if x0 < boundary:
-                return idx
-        return len(boundaries)
+    if len(wide_runs) > 2:
+        return {"type": "uncertain", "evidence": evidence,
+                "reason": "multiple_gutters_unsupported", "columns": [], "body_lines": len(body)}
 
-    located = []
-    cursor = 0
-    for line in lines:
-        for word in line["words"]:
-            needle = word["text"]
-            idx = text.find(needle, cursor)
-            if idx < 0:
-                idx = text.find(needle)
-            if idx < 0:
-                continue
-            located.append({"text": needle, "start": idx, "end": idx + len(needle),
-                            "bbox": list(word["bbox"]),
-                            "band": line["band"], "column": word_col(word)})
-            cursor = idx + len(needle)
-    if not located:
+    gutter = (min_x + wide_runs[0][0] + min_x + wide_runs[0][1]) / 2.0
+    left = [u for u in units if u[2] <= gutter]
+    right = [u for u in units if u[0] >= gutter]
+    spanning = [u for u in units if u[0] < gutter < u[2]]
+    cross_tables = sum(1 for t in tables if t.get("page") == page_no and t.get("bbox")
+                       and t["bbox"][0] < gutter < t["bbox"][2])
+    cross_images = sum(1 for i in images if i.get("page") == page_no and i.get("bbox")
+                       and i["bbox"][0] < gutter < i["bbox"][2])
+    vertical_span = (max([l["bbox"][1] for l in body]) - min([l["bbox"][1] for l in body]))
+    evidence.update({
+        "gutter_x": round(gutter, 1),
+        "left_lines": len(left),
+        "right_lines": len(right),
+        "spanning_lines": len(spanning),
+        "cross_column_tables": cross_tables,
+        "cross_column_images": cross_images,
+        "vertical_span": round(vertical_span, 1),
+        "body_vertical_span_ratio": round(vertical_span / max(1.0, page_height), 3),
+    })
+    if len(left) >= 3 and len(right) >= 3 and len(spanning) <= max(2, len(units) * 0.2):
+        return {"type": "multi_column", "evidence": evidence,
+                "reason": "gutter_with_both_sides", "columns": [[min_x, gutter], [gutter, max_x]],
+                "body_lines": len(body)}
+    return {"type": "uncertain", "evidence": evidence,
+            "reason": "insufficient_column_evidence", "columns": [], "body_lines": len(body)}
+
+
+# ------------------------------------------------------------ 分类
+
+def _split_by_columns(line: Dict[str, Any], columns: List[List[float]], text: str,
+                      role: str, level: Optional[int], status: str) -> List[Dict[str, Any]]:
+    """把横跨多栏的视觉行按词 x0 拆成各栏的段（保持原文本逐字切片）。"""
+    words = [w for w in line.get("words", []) if w.get("bbox")]
+    if not words:
         return []
-    located.sort(key=lambda w: (w["band"], w["column"], w["bbox"][0]))
-    segments: List[Dict[str, Any]] = []
-    current: List[Dict[str, Any]] = []
-    current_key = None
-    for word in located:
-        key = (word["band"], word["column"])
-        if current_key is not None and key != current_key and current:
-            seg = _finish_word_segment(current, text)
-            if seg:
-                segments.append(seg)
-            current = []
-        current.append(word)
-        current_key = key
-    if current:
-        seg = _finish_word_segment(current, text)
-        if seg:
-            segments.append(seg)
+    boundary = columns[0][1] if len(columns) >= 2 else None
+    if boundary is None:
+        return []
+    groups: Dict[int, List[Dict[str, Any]]] = {}
+    for word in words:
+        groups.setdefault(0 if word["bbox"][0] < boundary else 1, []).append(word)
+    segments = []
+    for col in sorted(groups):
+        items = sorted(groups[col], key=lambda w: w["bbox"][0])
+        start = min(w["start"] for w in items)
+        end = max(w["end"] for w in items)
+        segments.append({
+            "text": text[start:end], "start": start, "end": end,
+            "bbox": _union([w["bbox"] for w in items]),
+            "words": items, "role": role, "level": level,
+            "structure_status": status,
+        })
     return segments
 
 
-def _finish_word_segment(words: List[Dict[str, Any]], text: str) -> Optional[Dict[str, Any]]:
-    if not words:
-        return None
-    start = min(w["start"] for w in words)
-    end = max(w["end"] for w in words)
-    if start >= end:
-        return None
-    return {"text": text[start:end], "start": start, "end": end,
-            "bbox": _union([w["bbox"] for w in words])}
+def _heading_level(text: str, height: float, median_height: float,
+                   structure_status: str = "") -> Tuple[Optional[int], str]:
+    stripped = text.strip()
+    for level, pattern in HEADING_PATTERNS:
+        if pattern.match(stripped):
+            strong = height >= median_height * 1.02
+            if len(stripped) > 60 or TERMINAL_RE.search(stripped):
+                return None, ""
+            return level, ("confirmed" if strong else "provisional")
+    return None, ""
 
-
-def _segments(page: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool]:
-    """返回 (segments, is_word_level)。"""
-    blocks = page.get("blocks") or []
-    lines = [line for line in page.get("text", "").split("\n") if line.strip()]
-    # 词级判定：blocks 明显多于文本行（pdfplumber 的 blocks 是词，pymupdf 是行）
-    word_level = len(blocks) >= max(1, len(lines)) + 2
-    if word_level:
-        segs = _word_segments(page)
-        if segs:
-            return segs, True
-    return _line_segments(page), False
-
-
-# --------------------------------------------------------------- 区域判定
-
-def _table_boxes(tables: List[Dict[str, Any]], page_no: int) -> List[List[float]]:
-    boxes = []
-    for table in tables:
-        if table.get("page") != page_no or table.get("api") != "find_tables":
-            continue
-        bbox = table.get("bbox")
-        if bbox and len(bbox) == 4:
-            boxes.append([float(x) for x in bbox])
-    return boxes
-
-
-def _table_cell_texts(tables: List[Dict[str, Any]], page_no: int) -> set:
-    cells = set()
-    for table in tables:
-        if table.get("page") != page_no:
-            continue
-        for row in table.get("cells") or []:
-            for cell in row:
-                if isinstance(cell, str) and cell.strip():
-                    cells.add(cell.strip())
-    return cells
-
-
-def _inside(box: Optional[List[float]], container: List[float]) -> bool:
-    if not box or len(box) != 4:
-        return False
-    cx = (box[0] + box[2]) / 2.0
-    cy = (box[1] + box[3]) / 2.0
-    return container[0] <= cx <= container[2] and container[1] <= cy <= container[3]
-
-
-# --------------------------------------------------------------- 主逻辑
 
 def chunk_document(normalized: Dict[str, Any], tables: List[Dict[str, Any]],
-                   strategy: str = "column-major") -> Dict[str, Any]:
+                   images: List[Dict[str, Any]], strategy: str = "column-major") -> Dict[str, Any]:
     pages = normalized.get("pages", [])
-    page_segments: List[List[Dict[str, Any]]] = []
-    page_heights: List[float] = []
+    page_lines: List[List[Dict[str, Any]]] = []
+    layout_decisions: Dict[str, Any] = {}
     top_counts: Dict[str, int] = {}
 
     for page in pages:
-        segs, word_level = _segments(page)
-        page_segments.append(segs)
-        height = max([s["bbox"][3] for s in segs if s["bbox"]] or [842.0])
-        page_heights.append(height)
-        for seg in segs:
-            stripped = seg["text"].strip()
-            if seg["bbox"] and seg["bbox"][1] < PAGE_MARGIN_TOP and stripped:
+        lines = _visual_lines(page)
+        page_lines.append(lines)
+        page_tables = [t for t in tables if t.get("page") == page["page"]]
+        page_images = [i for i in images if i.get("page") == page["page"]]
+        decision = decide_layout(lines, page_tables, page_images, page["page"])
+        layout_decisions[str(page["page"])] = decision
+        for line in lines:
+            stripped = line["text"].strip()
+            if line.get("bbox") and line["bbox"][1] < (decision["evidence"].get("page_height") or 842) * HEADER_RATIO:
                 top_counts[stripped] = top_counts.get(stripped, 0) + 1
     headers = {text for text, count in top_counts.items() if count >= 2}
 
     chunks: List[Dict[str, Any]] = []
     page_artifacts: Dict[str, Any] = {}
-    columns_info: Dict[str, Any] = {}
 
     for page_index, page in enumerate(pages):
         page_no = page["page"]
-        segs = page_segments[page_index]
-        height = page_heights[page_index]
-        table_boxes = _table_boxes(tables, page_no)
-        cell_texts = _table_cell_texts(tables, page_no)
+        text = page.get("text", "")
+        lines = page_lines[page_index]
+        decision = layout_decisions[str(page_no)]
+        page_height = decision["evidence"].get("page_height") or 842.0
+        body_heights = [_height(l) for l in lines
+                        if l.get("bbox") and _height(l) > 0
+                        and page_height * HEADER_RATIO < l["bbox"][1] < page_height * FOOTNOTE_RATIO]
+        median_height = statistics.median(body_heights) if body_heights else 0.0
+        page_tables = [t for t in tables if t.get("page") == page_no and t.get("api") == "find_tables"]
+        cell_texts = set()
+        for t in page_tables:
+            for row in t.get("cells") or []:
+                for cell in row:
+                    if isinstance(cell, str) and cell.strip():
+                        cell_texts.add(cell.strip())
+        table_boxes = [[float(x) for x in t["bbox"]] for t in page_tables if t.get("bbox")]
 
-        classified: List[Dict[str, Any]] = []
-        for seg in segs:
-            stripped = seg["text"].strip()
-            bbox = seg["bbox"]
-            role, level = "body", None
-            if stripped in headers and bbox and bbox[1] < PAGE_MARGIN_TOP:
-                role = "header"
-            elif FOOTNOTE_RE.match(stripped):
-                role = "footnote"   # 显式注释标记优先于页脚区域判定
-            elif FOOTER_RE.match(stripped) or (bbox and bbox[1] > height * FOOTER_RATIO):
-                role = "footer"
-            elif bbox and bbox[1] > height * FOOTNOTE_RATIO:
-                role = "footnote"
-            elif stripped in cell_texts:
-                role = "table"
-                if not bbox:
-                    # 行级 blocks 丢失了表格行 bbox：用表格框兜底，保持纵向顺序
-                    if table_boxes and not bbox:
-                        bbox = table_boxes[0]
-            elif bbox and any(_inside(bbox, box) for box in table_boxes):
-                role = "table"
+        bottom_zone = [l for l in lines
+                       if l.get("bbox") and l["bbox"][1] > page_height * FOOTNOTE_RATIO]
+        small_bottom = [l for l in bottom_zone
+                        if _height(l) > 0 and _height(l) <= median_height * FOOTNOTE_HEIGHT_RATIO]
+        marker_bottom = [l for l in bottom_zone
+                         if FOOTNOTE_MARK_RE.match(l["text"].strip())]
+        # 脚注起点优先取"标记行"的 y；没有标记才退回小字号行
+        if marker_bottom:
+            # 容差 2pt：脚注正文行与标记行常在同一基线上，浮点误差会导致漏判
+            footnote_from = min(l["bbox"][1] for l in marker_bottom) - 2.0
+        elif small_bottom:
+            footnote_from = min(l["bbox"][1] for l in small_bottom)
+        else:
+            footnote_from = None
+        classified = []
+        for line in lines:
+            stripped = line["text"].strip()
+            bbox = line.get("bbox")
+            role, level, status = "body", None, "confirmed"
+            if stripped in headers and bbox and bbox[1] < page_height * HEADER_RATIO:
+                role, status = "header", "confirmed"
+            elif FOOTER_RE.match(stripped) and (
+                    not PAGE_NUMBER_RE.match(stripped)
+                    or (bbox and bbox[1] > page_height * 0.88)):
+                # "Page N / 第N页" 明确是页码标签，位置不限；纯数字只在页底算页脚
+                role, status = "footer", "confirmed"
+            elif (footnote_from is not None and bbox and bbox[1] >= footnote_from):
+                small = _height(line) <= median_height * FOOTNOTE_HEIGHT_RATIO
+                marker = bool(FOOTNOTE_MARK_RE.match(stripped))
+                if small:
+                    role, status = "footnote", "confirmed"
+                elif marker:
+                    role, status = "footnote", "provisional"
+                else:
+                    role, status = "unresolved", "review_required"
+            elif stripped in cell_texts or (bbox and any(
+                    b["bbox"] and b["bbox"][0] <= (bbox[0] + bbox[2]) / 2 <= b["bbox"][2]
+                    and b["bbox"][1] <= (bbox[1] + bbox[3]) / 2 <= b["bbox"][3] for b in [])):
+                role, status = "table", "confirmed"
+            elif any(bbox and box[0] <= (bbox[0] + bbox[2]) / 2 <= box[2]
+                     and box[1] <= (bbox[1] + bbox[3]) / 2 <= box[3] for box in table_boxes) or stripped in cell_texts:
+                role, status = "table", "confirmed"
             else:
-                level = _heading_level(stripped)
+                level, hstatus = _heading_level(stripped, _height(line), median_height)
                 if level:
-                    role = "heading"
-            classified.append({**seg, "bbox": bbox, "role": role, "level": level})
+                    role, status = "heading", hstatus
+            # 安全网：页底 90% 以下若仍被当成正文，说明脚注/页脚证据不足 →
+            # 标为 unresolved（review_required），不强行归入正文
+            if role == "body" and bbox and bbox[1] > page_height * 0.90:
+                role, status = "unresolved", "review_required"
+            if decision["type"] == "multi_column" and decision.get("columns") and line.get("words"):
+                classified.extend(_split_by_columns(line, decision["columns"], text,
+                                                    role, level, status))
+            else:
+                classified.append({**line, "role": role, "level": level,
+                                   "structure_status": status})
 
-        footer_lines = [s for s in classified if s["role"] == "footer"]
+        footer_lines = [c for c in classified if c["role"] == "footer"]
         if footer_lines:
-            page_artifacts[str(page_no)] = {
-                "footer": [{"text": s["text"].strip(), "char_start": s["start"], "char_end": s["end"]}
-                           for s in footer_lines]}
+            page_artifacts.setdefault(str(page_no), {})["footer"] = [
+                {"text": c["text"].strip(), "char_start": c["start"], "char_end": c["end"],
+                 "structure_status": "confirmed"} for c in footer_lines]
 
-        body_sides = [s for s in classified if s["role"] in ("body", "heading") and s["bbox"]]
-        columns = _cluster_columns([s["bbox"][0] for s in body_sides]) if strategy != "row-major" else []
-        columns_info[str(page_no)] = {"columns": len(columns), "detected": columns}
+        body_sides = [c for c in classified if c["role"] in ("body", "heading") and c.get("bbox")]
+        columns = (decision["columns"]
+                   if decision["type"] == "multi_column" and strategy == "column-major"
+                   else [])
+
+        def column_of(bbox: Optional[List[float]]) -> int:
+            if not bbox or not columns:
+                return 0
+            x = bbox[0]
+            for idx, (lo, hi) in enumerate(columns):
+                if lo <= x <= hi:
+                    return idx
+            return len(columns) - 1
 
         page_chunks: List[Dict[str, Any]] = []
 
-        def emit(segments: List[Dict[str, Any]], role: str) -> None:
+        def make(segments: List[Dict[str, Any]], role: str, status: str,
+                 kind: str = "paragraph", level: Optional[int] = None,
+                 heading: Optional[str] = None,
+                 extra: Optional[Dict[str, Any]] = None) -> None:
             if not segments:
                 return
-            first = segments[0]
-            chunk = _build_chunk(page["text"], segments,
-                                 role=role, kind="paragraph", level=None, heading=None,
-                                 page=page_no, bbox=_union([s["bbox"] for s in segments]),
-                                 column=_column_of((first["bbox"] or [None])[0] if first["bbox"] else None, columns))
-            if chunk["text"].strip():
-                page_chunks.append(chunk)
+            ranges: List[List[int]] = []
+            for seg in segments:
+                if ranges and seg["start"] == ranges[-1][1] + 1:
+                    ranges[-1][1] = seg["end"]
+                else:
+                    ranges.append([seg["start"], seg["end"]])
+            pieces = [text[r[0]:r[1]] for r in ranges]
+            body_text = "\n".join(pieces)
+            if not body_text.strip():
+                return
+            chunk = {
+                "role": role, "kind": kind, "level": level, "heading": heading,
+                "text": body_text, "ranges": ranges,
+                "char_start": ranges[0][0], "char_end": ranges[-1][1],
+                "page": page_no, "bbox": _union([s.get("bbox") for s in segments]),
+                "column": column_of(segments[0].get("bbox")),
+                "structure_status": status,
+            }
+            if extra:
+                chunk.update(extra)
+            page_chunks.append(chunk)
 
-        def flush_body(buffer: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-            """把 buffer 按段构造 chunk 并清空；超长时在段边界处切分。"""
+        def emit(segments: List[Dict[str, Any]], role: str, status: str,
+                 kind: str = "paragraph", level: Optional[int] = None,
+                 heading: Optional[str] = None) -> None:
+            make(segments, role, status, kind=kind, level=level, heading=heading)
+
+        buffer: List[Dict[str, Any]] = []
+        buffer_status = "confirmed"
+
+        def flush_body() -> List[Dict[str, Any]]:
             if not buffer:
                 return buffer
-            buffer = list(buffer)
-            while buffer:
-                group: List[Dict[str, Any]] = []
+            group = list(buffer)
+            while group:
+                slice_group: List[Dict[str, Any]] = []
                 length = 0
-                while buffer and (not group or length < MAX_CHARS):
-                    segment = buffer.pop(0)
-                    group.append(segment)
-                    length += len(segment["text"]) + 1
-                page_chunks.append(_build_chunk(
-                    page["text"], group,
-                    role="body", kind="paragraph", level=None, heading=None,
-                    page=page_no, bbox=_union([s["bbox"] for s in group]),
-                    column=_column_of(group[0]["bbox"][0] if group[0]["bbox"] else None, columns)))
+                while group and (not slice_group or length < MAX_CHARS):
+                    seg = group.pop(0)
+                    slice_group.append(seg)
+                    length += len(seg["text"]) + 1
+                emit(slice_group, "body", buffer_status)
             return []
 
-        # 先按栏分组，再在栏内按 y 合并正文
-        buffer: List[Dict[str, Any]] = []
+        def process(segments: List[Dict[str, Any]], col: int) -> None:
+            nonlocal buffer, buffer_status
+            for seg in sorted(segments, key=lambda s: (s["bbox"][1] if s.get("bbox") else 1e9,
+                                                       s["bbox"][0] if s.get("bbox") else 1e9)):
+                role, status = seg["role"], seg["structure_status"]
+                if role == "heading":
+                    buffer = flush_body()
+                    emit([seg], "heading", status, kind="chapter" if seg["level"] == 1 else "section",
+                         level=seg["level"], heading=seg["text"].strip())
+                elif role == "body":
+                    if buffer and buffer_status != status:
+                        buffer = flush_body()
+                    buffer_status = status
+                    buffer.append(seg)
+                else:
+                    buffer = flush_body()
+                    emit([seg], role, status)
+            buffer = flush_body()
+
         if columns:
             for col_idx in range(len(columns)):
-                col_segments = [s for s in classified
-                                if s["role"] in ("body", "heading")
-                                and _column_of(s["bbox"][0] if s["bbox"] else None, columns) == col_idx]
-                for seg in sorted(col_segments, key=lambda s: (s["bbox"][1] if s["bbox"] else 1e9)):
-                    if seg["role"] == "heading":
-                        buffer = flush_body(buffer)
-                        level = seg["level"] or 1
-                        page_chunks.append(_build_chunk(
-                            page["text"], [seg], role="heading",
-                            kind="chapter" if level == 1 else "section",
-                            level=level, heading=seg["text"].strip(),
-                            page=page_no, bbox=seg["bbox"], column=col_idx))
-                    else:
-                        buffer.append(seg)
-                        if len(_slice_text(page["text"], buffer[0]["start"], seg["end"])) >= MAX_CHARS:
-                            buffer = flush_body(buffer)
-                buffer = flush_body(buffer)   # 每栏独立收尾
+                col_segments = [c for c in classified
+                                if c["role"] in ("body", "heading") and column_of(c.get("bbox")) == col_idx]
+                process(col_segments, col_idx)
         else:
-            for seg in sorted(classified, key=lambda s: (s["bbox"][1] if s["bbox"] else 1e9,
-                                                         s["bbox"][0] if s["bbox"] else 1e9)):
-                if seg["role"] == "heading":
-                    buffer = flush_body(buffer)
-                    level = seg["level"] or 1
-                    page_chunks.append(_build_chunk(
-                        page["text"], [seg], role="heading",
-                        kind="chapter" if level == 1 else "section",
-                        level=level, heading=seg["text"].strip(),
-                        page=page_no, bbox=seg["bbox"], column=0))
-                elif seg["role"] == "body":
-                    buffer.append(seg)
-                    if len(_slice_text(page["text"], buffer[0]["start"], seg["end"])) >= MAX_CHARS:
-                        buffer = flush_body(buffer)
-                else:
-                    buffer = flush_body(buffer)
-            buffer = flush_body(buffer)
+            process([c for c in classified if c["role"] in ("body", "heading")], 0)
 
-        # 非正文角色单独成 chunk（页眉/注释/表格），并合并相邻表格段
-        for role in ("header", "footnote", "table"):
-            role_segments = [s for s in classified if s["role"] == role]
-            if not role_segments:
-                continue
-            if role == "table":
-                group: List[Dict[str, Any]] = []
-                for seg in sorted(role_segments, key=lambda s: (s["start"])):
-                    if group:
-                        prev_box, cur_box = group[-1]["bbox"], seg["bbox"]
-                        close = (seg["start"] - group[-1]["end"]) < 3
-                        if prev_box and cur_box:
-                            same_table = any(
-                                _inside(prev_box, box) and _inside(cur_box, box)
-                                for box in table_boxes)
-                            adjacent = close and (same_table or abs(cur_box[1] - prev_box[3]) < 45)
-                        else:
-                            adjacent = close
-                        if adjacent:
-                            group.append(seg)
-                            continue
-                    if group:
-                        emit(group, "table")
-                    group = [seg]
-                if group:
-                    emit(group, "table")
-            else:
-                for seg in role_segments:
-                    emit([seg], role)
+        header_lines = sorted([c for c in classified if c["role"] == "header"],
+                              key=lambda s: s["start"])
+        for seg in header_lines:
+            emit([seg], "header", seg["structure_status"])
 
-        # 阅读顺序：header 最前；其余按 (column, y)
+        footnote_lines = sorted([c for c in classified if c["role"] == "footnote"],
+                                key=lambda s: s["start"])
+        if footnote_lines:
+            markers = [c["text"].strip()[:24] for c in footnote_lines
+                       if FOOTNOTE_MARK_RE.match(c["text"].strip())]
+            foot_status = "confirmed" if all(c["structure_status"] == "confirmed"
+                                             for c in footnote_lines) else "provisional"
+            make(footnote_lines, "footnote", foot_status,
+                 extra={"footnote_markers": markers,
+                        "footnote_line_count": len(footnote_lines)})
+
+        for seg in sorted([c for c in classified if c["role"] == "unresolved"],
+                          key=lambda s: s["start"]):
+            emit([seg], "unresolved", seg["structure_status"])
+
+        table_lines = sorted([c for c in classified if c["role"] == "table"],
+                             key=lambda s: s["start"])
+        if table_lines:
+            groups: Dict[int, List[Dict[str, Any]]] = {}
+            for seg in table_lines:
+                box_index = -1
+                bbox = seg.get("bbox")
+                if bbox:
+                    cx = (bbox[0] + bbox[2]) / 2.0
+                    cy = (bbox[1] + bbox[3]) / 2.0
+                    for idx, box in enumerate(table_boxes):
+                        if box[0] <= cx <= box[2] and box[1] <= cy <= box[3]:
+                            box_index = idx
+                            break
+                groups.setdefault(box_index, []).append(seg)
+            for idx, segs in groups.items():
+                make(segs, "table", "confirmed", extra={"table_index": idx})
+
         header_chunks = [c for c in page_chunks if c["role"] == "header"]
         others = [c for c in page_chunks if c["role"] != "header"]
-        others.sort(key=lambda c: (c["column"],
-                                   c["bbox"][1] if c["bbox"] else 1e9,
-                                   c["bbox"][0] if c["bbox"] else 1e9))
+        if decision["type"] == "multi_column" and strategy == "column-major":
+            others.sort(key=lambda c: (c["column"],
+                                       c["bbox"][1] if c["bbox"] else 1e9,
+                                       c["bbox"][0] if c["bbox"] else 1e9))
+        else:
+            others.sort(key=lambda c: (c["bbox"][1] if c["bbox"] else 1e9,
+                                       c["bbox"][0] if c["bbox"] else 1e9))
         chunks.extend(header_chunks + others)
 
     for ordinal, chunk in enumerate(chunks):
@@ -453,79 +501,42 @@ def chunk_document(normalized: Dict[str, Any], tables: List[Dict[str, Any]],
         chunk["page_end"] = chunk["page_start"]
         chunk["text_sha256"] = hashlib.sha256(chunk["text"].encode("utf-8")).hexdigest()
 
-    _link_continuations(chunks)
+    _link_continuations(chunks, layout_decisions)
+
+    status_counts: Dict[str, int] = {}
+    for chunk in chunks:
+        status = chunk.get("structure_status", "confirmed")
+        status_counts[status] = status_counts.get(status, 0) + 1
+
+    visual_only = [{"page": img.get("page"), "bbox": img.get("bbox"), "kind": img.get("kind", "image"),
+                    "structure_status": "confirmed", "text": None} for img in images]
 
     return {
         "chunking_rules_version": CHUNKING_RULES_VERSION,
         "reading_order_strategy": strategy,
         "parser": normalized.get("parser"),
-        "columns": columns_info,
+        "layout_decisions": layout_decisions,
         "page_artifacts": page_artifacts,
+        "visual_only_elements": visual_only,
+        "structure_summary": status_counts,
         "chunk_count": len(chunks),
         "chunks": chunks,
     }
 
 
-def _build_chunk(page_text: str, segments: List[Dict[str, Any]], **fields: Any) -> Dict[str, Any]:
-    """用若干文本段构造 chunk：每个段都是 page_text 的逐字切片。
-
-    相邻且仅隔一个换行的段会合并成一个区间；否则保留多个区间（ranges），
-    这样即使页文本里两栏交错，也能保证每个偏移精确。
-    """
-    ranges: List[List[int]] = []
-    for seg in segments:
-        start, end = seg["start"], seg["end"]
-        if ranges and start == ranges[-1][1] + 1:
-            ranges[-1][1] = end
-        else:
-            ranges.append([start, end])
-    pieces = [page_text[r[0]:r[1]] for r in ranges]
-    text = "\n".join(pieces)
-    chunk = dict(fields)
-    chunk.update({
-        "text": text,
-        "ranges": ranges,
-        "char_start": ranges[0][0],
-        "char_end": ranges[-1][1],
-    })
-    return chunk
-
-
-def _slice_text(text: str, start: int, end: int) -> str:
-    return text[start:end]
-
-
-def _split_verbatim(text: str, start: int, end: int) -> List[Tuple[int, str]]:
-    pieces: List[Tuple[int, str]] = []
-    cursor = start
-    while end - cursor > MAX_CHARS:
-        window = text[cursor:cursor + MAX_CHARS]
-        cut = -1
-        for match in re.finditer(r"[。！？!?；;.](?:\s|$)", window):
-            cut = match.end()
-        if cut <= 0:
-            cut = window.rfind(" ")
-        if cut <= 0:
-            cut = MAX_CHARS
-        pieces.append((cursor, text[cursor:cursor + cut]))
-        cursor += cut
-    if cursor < end:
-        pieces.append((cursor, text[cursor:end]))
-    return [(s, p) for s, p in pieces if p.strip()]
-
-
-def _link_continuations(chunks: List[Dict[str, Any]]) -> None:
+def _link_continuations(chunks: List[Dict[str, Any]], layout_decisions: Dict[str, Any]) -> None:
+    """仅在两侧都是 confirmed 正文、且页面栏判定不是 uncertain 时建立跨页链接。"""
     by_page: Dict[int, List[Dict[str, Any]]] = {}
     for chunk in chunks:
         by_page.setdefault(chunk["page_start"], []).append(chunk)
     for page_no in sorted(by_page):
-        current = [c for c in by_page[page_no] if c["role"] in ("body", "heading")]
-        nxt = [c for c in by_page.get(page_no + 1, []) if c["role"] in ("body", "heading")]
+        current = [c for c in by_page[page_no] if c["role"] == "body"
+                   and c.get("structure_status") == "confirmed"]
+        nxt = [c for c in by_page.get(page_no + 1, []) if c["role"] == "body"
+               and c.get("structure_status") == "confirmed"]
         if not current or not nxt:
             continue
         last, first = current[-1], nxt[0]
-        if last.get("level") or first.get("level"):
-            continue
         stripped = last["text"].rstrip()
         if stripped and not TERMINAL_RE.search(stripped):
             last["continued_by"] = first["ordinal"]
@@ -533,9 +544,10 @@ def _link_continuations(chunks: List[Dict[str, Any]]) -> None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="C1-2A-B8 分块 v2")
+    parser = argparse.ArgumentParser(description="C1-2A-B9A 分块 v3")
     parser.add_argument("--rundir", required=True)
-    parser.add_argument("--reading-order", default="column-major", choices=["column-major", "row-major"])
+    parser.add_argument("--reading-order", default="column-major",
+                        choices=["column-major", "row-major"])
     args = parser.parse_args(argv)
 
     norm_path = os.path.join(args.rundir, "normalized", "normalized.json")
@@ -547,8 +559,13 @@ def main(argv=None) -> int:
     if os.path.exists(tables_path):
         with open(tables_path, encoding="utf-8") as fh:
             tables = json.load(fh).get("tables", [])
+    images_path = os.path.join(args.rundir, "raw", "images.json")
+    images = []
+    if os.path.exists(images_path):
+        with open(images_path, encoding="utf-8") as fh:
+            images = json.load(fh).get("images", [])
 
-    result = chunk_document(normalized, tables, args.reading_order)
+    result = chunk_document(normalized, tables, images, args.reading_order)
 
     out_dir = os.path.join(args.rundir, "chunks")
     os.makedirs(out_dir, exist_ok=True)
@@ -562,8 +579,9 @@ def main(argv=None) -> int:
     if before != _common.sha256_file(norm_path):
         raise SystemExit("normalized.json 在分块过程中被改动，拒绝继续")
 
-    print("chunk_count=%d chunk_sha256=%s reading_order=%s" % (
-        result["chunk_count"], digest, args.reading_order))
+    layout_types = {p: d["type"] for p, d in result["layout_decisions"].items()}
+    print("chunk_count=%d chunk_sha256=%s layout=%s structure=%s" % (
+        result["chunk_count"], digest, layout_types, result["structure_summary"]))
     return 0
 
 

@@ -126,10 +126,25 @@ def eval_header_footer(pages: Dict[int, str], chunks_data: Dict[str, Any],
     chunks = chunks_data.get("chunks", [])
     footnote_chunks = [c for c in chunks if c.get("role") == "footnote"]
     footer_chunks = [c for c in chunks if c.get("role") == "footer"]
-    ok = header_hits == len(pages) and page_number_hits == len(pages)
-    return {"verdict": _verdict(ok, partial=header_hits > 0),
+    footnote_text = "\n".join(_norm(c["text"]) for c in footnote_chunks)
+    recall, total = 0, 0
+    missing = []
+    for page, anchors in (gt.get("footnote_anchors") or {}).items():
+        for anchor in anchors:
+            total += 1
+            if _norm(anchor) in footnote_text:
+                recall += 1
+            else:
+                missing.append(anchor[:20])
+    unresolved = [c for c in chunks if c.get("structure_status") == "review_required"]
+    ok = (header_hits == len(pages) and page_number_hits == len(pages)
+          and recall == total and not unresolved)
+    return {"verdict": _verdict(ok, partial=(header_hits == len(pages) and recall > 0)),
             "header_pages": header_hits, "page_number_pages": page_number_hits,
-            "footnote_role_chunks": len(footnote_chunks),
+            "footnote_chunks": len(footnote_chunks),
+            "footnote_anchor_recall": "%d/%d" % (recall, total),
+            "missing_footnote_anchors": missing,
+            "unresolved_chunks": len(unresolved),
             "footer_role_chunks": len(footer_chunks)}
 
 
@@ -145,7 +160,7 @@ def eval_headings(chunks_data: Dict[str, Any], gt: Dict[str, Any]) -> Dict[str, 
     gt_levels = {h["level"] for h in gt["headings"]}
     found_levels = set(level_counts)
     ok = gt_levels.issubset(found_levels)
-    return {"verdict": _verdict(ok, partial=bool(found_levels)),
+    return {"verdict": _verdict(ok, partial=(not ok) and bool(found_levels)),
             "gt_levels": sorted(gt_levels), "found_levels": sorted(found_levels),
             "recognized_headings": recognized,
             "gt_headings_found": sum(1 for h in gt["headings"]
@@ -162,7 +177,7 @@ def eval_cross_page(chunks_data: Dict[str, Any], gt: Dict[str, Any]) -> Dict[str
     linked = bool(head and head.get("continuation_of") is not None)
     predecessor = next((c for c in chunks if c["ordinal"] == (head or {}).get("continuation_of")), None)
     ok = bool(tail and head and tail.get("continued_by") == head["ordinal"])
-    return {"verdict": _verdict(ok, partial=bool(tail and head and links)),
+    return {"verdict": _verdict(ok, partial=(not ok) and bool(tail and head)),
             "tail_page": tail["page_start"] if tail else None,
             "head_page": head["page_start"] if head else None,
             "link_created": ok, "total_links": len(links),
