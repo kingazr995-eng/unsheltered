@@ -116,6 +116,7 @@ failed/partial ──requeue(手动)──> queued
 | research | question, selection_id | report_id, unit_ids |
 | produce | selection_id/report_id, format | artifact paths |
 | backup | scope | manifest path + sha |
+| verify | scope | 一致性报告（blob/DB/manifest） |
 | reindex | 范围 | 重建数量 |
 
 ### 4.7 失败与重试

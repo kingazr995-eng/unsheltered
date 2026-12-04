@@ -84,7 +84,8 @@
 - **现状**：pgvector 已装；`knowledge_units.embedding` 有；`chunks` 无 embedding；**pg_trgm/zhparser 不可用**（实测）。
 - **候选**：A. 纯向量；B. 向量 + 精确 LIKE；C. 引入外部搜索引擎（ES/Meilisearch）。
 - **推荐 B（MVP）**：向量 HNSW + 精确子串 + RRF；中文全文索引暂缺，作为已知限制；后续 ops 批可评估安装 contrib。
-- **待验证**：embedding 模型与维度（1024 预留，可调整）、中文分词方案、HNSW 参数。
+- **待验证**：embedding 模型与维度（当前 `knowledge_units.embedding` 已为 `vector(1024)`，`chunks.embedding` 需与之对齐或独立空间）、中文分词方案、HNSW 参数。
+- **阻断条件（审计整改）**：embedding 模型与维度必须在 **022 启动前**以书面决策定稿；定稿前**禁止启动 022 迁移与任何向量结构实施**（含 `chunks.embedding` 列/HNSW 索引）。若模型维度不等于现有 1024，022 需同时包含 `knowledge_units.embedding` 的类型调整方案（当前该表 0 行，风险低）。
 - **代价**：chunks 加 embedding 列 + 索引；检索质量部分受限。
 - **依赖**：3、5。
 

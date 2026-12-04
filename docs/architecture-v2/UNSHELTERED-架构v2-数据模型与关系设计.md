@@ -77,6 +77,25 @@ audit_log（横切）
 约束：`UNIQUE(sha256)` 即全局去重；同一 source 允许多个 role。
 **不改用 `assets`**：现有 `assets` 是视频脚本资产（`asset_usages.script_id`），与原始资料无关（差异见评审报告）。
 
+#### 2.3.1 `source_files.sha256` 与 `documents.file_sha256` 的语义关系
+
+两者**不是重复字段**，职责不同：
+
+| 字段 | 所属 | 语义 | 唯一性 | 写入者 |
+|---|---|---|---|---|
+| `source_files.sha256` | Raw 层 | **原始文件字节**的内容哈希（权威内容身份） | **全局唯一**（同一文件只存一份 blob） | ingest 服务 |
+| `documents.file_sha256` | Structured 层 | 该解析版本**所依据的输入文件哈希**；是 source_files.sha256 的引用副本（反规范化，便于不 join 查询与完整性校验） | **不全局唯一**（同一文件可有多解析版本）；改为「同一 source_file 仅一个 current 版本」的部分唯一索引 | parse 服务（取自 source_files.sha256，禁止自行计算成不同值） |
+
+引用关系：`documents.source_file_id → source_files.id`；`documents.file_sha256` 必须等于所引用 source_files.sha256（由 parse.persist 校验，失败则拒绝入库）。
+
+**与迁移 018 的关系（显式整改）**：
+- 迁移 018 建立了 `documents_file_sha256_unique UNIQUE(file_sha256)`；该约束在"一份文件多解析版本"模型下会阻塞历史版本。
+- 迁移 020 **不是简单删除约束**，而是替换为更精确的约束：
+  1. `documents(source_file_id, version)` UNIQUE（版本唯一）；
+  2. `documents(file_sha256) WHERE is_current` 部分唯一索引（同一文件只有一个当前版本）；
+  3. 保留 `documents.file_sha256 ~ '^[0-9a-f]{64}$'` 校验。
+- 理由：保留"当前版本与文件哈希一一对应"的完整性意图，同时允许历史版本；迁移与回滚均需单独审批。
+
 ### 2.4 类型专属字段策略
 
 - 通用：标题/作者/年份/语言/许可/学科/access/status；
@@ -116,7 +135,13 @@ audit_log（横切）
 
 ### 3.2 `documents`（语义收窄为"解析版本"）
 
-新增：`parsing_run_id uuid FK parsing_runs(id) UNIQUE`（一次 run 最多一个 document）。
+新增：
+- `parsing_run_id uuid FK parsing_runs(id) UNIQUE`（一次 run 最多一个 document）；
+- `source_file_id uuid FK source_files(id)`（版本归属的原始文件；`file_sha256` 必须与其 sha256 一致）。
+
+**唯一约束调整（迁移 020）**：用 `UNIQUE(source_file_id, version)` + `UNIQUE(file_sha256) WHERE is_current` 替换 018 的 `UNIQUE(file_sha256)`；理由见 §2.3.1。
+既有 `UNIQUE(source_id, version)` 保留（约束更严，与 `source_file_id` 版本约束兼容）。
+
 扩展 CHECK：
 - `parser` 允许 `'pymupdf','pdfplumber','docling','manual','mineru'`（迁移需替换旧 CHECK）；
 - `status` 增加 `'needs_review'`。
@@ -211,7 +236,43 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 4. 重解析：旧 document 保留；knowledge_units 引用旧 chunk 不受影响，但 `stale=true`；人工复核后 `stale=false` 并记录新 chunk；
 5. 合并：`merged_into` 指向保留单元，被合并单元 `deleted_at` 置位（软删），禁止物理删除。
 
-### 4.4 研究域（既有，保留）
+### 4.4 stale 证据重定位（B 批启动前必须补齐）
+
+**触发**：同一 source_file 产生新 document 版本并成为 current 时，引用旧 document/chunk 的 knowledge_units 标记 `stale=true`，`stale_reason` 记录 `old_document_id/old_chunk_id`。
+
+**原则**：
+1. **禁止自动替换**：不得把旧证据静默改指向新 chunk；
+2. **独立复核接口**：知识证据复核不复用解析的 `review_items`（后者面向解析异常）；
+3. 复核通过后**追加**新证据行，旧证据保留，形成可追溯的替换链。
+
+**新增表 `knowledge_evidence_reviews`（迁移 021）**：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | uuid PK | |
+| knowledge_unit_id | uuid FK | 被复核单元 |
+| old_chunk_id | uuid NULL FK chunks | 旧证据锚点 |
+| old_document_id | uuid NULL FK documents | 旧解析版本 |
+| new_chunk_id | uuid NULL FK chunks | 新证据锚点（人工确认后） |
+| new_document_id | uuid NULL FK documents | 新解析版本 |
+| old_locator / old_quote | text | 原始证据定位（保留原文证据） |
+| decision | text CHECK in ('accepted','rejected','needs_more') | |
+| reviewer | text NOT NULL | 复核人 |
+| reviewed_at | timestamptz NOT NULL | |
+| note | text | |
+| audit_log_id | bigint NULL FK audit_log | 审计记录 |
+| created_at | timestamptz NOT NULL | |
+
+**受控流程（B 批实现）**：
+1. `POST /api/v1/knowledge/{id}/evidence-relocation`（reviewer）或 CLI `knowledge relocate`；
+2. 提交 old/new chunk、decision、note；
+3. 服务层校验新 chunk 属于新 document 且非 stale；
+4. accepted → 插入 `knowledge_evidence`（新证据，stance 继承）+ 写 review 行 + `audit_log action=knowledge.relocate` + 清除 `stale`；
+5. rejected/needs_more → 保持 stale，记录原因，不修改证据。
+
+**B 批进入条件**：本表与流程设计冻结；实现与迁移 021 同批完成。**在此之前不得启动 B 批的知识重定位功能。**
+
+### 4.5 研究域（既有，保留）
 
 `claims`（report_id→research_reports）、`conclusions` + `conclusion_revisions`、`hypotheses/questions/topics/observations/selections` 继续使用；v2 只补 `knowledge_units.chunk_id` 链接与 stale 机制。
 
@@ -224,7 +285,7 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | id | uuid PK | |
-| task_type | text | CHECK in ('ingest','parse','extract','index','research','produce','backup','reindex') |
+| task_type | text | CHECK in ('ingest','parse','extract','index','research','produce','backup','reindex','verify') |
 | status | text | queued/running/succeeded/partial/failed/canceled/needs_review |
 | idempotency_key | text UNIQUE | `type:business_key:input_sha256` |
 | input | jsonb | 输入引用（ids/paths），不存大文件 |
@@ -278,7 +339,7 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 | `documents.status` CHECK | 增加 `needs_review` |
 | `chunks.kind` CHECK | **保持不变**（兼容）；`obj_type` 为新维度 |
 | 新表枚举 | `parsing_runs.status`、`review_items.status`、`task_runs.status/task_type`、`source_files.role`、`source_external_ids.scheme` 用 text+CHECK（不入 pg enum，降低迁移成本） |
-| 索引 | `source_external_ids(scheme,normalized_value)` UNIQUE；`source_files(sha256)` UNIQUE；`documents(parsing_run_id)` UNIQUE；`review_items(stable_id)` UNIQUE；`chunks(document_id, ordinal)` 既有；`chunks.embedding` HNSW（迁移 022）；`knowledge_units(chunk_id)` |
+| 索引 | `source_external_ids(scheme,normalized_value)` UNIQUE；`source_files(sha256)` UNIQUE；`documents(source_file_id,version)` UNIQUE；`documents(file_sha256) WHERE is_current` UNIQUE（替换 018 的全局唯一）；`documents(parsing_run_id)` UNIQUE；`review_items(stable_id)` UNIQUE；`knowledge_evidence_reviews(knowledge_unit_id, reviewed_at)`；`chunks(document_id, ordinal)` 既有；`chunks.embedding` HNSW（迁移 022）；`knowledge_units(chunk_id)` |
 | 定时/一致性 | 无新触发器；一致性由服务层+校验任务保证 |
 
 ---
@@ -304,7 +365,8 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 
 ## 8. 数据完整性与不变量
 
-1. `source_files.sha256` 全局唯一；blob 与行必须 1:1（一致性校验任务）。
+1. `source_files.sha256` 全局唯一；blob 与行必须 1:1（一致性校验：导入后、恢复后、定期巡检）。
+   `documents.file_sha256` 必须等于其 `source_file_id` 对应 source_files.sha256。
 2. `documents.parsing_run_id` 唯一；同一 source 至多一个 `is_current=true`（部分唯一索引）。
 3. `chunks.ranges` 每段满足 `0 ≤ start < end`，且 `join(page_text[s:e]) == text`（服务层校验）。
 4. `review_items.stable_id` 由内容哈希生成，重复解析不新增。

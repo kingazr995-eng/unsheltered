@@ -21,7 +21,21 @@
 
 ## 2. 迁移批次与内容
 
-### 020_source_structure（A 批）
+### 1.1 迁移应用顺序与独立授权（审计整改）
+
+| 顺序 | 迁移 | 原因 |
+|---|---|---|
+| **1** | `023_task_model` | 创建 `task_runs`（020 的 `parsing_runs.task_id` 外键依赖它） |
+| **2** | `020_source_structure` | 创建 `parsing_runs` 等；其 `task_id` FK → `task_runs(id)` |
+| 3 | `021_knowledge` | 依赖 020 的 documents/chunks |
+| 4 | `022_retrieval` | 依赖 020 的 chunks；且须先完成决策 #7（embedding 模型/维度） |
+| 5 | `024_governance` | 最后执行 |
+
+- **应用顺序：023 → 020**；**回滚顺序：020 → 023**（先撤依赖方，再撤被依赖方）。
+- **023 与 020 分别授权**：不得因同属 A 批而合并为一次迁移授权；每次迁移单独审批、单独执行、单独记录指纹。
+- 020 回滚脚本必须能在 023 存在的前提下执行，且不删除 `task_runs`。
+
+### 020_source_structure（依赖 023；在 023 之后应用）
 
 **目的**：资料/原始文件/解析运行/结构对象/复核项。
 
@@ -35,6 +49,7 @@
 - `sources`：加 `published_at`、`collected_at`
 - `documents`：加 `parsing_run_id`；替换 `parser` CHECK（+pymupdf/pdfplumber）；`status` CHECK +needs_review
 - `chunks`：加 `obj_type`、`level`、`ranges`、`structure_status`、`table_data`
+- `documents`：加 `source_file_id`；用 `(source_file_id, version)` UNIQUE + `(file_sha256) WHERE is_current` 替换 018 的全局唯一（理由见数据模型 §2.3.1）
 - 索引：`source_external_ids(scheme,normalized_value)` UNIQUE、`source_files(sha256)` UNIQUE、
   `documents(parsing_run_id)` UNIQUE、`documents(source_id,is_current)` 部分唯一、
   `review_items(stable_id)` UNIQUE、`review_items(status,created_at)`
@@ -46,6 +61,9 @@
 - 回滚：`maintenance/rollback/020_rollback_source_structure.sql`（DROP 新表/新列，恢复旧 CHECK）。
 
 ### 021_knowledge（B 批）
+
+新增：
+- `knowledge_evidence_reviews`（stale 证据重定位复核；见数据模型 §4.4）
 
 修改：
 - `knowledge_units`：加 `chunk_id`、`document_id`、`stale`、`stale_reason`、`merged_into`、`version`
@@ -64,10 +82,10 @@
 
 验证：索引创建耗时、查询计划、无 embedding 时查询降级；回滚 022（DROP INDEX/COLUMN）。
 
-### 023_task_model（A/C 批，schema 先行）
+### 023_task_model（A 批 schema，**先于 020**）
 
 新增：
-- `task_runs`
+- `task_runs`（先建；020 的 `parsing_runs.task_id` 外键依赖此表）
 - `task_profiles`
 
 修改：
@@ -87,14 +105,14 @@
 
 ## 3. A–E 批次
 
-### A：统一数据底座（020 + 023 schema）
+### A：统一数据底座（迁移 023 → 020，分别授权）
 
 | 项 | 内容 |
 |---|---|
-| 交付 | 迁移 020/023；ingest 服务（source/file/external ids）；parse 服务（run/persist）；chunks 新字段入库；review_items 持久化；CLI 扩展（ingest/parse） |
+| 交付 | 迁移 **023 先、020 后**（分别授权/执行/记录）；ingest 服务（source/file/external ids）；parse 服务（run/persist）；chunks 新字段入库；review_items 持久化；CLI 扩展（ingest/parse） |
 | 依赖 | 无（首个批次） |
-| 验收 | 场景 1、2 端到端；P1 解析产物可入库（parser check 扩展后）；418 既有测试不退化；020/023 回滚可用 |
-| 回滚 | 020/023 rollback + 恢复 dump |
+| 验收 | 场景 1、2 端到端；P1 解析产物可入库（parser check 扩展后）；418 既有测试不退化；**回滚顺序 020 → 023** 可用；020 依赖 023 的外键验证 |
+| 回滚 | **020 rollback → 023 rollback**（逆序）+ 恢复 dump |
 | 风险 | parser CHECK 替换影响历史（当前 0 行，低风险） |
 
 ### B：检索与知识引擎（021 + 022）
@@ -148,7 +166,7 @@ A ──→ B ──→ C ──→ D ──→ E
 
 ## 4. 数据兼容与迁移顺序
 
-1. 020 先建新表/新列（不要求回填）；旧代码继续用旧字段（双写期开始）。
+1. **023 先建 `task_runs`/`task_profiles`**（020 的外键依赖）；再 **020** 建资料/结构对象；旧代码继续用旧字段（双写期开始）。
 2. A 批代码上线后，新解析写新字段；旧数据为空不影响。
 3. 021/022 在 A 稳定后应用；embedding 列允许 NULL。
 4. 023 schema 若在 A 批应用，则 C 批无需再迁移。
@@ -158,6 +176,19 @@ A ──→ B ──→ C ──→ D ──→ E
 
 ---
 
+## 4.1 Raw 一致性校验策略（审计整改）
+
+**原则不变**：Raw 不可变；校验只读，不重写 blob、不修改原始文件。
+
+| 时点 | 校验内容 | 失败行为 |
+|---|---|---|
+| 资料导入后（ingest） | blob 实际 sha256 == `source_files.sha256`；size 一致；DB 行与 blob 1:1 | 拒绝入库，删除本次新建孤儿 blob，写审计 |
+| 备份恢复后 | `source_files` ↔ blob 清单逐项比对；`parsing_runs.evidence_manifest` 哈希复核；`documents.file_sha256` 抽查（≥10%） | 恢复判定失败，禁止对外提供服务直到修复 |
+| 定期巡检 | 全量 `source_files` ↔ blob；孤儿 blob / 缺失 blob 报告；manifest 抽样 | 生成报告 + 审计 + 告警；不自动删除任何文件 |
+
+实现载体：`ops.consistency_check()`（只读）+ `task_type='verify'` 任务（可定时触发）。
+**E 批验收条件**：以上三类校验均通过，且恢复演练中包含一次完整一致性校验。
+
 ## 5. 回滚策略
 
 | 批次 | 回滚动作 | 数据影响 |
@@ -166,7 +197,7 @@ A ──→ B ──→ C ──→ D ──→ E
 | B | 021/022 rollback；保留原表数据 | 知识/索引丢失 |
 | C | 停服务；023 若已应用可保留 | 任务记录保留 |
 | D | 停 API/worker；无 schema 依赖 | 无 |
-| E | 角色 REVOKE；恢复演练快照 | 无业务数据影响 |
+| E | 角色 REVOKE；恢复演练快照；一致性校验报告归档 | 无业务数据影响 |
 
 ---
 
