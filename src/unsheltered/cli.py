@@ -239,6 +239,32 @@ def cmd_knowledge_get(args) -> int:
     return 0
 
 
+def cmd_knowledge_review(args) -> int:
+    from .services.knowledge_review import (ReviewError, decide_review,
+                                            get_review, list_review_queue,
+                                            review_history)
+
+    settings, conn = _g2a_conn()
+    try:
+        if args.review_action == "list":
+            result = list_review_queue(conn, state=args.state, kind=args.kind,
+                                       limit=args.limit)
+        elif args.review_action == "get":
+            result = get_review(conn, args.code)
+        elif args.review_action == "history":
+            result = review_history(conn, args.code)
+        else:
+            result = decide_review(conn, args.code, args.decision,
+                                   args.reviewer, args.reason, args.actor)
+    except ReviewError as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
+        return 2
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_knowledge_brief(args) -> int:
     from .services.knowledge_brief import build_knowledge_brief, render_text
 
@@ -446,6 +472,33 @@ def main(argv=None) -> int:
     kget = sub.add_parser("knowledge-get", help="G2-B：按 code 获取知识及全部证据链")
     kget.add_argument("--code", required=True)
     kget.set_defaults(func=cmd_knowledge_get)
+
+    kreview = sub.add_parser("knowledge-review", help="G2-B：知识人工复核")
+    review_sub = kreview.add_subparsers(dest="review_action", required=True)
+
+    krl = review_sub.add_parser("list")
+    krl.add_argument("--state", choices=["draft", "ai_extracted", "reviewed",
+                                         "approved", "rejected", "needs_evidence"])
+    krl.add_argument("--kind", choices=["concept", "theory", "fact", "case", "opinion", "method"])
+    krl.add_argument("--limit", type=int, default=50)
+    krl.set_defaults(func=cmd_knowledge_review)
+
+    krg = review_sub.add_parser("get")
+    krg.add_argument("--code", required=True)
+    krg.set_defaults(func=cmd_knowledge_review)
+
+    krh = review_sub.add_parser("history")
+    krh.add_argument("--code", required=True)
+    krh.set_defaults(func=cmd_knowledge_review)
+
+    krd = review_sub.add_parser("decide")
+    krd.add_argument("--code", required=True)
+    krd.add_argument("--decision", required=True,
+                     choices=["confirm", "approve", "reject", "need_evidence"])
+    krd.add_argument("--reviewer", required=True)
+    krd.add_argument("--reason")
+    krd.add_argument("--actor")
+    krd.set_defaults(func=cmd_knowledge_review)
 
     kbrief = sub.add_parser("knowledge-brief", help="G2-B：只读知识证据简报")
     kbrief.add_argument("--code")

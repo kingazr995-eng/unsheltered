@@ -87,8 +87,11 @@ def test_normal_migrate_skips_rollback_and_applies_017(pg_env):
     try:
         applied = migrations.apply_all(settings, verbose=False)
         assert "016_rollback_015.sql" not in applied
-        # 020/023 之后：023 先于 020，020 是当前最后一条迁移
-        assert applied[-1] == "020_source_structure.sql"
+        # 020/023 之后：023 先于 020；024/025 是审核状态扩展
+        assert applied[-2:] == [
+            "024_review_needs_evidence_enum.sql",
+            "025_knowledge_review_guard_needs_evidence.sql",
+        ]
         assert "023_task_model.sql" in applied
         assert applied.index("023_task_model.sql") < applied.index("020_source_structure.sql")
         assert "015_research_pipeline.sql" in applied

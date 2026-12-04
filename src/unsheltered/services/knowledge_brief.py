@@ -27,10 +27,19 @@ def build_knowledge_brief(conn, code: Optional[str] = None,
     kinds: Dict[str, int] = {}
     sources = set()
     evidence_total = supports_total = context_total = 0
+    excluded_rejected = excluded_draft = 0
 
     for rec in search["records"]:
-        detail = get_knowledge(conn, rec["code"])
         review_states[rec["review_state"]] = review_states.get(rec["review_state"], 0) + 1
+    # rejected/draft 默认不进入正常证据简报；也不读取其 evidence/source，避免污染统计。
+    for rec in search["records"]:
+        if rec["review_state"] == "rejected":
+            excluded_rejected += 1
+            continue
+        if rec["review_state"] == "draft":
+            excluded_draft += 1
+            continue
+        detail = get_knowledge(conn, rec["code"])
         kinds[rec["kind"]] = kinds.get(rec["kind"], 0) + 1
         finding = {
             "code": rec["code"],
@@ -52,8 +61,10 @@ def build_knowledge_brief(conn, code: Optional[str] = None,
             continue
 
         review_state = rec["review_state"]
-        if review_state not in ("reviewed", "approved"):
+        if review_state == "ai_extracted":
             finding["cautions"].append("unreviewed")
+        elif review_state == "needs_evidence":
+            finding["cautions"].append("needs_evidence")
         if rec["evidence_status"] != "cross_checked":
             finding["cautions"].append("single_source")
         if rec["supports_count"] == 0:
@@ -84,9 +95,15 @@ def build_knowledge_brief(conn, code: Optional[str] = None,
         "本简报只汇总已持久化知识，不生成新的因果结论或跨源共识。",
         "关键词命中的知识不能证明研究问题已被充分回答。",
     ]
-    if any(f["review_state"] not in ("reviewed", "approved") for f in findings):
+    if any(f["review_state"] == "ai_extracted" for f in findings):
         limitations.append("存在 ai_extracted 知识；它们只是待人工复核线索，不能作为已确认事实引用。")
-    if len(sources) <= 1:
+    if any(f["review_state"] == "needs_evidence" for f in findings):
+        limitations.append("存在 needs_evidence 知识；这些条目需补充证据后才能确认。")
+    if excluded_rejected or excluded_draft:
+        limitations.append(
+            "已从正常证据统计中排除 rejected=%d、draft=%d；其 evidence/source 未计入本简报。"
+            % (excluded_rejected, excluded_draft))
+    if findings and len(sources) <= 1:
         limitations.append("当前结果仅来自单一来源（single source），尚未完成跨来源验证。")
     if any("context_only" in f["cautions"] for f in findings):
         limitations.append("部分条目只有 context evidence，缺少直接 supports 证据。")
@@ -103,6 +120,8 @@ def build_knowledge_brief(conn, code: Optional[str] = None,
             "kinds": kinds,
             "review_states": review_states,
             "source_count": len(sources),
+            "excluded_rejected": excluded_rejected,
+            "excluded_draft": excluded_draft,
             "problems": problems,
         },
         "findings": findings,
@@ -126,6 +145,8 @@ def render_text(brief: Dict[str, Any]) -> str:
               % (s["evidence_total"], s["supports_total"], s["context_total"]),
               "- 来源数：%d" % s["source_count"],
               "- 复核状态：%s" % s["review_states"],
+              "- 已排除：rejected=%d / draft=%d"
+              % (s.get("excluded_rejected", 0), s.get("excluded_draft", 0)),
               "", "## 证据条目"]
     for f in brief["findings"]:
         lines.append("")

@@ -1,0 +1,126 @@
+"""G2-B-B2-7：知识人工复核工作流测试（临时数据库）。"""
+from __future__ import annotations
+
+import pytest
+
+from unsheltered.services import knowledge_brief as kb
+from unsheltered.services import knowledge_review as kr
+from test_b2_knowledge_brief import _seed
+
+
+def test_needs_evidence_enum_and_confirm_approve(conn):
+    _seed(conn)
+    row = conn.execute("""select enumlabel from pg_enum e join pg_type t
+        on t.oid=e.enumtypid where t.typname='review_state'
+        and enumlabel='needs_evidence'""").fetchone()
+    assert row is not None
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "SRC-FACT-B2S11-01", "approve", "alice")
+    r = kr.decide_review(conn, "SRC-FACT-B2S11-01", "confirm", "alice", "核验通过")
+    assert r["before"] == "ai_extracted" and r["after"] == "reviewed"
+    assert r["evidence_count"] == 4
+    r2 = kr.decide_review(conn, "SRC-FACT-B2S11-01", "approve", "bob")
+    assert r2["before"] == "reviewed" and r2["after"] == "approved"
+    unit = conn.execute("""select review_state,reviewed_by,reviewed_at
+                           from knowledge_units where code=%s""",
+                        ("SRC-FACT-B2S11-01",)).fetchone()
+    assert unit[0] == "approved" and unit[1] == "bob" and unit[2] is not None
+
+
+def test_reject_requires_reason_and_writes_audit(conn):
+    _seed(conn)
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "SRC-OPINION-B2S11-02", "reject", "alice")
+    r = kr.decide_review(conn, "SRC-OPINION-B2S11-02", "reject", "alice",
+                         "证据不足，不采纳")
+    assert r["after"] == "rejected"
+    row = conn.execute("""select actor,detail from audit_log
+                          where action='knowledge.review.decide'
+                            and entity_id=%s""",
+                       (conn.execute("select id from knowledge_units where code=%s",
+                                     ("SRC-OPINION-B2S11-02",)).fetchone()[0],)).fetchone()
+    assert row is not None
+    detail = row[1]
+    for key in ("code", "decision", "before", "after", "reviewer",
+                "reason", "evidence_ids", "evidence_count"):
+        assert key in detail
+    assert detail["decision"] == "reject"
+    assert detail["evidence_ids"] and detail["reason"] == "证据不足，不采纳"
+
+
+def test_need_evidence_and_brief_filters(conn):
+    _seed(conn)
+    kr.decide_review(conn, "SRC-FACT-B2S11-01", "confirm", "alice", "ok")
+    kr.decide_review(conn, "SRC-OPINION-B2S11-02", "reject", "alice", "not enough")
+    kr.decide_review(conn, "SRC-FACT-B2S9-01", "need_evidence", "alice", "补对照组")
+    # draft 保留原有草稿语义：直接构造一个 draft 状态做简报排除验证
+    conn.execute("update knowledge_units set review_state='draft' where code=%s",
+                 ("SRC-FACT-B2S1-01",))
+
+    b1 = kb.build_knowledge_brief(conn, query="已关注账号")
+    assert b1["status"] == "ok"
+    assert b1["summary"]["unit_count"] == 1
+    assert b1["summary"]["excluded_rejected"] == 1
+    assert b1["findings"][0]["review_state"] == "reviewed"
+
+    b2 = kb.build_knowledge_brief(conn, query="347")
+    assert b2["status"] == "ok"
+    assert b2["summary"]["excluded_draft"] == 1
+    assert b2["summary"]["unit_count"] == 2
+    states = {f["code"]: f["review_state"] for f in b2["findings"]}
+    assert states["SRC-FACT-B2S9-01"] == "needs_evidence"
+    assert any("needs_evidence" in f["cautions"] for f in b2["findings"])
+
+
+def test_evidence_is_unchanged_by_review(conn):
+    _seed(conn)
+    before = conn.execute("""select e.id,e.chunk_id,e.stance,e.locator,e.quote
+        from knowledge_evidence e join knowledge_units u on u.id=e.knowledge_unit_id
+        where u.code=%s order by e.id""", ("SRC-FACT-B2S11-01",)).fetchall()
+    kr.decide_review(conn, "SRC-FACT-B2S11-01", "confirm", "alice", "ok")
+    kr.decide_review(conn, "SRC-FACT-B2S11-01", "need_evidence", "alice", "need data")
+    after = conn.execute("""select e.id,e.chunk_id,e.stance,e.locator,e.quote
+        from knowledge_evidence e join knowledge_units u on u.id=e.knowledge_unit_id
+        where u.code=%s order by e.id""", ("SRC-FACT-B2S11-01",)).fetchall()
+    assert before == after
+
+
+def test_queue_history_and_get(conn):
+    _seed(conn)
+    pending = kr.list_review_queue(conn)
+    assert pending["count"] == conn.execute(
+        "select count(*) from knowledge_units where review_state='ai_extracted'").fetchone()[0]
+    assert all(r["review_state"] == "ai_extracted" for r in pending["records"])
+    kr.decide_review(conn, "SRC-FACT-B2S11-01", "confirm", "alice", "核验通过")
+    after = kr.list_review_queue(conn)
+    assert after["count"] == pending["count"] - 1
+    detail = kr.get_review(conn, "SRC-FACT-B2S11-01")
+    assert detail["status"] == "ok"
+    assert detail["evidence_count"] == 4
+    assert any(h["action"] == "knowledge.review.decide" for h in detail["review_history"])
+    history = kr.review_history(conn, "SRC-FACT-B2S11-01")
+    assert any(h["detail"].get("decision") == "confirm" for h in history["history"])
+
+
+def test_invalid_transitions_and_missing(conn):
+    _seed(conn)
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "SRC-NOT-EXIST", "confirm", "alice")
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "SRC-FACT-B2S11-01", "reject", "alice")
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "SRC-FACT-B2S11-01", "bogus", "alice")
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "SRC-FACT-B2S11-01", "confirm", "")
+
+
+def test_needs_evidence_can_be_reopened_and_confirmed(conn):
+    _seed(conn)
+    r = kr.decide_review(conn, "SRC-FACT-B2S9-01", "need_evidence", "alice", "补充对照组")
+    assert r["after"] == "needs_evidence"
+    r = kr.decide_review(conn, "SRC-FACT-B2S9-01", "confirm", "alice", "补证后确认")
+    assert r["before"] == "needs_evidence" and r["after"] == "reviewed"
+    r = kr.decide_review(conn, "SRC-OPINION-B2S11-02", "reject", "alice", "不采纳")
+    assert r["after"] == "rejected"
+    r = kr.decide_review(conn, "SRC-OPINION-B2S11-02", "need_evidence", "alice", "重新补证")
+    assert r["before"] == "rejected" and r["after"] == "needs_evidence"
