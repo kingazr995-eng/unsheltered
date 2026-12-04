@@ -1,0 +1,203 @@
+# UNSHELTERED 总体架构 v2 · 迁移与实施路线图
+
+> 阶段：G1｜设计冻结　基线：`cea8be6`
+> 本文定义数据库迁移策略、A–E 批次、依赖关系、验收条件与回滚策略。
+> **本轮不执行迁移**；所有迁移脚本在后续批次编写、评审后由迁移角色执行。
+
+---
+
+## 1. 迁移原则（沿用现有体系）
+
+1. **forward-only**：迁移文件一经登记不得修改（现有校验和机制）；
+2. **一个文件一个事务**：SQL + `schema_migrations` 记录原子提交；
+3. **回滚工件**：每个迁移配 `maintenance/rollback/NNN_rollback_*.sql`，手工执行、不删迁移记录；
+4. **不重建表**：只加表/加列/改 CHECK/加索引；不 DROP 现有列；
+5. **双写兼容**：`chunks.kind` 与 `obj_type` 并存，切换后 `kind` 只读兼容；
+6. **每批验证**：结构、约束、行数、指纹、回滚脚本空跑；
+7. **数据迁移与结构迁移分离**：数据回填用独立脚本（可重入、分批、可暂停）；
+8. **禁止**：修改 C1-2A 冻结证据；在未授权时操作持久库。
+
+---
+
+## 2. 迁移批次与内容
+
+### 020_source_structure（A 批）
+
+**目的**：资料/原始文件/解析运行/结构对象/复核项。
+
+新增表：
+- `source_external_ids`
+- `source_files`
+- `parsing_runs`
+- `review_items`
+
+修改表：
+- `sources`：加 `published_at`、`collected_at`
+- `documents`：加 `parsing_run_id`；替换 `parser` CHECK（+pymupdf/pdfplumber）；`status` CHECK +needs_review
+- `chunks`：加 `obj_type`、`level`、`ranges`、`structure_status`、`table_data`
+- 索引：`source_external_ids(scheme,normalized_value)` UNIQUE、`source_files(sha256)` UNIQUE、
+  `documents(parsing_run_id)` UNIQUE、`documents(source_id,is_current)` 部分唯一、
+  `review_items(stable_id)` UNIQUE、`review_items(status,created_at)`
+
+验证：
+- 结构：`\d+` 五张表列齐全；CHECK 生效；
+- 约束空跑：插入重复 sha256/review stable_id 必须失败；
+- 行数：现有 0 业务行不受影响；指纹变化记录为新基线；
+- 回滚：`maintenance/rollback/020_rollback_source_structure.sql`（DROP 新表/新列，恢复旧 CHECK）。
+
+### 021_knowledge（B 批）
+
+修改：
+- `knowledge_units`：加 `chunk_id`、`document_id`、`stale`、`stale_reason`、`merged_into`、`version`
+- `knowledge_evidence`：加 `role` 可选（stance 已够；若需要 context 扩展）
+- 索引：`knowledge_units(chunk_id)`、`knowledge_units(source_id, review_state)`
+- 约束：`merged_into` 自引用 FK；`stale` 默认 false
+
+验证：证据链插入/删除约束、stale 标记流程；回滚 021。
+
+### 022_retrieval（B 批）
+
+修改：
+- `chunks.embedding vector(1024)`（维度由决策 #7 待验证后定稿；迁移前必须确认）
+- HNSW 索引：`chunks_embedding_hnsw`、`knowledge_units_embedding_hnsw`
+- 说明：不安装 pg_trgm/zhparser；词法走 LIKE
+
+验证：索引创建耗时、查询计划、无 embedding 时查询降级；回滚 022（DROP INDEX/COLUMN）。
+
+### 023_task_model（A/C 批，schema 先行）
+
+新增：
+- `task_runs`
+- `task_profiles`
+
+修改：
+- `model_calls`：加 `task_id`、`budget_reservation_id`
+- `extraction_runs`：加 `task_id`
+
+验证：幂等键唯一、状态 CHECK、预算外键；回滚 023。
+
+### 024_governance（E 批）
+
+- 审计动作字典（代码内常量 + 文档）；
+- 备份 manifest 表（可选）或仅文件清单；
+- 角色/GRANT 用**手工 runbook**（`ops/migrate_roles`），不放进自动迁移（避免权限锁死）；
+- 验证：app 角色可 CRUD 业务表、不可 DDL；migrator 可 DDL；回滚 runbook（REVOKE）。
+
+---
+
+## 3. A–E 批次
+
+### A：统一数据底座（020 + 023 schema）
+
+| 项 | 内容 |
+|---|---|
+| 交付 | 迁移 020/023；ingest 服务（source/file/external ids）；parse 服务（run/persist）；chunks 新字段入库；review_items 持久化；CLI 扩展（ingest/parse） |
+| 依赖 | 无（首个批次） |
+| 验收 | 场景 1、2 端到端；P1 解析产物可入库（parser check 扩展后）；418 既有测试不退化；020/023 回滚可用 |
+| 回滚 | 020/023 rollback + 恢复 dump |
+| 风险 | parser CHECK 替换影响历史（当前 0 行，低风险） |
+
+### B：检索与知识引擎（021 + 022）
+
+| 项 | 内容 |
+|---|---|
+| 交付 | knowledge 服务（units/evidence/relations/stale）；retrieval 服务（vector+LIKE+RRF）；索引任务；review 状态联动知识审核 |
+| 依赖 | A（chunks 入库 + embedding 列） |
+| 并行 | B 的 knowledge 部分可与 A 后期并行开发（契约先行）；embedding 待决策 #7 验证 |
+| 验收 | 场景 3、4；证据链可回溯；知识审核状态流转；检索返回原文定位 |
+| 回滚 | 021/022 rollback；重跑索引任务 |
+
+### C：AI 研究与生产引擎（023 数据 + 服务）
+
+| 项 | 内容 |
+|---|---|
+| 交付 | task_profiles seed；prompt 版本管理（CLI/迁移 seed）；extract 服务（units+evidence）；research 服务（问题→报告）；预算联动；egress guard |
+| 依赖 | A（task schema）、B（检索/知识） |
+| 验收 | 场景 5；模型调用有 task_id/预算/成本；AI 推断隔离；报告含定位 |
+| 回滚 | 服务回退 + 023 rollback（数据保留） |
+
+### D：交互与任务系统（worker + API/Web）
+
+| 项 | 内容 |
+|---|---|
+| 交付 | worker（DB 队列）；FastAPI `/api/v1`；轻量 Web（导入/列表/解析状态/复核/检索/知识/研究/成本/健康）；鉴权与角色 |
+| 依赖 | A+B+C |
+| 并行 | 前端可用 Mock API 依契约先行；worker 可与 C 并行 |
+| 验收 | 场景全部可在 UI 完成；Web 不直连 DB；review 操作写审计 |
+| 回滚 | 停 API/worker，DB 无 schema 变更（D 不新增迁移，除 024 可选） |
+
+### E：系统集成与验收（024 + 运维）
+
+| 项 | 内容 |
+|---|---|
+| 交付 | 角色/GRANT；备份+blob manifest+一致性+恢复演练；监控/健康；成本报表；端到端故障演练 |
+| 依赖 | A–D |
+| 验收 | 场景 6；恢复演练成功；app 角色最小权限；成本报表与预算一致 |
+| 回滚 | runbook 回退角色；恢复 dump + blob manifest |
+
+### 批次依赖图
+
+```
+A ──→ B ──→ C ──→ D ──→ E
+│        │
+└──→（A 后期可并行 B 的 knowledge 契约开发）
+                C 与 D 的 worker/前端可并行（契约先行）
+```
+
+---
+
+## 4. 数据兼容与迁移顺序
+
+1. 020 先建新表/新列（不要求回填）；旧代码继续用旧字段（双写期开始）。
+2. A 批代码上线后，新解析写新字段；旧数据为空不影响。
+3. 021/022 在 A 稳定后应用；embedding 列允许 NULL。
+4. 023 schema 若在 A 批应用，则 C 批无需再迁移。
+5. 024 最后，且角色 runbook 需在维护窗口执行。
+
+**不变量**：任何批次不得 DROP 现有列/表；不得修改已登记迁移文件；回滚只撤销本批新增对象。
+
+---
+
+## 5. 回滚策略
+
+| 批次 | 回滚动作 | 数据影响 |
+|---|---|---|
+| A | 020/023 rollback（DROP 新表/新列/恢复 CHECK）+ dump 恢复 | 新数据丢失（可重建） |
+| B | 021/022 rollback；保留原表数据 | 知识/索引丢失 |
+| C | 停服务；023 若已应用可保留 | 任务记录保留 |
+| D | 停 API/worker；无 schema 依赖 | 无 |
+| E | 角色 REVOKE；恢复演练快照 | 无业务数据影响 |
+
+---
+
+## 6. 端到端验收场景与批次映射
+
+| 场景 | 批次 | 验收要点 |
+|---|---|---|
+| 1 资料入库 | A | 书/论文/新闻/报告/表格/视频 各 1 条；去重生效；原始文件哈希可验；解析任务入队 |
+| 2 结构化与追溯 | A | 章节/段落/表格入库；ranges 可回溯；解析版本记录；review 入口；能回到原始文件 |
+| 3 跨资料检索 | B | 混合检索返回多类型结果；来源/定位；过滤 |
+| 4 知识抽取 | B/C | units+evidence；原文与 AI 隔离；冲突标记（disputed） |
+| 5 研究报告 | C | 问题拆解→检索→比较→证据不足→带定位报告 |
+| 6 故障恢复 | E | 解析失败/模型失败/中断/重启：不重复写入、不丢原始、可恢复、可追溯、备份可恢复 |
+
+---
+
+## 7. 每批验收通用条件
+
+1. 迁移结构/约束/回滚空跑通过；
+2. 既有 418 测试不退化，新增测试覆盖本批契约；
+3. 数据库指纹变化记录在案（预期变化，不是意外）；
+4. 数据完整性不变量（数据模型 §8）成立；
+5. 真实样本只使用已授权材料（A1/N1 不在内）；
+6. 文档与实现同步更新（契约变更必须改 03 文档）。
+
+---
+
+## 8. 已知限制（冻结时随附，不阻塞批次）
+
+1. 中文全文检索受扩展限制（LIKE+向量替代）；
+2. embedding 模型/维度待验证（022 前必须定稿）；
+3. A1/N1 真实材料仍阻断；
+4. Docling 仍隔离（模型来源不可验证）；
+5. Docker 未验证（若部署方式变化需单列批次）。
