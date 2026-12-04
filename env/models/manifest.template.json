@@ -1,27 +1,40 @@
 {
   "schema": "unsheltered-model-manifest/v1",
-  "note": "每个模型文件必须有原始仓库、revision commit、文件名、大小、SHA-256、许可；缺一项即视为不可用。",
+  "note": "每个模型文件必须有原始仓库、40 位 revision commit、文件名、大小、SHA-256、许可原文；缺一项即不可用。main/可变标签不得作为最终固定。",
+  "manifest_sha256": "<本清单文件自身的 SHA-256，生成后回填>",
+  "download_tool": {
+    "name": "docling-tools",
+    "version": "<版本>"
+  },
   "models": [
     {
       "purpose": "layout",
       "repo_id": "docling-project/docling-layout-heron",
       "revision_requested": "main",
-      "revision_commit": "<下载时解析到的 commit SHA>",
-      "license": "<从官方模型卡抄录>",
+      "revision_commit": "<40 位 commit SHA>",
+      "license_text": "<官方模型卡许可原文>",
       "source": "official-huggingface",
       "files": [
-        {"name": "<filename>", "size": 0, "sha256": "<64 hex>"}
+        {
+          "name": "<filename>",
+          "size": 0,
+          "sha256": "<64 hex>"
+        }
       ]
     },
     {
       "purpose": "table_structure",
       "repo_id": "docling-project/docling-models",
       "revision_requested": "v2.3.0",
-      "revision_commit": "<v2.3.0 对应 commit SHA>",
-      "license": "<从官方模型卡抄录>",
+      "revision_commit": "<v2.3.0 对应 40 位 commit SHA>",
+      "license_text": "<官方模型卡许可原文>",
       "source": "official-huggingface",
       "files": [
-        {"name": "<filename>", "size": 0, "sha256": "<64 hex>"}
+        {
+          "name": "<filename>",
+          "size": 0,
+          "sha256": "<64 hex>"
+        }
       ]
     }
   ]
