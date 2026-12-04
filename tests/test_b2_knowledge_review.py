@@ -1,6 +1,9 @@
 """G2-B-B2-7：知识人工复核工作流测试（临时数据库）。"""
 from __future__ import annotations
 
+import json
+import uuid
+
 import pytest
 
 from unsheltered.services import knowledge_brief as kb
@@ -208,3 +211,75 @@ def test_audit_failure_rolls_back_state_and_audit(conn):
         where action='knowledge.review.decide' and entity_id=%s""", (unit_id,)).fetchone()[0] == before_audit
     assert conn.execute("select count(*) from knowledge_evidence where knowledge_unit_id=%s",
                         (unit_id,)).fetchone()[0] == before_evidence
+
+
+
+def _current_evidence_ids(conn, code):
+    return [str(r[0]) for r in conn.execute(
+        """select e.id from knowledge_evidence e join knowledge_units u
+           on u.id=e.knowledge_unit_id where u.code=%s order by e.id""", (code,)).fetchall()]
+
+
+def test_empty_history_snapshot_is_none_or_added(conn):
+    _seed(conn)
+    # 历史存在但快照为空；当前仍为空 → none
+    kr.decide_review(conn, "EDGE-NOEV", "need_evidence", "alice", "先补证")
+    r = kr.decide_review(conn, "EDGE-NOEV", "confirm", "alice", "解释无新增证据")
+    assert r["evidence_change_kind"] == "none"
+    assert r["previous_evidence_ids"] == [] and r["evidence_ids"] == []
+
+    # 历史存在且快照为空；当前新增 evidence → added
+    kr.decide_review(conn, "EDGE-NOEV", "need_evidence", "alice", "再次补证")
+    unit_id = conn.execute("select id from knowledge_units where code=%s",
+                           ("EDGE-NOEV",)).fetchone()[0]
+    row = conn.execute("select id,body,locator from chunks order by id limit 1").fetchone()
+    conn.execute("""insert into knowledge_evidence
+        (knowledge_unit_id,chunk_id,stance,locator,quote)
+        values (%s,%s,'context',%s,%s)""", (unit_id, row[0], row[2], row[1][:60]))
+    r = kr.decide_review(conn, "EDGE-NOEV", "confirm", "alice", "新增证据")
+    assert r["evidence_change_kind"] == "added"
+    assert len(r["evidence_ids"]) == 1 and r["previous_evidence_ids"] == []
+    assert r["evidence_added"] == r["evidence_ids"]
+
+
+def test_history_with_missing_evidence_rejected(conn):
+    _seed(conn)
+    kr.decide_review(conn, "SRC-FACT-B2S9-01", "need_evidence", "alice", "补证")
+    unit_id = conn.execute("select id from knowledge_units where code=%s",
+                           ("SRC-FACT-B2S9-01",)).fetchone()[0]
+    current = _current_evidence_ids(conn, "SRC-FACT-B2S9-01")
+    # 伪造一条更新的历史快照 {A, B}，当前集合 {B, C, D}：同时缺失 A/新增 C,D
+    fake = [str(uuid.uuid4()), current[0]]
+    conn.execute("""insert into audit_log (at,actor,action,entity,entity_id,detail)
+        values (now()+interval '1 second','alice','knowledge.review.decide',
+                'knowledge_units',%s,%s)""",
+        (unit_id, json.dumps({"code": "SRC-FACT-B2S9-01", "decision": "need_evidence",
+                              "evidence_ids": fake})))
+    before_state = conn.execute("select review_state from knowledge_units where id=%s",
+                                (unit_id,)).fetchone()[0]
+    before_count = conn.execute("""select count(*) from audit_log
+        where action='knowledge.review.decide' and entity_id=%s""", (unit_id,)).fetchone()[0]
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "SRC-FACT-B2S9-01", "confirm", "alice", "不允许缺证据")
+    assert conn.execute("select review_state from knowledge_units where id=%s",
+                        (unit_id,)).fetchone()[0] == before_state
+    assert conn.execute("""select count(*) from audit_log
+        where action='knowledge.review.decide' and entity_id=%s""", (unit_id,)).fetchone()[0] == before_count
+
+
+def test_history_strict_superset_added(conn):
+    _seed(conn)
+    kr.decide_review(conn, "SRC-FACT-B2S9-01", "need_evidence", "alice", "补证")
+    unit_id = conn.execute("select id from knowledge_units where code=%s",
+                           ("SRC-FACT-B2S9-01",)).fetchone()[0]
+    current = _current_evidence_ids(conn, "SRC-FACT-B2S9-01")
+    fake_previous = current[:2]
+    conn.execute("""insert into audit_log (at,actor,action,entity,entity_id,detail)
+        values (now()+interval '1 second','alice','knowledge.review.decide',
+                'knowledge_units',%s,%s)""",
+        (unit_id, json.dumps({"code": "SRC-FACT-B2S9-01", "decision": "need_evidence",
+                              "evidence_ids": fake_previous})))
+    r = kr.decide_review(conn, "SRC-FACT-B2S9-01", "confirm", "alice", "严格超集")
+    assert r["evidence_change_kind"] == "added"
+    assert r["previous_evidence_ids"] == sorted(fake_previous)
+    assert set(r["evidence_added"]) == set(current) - set(fake_previous)

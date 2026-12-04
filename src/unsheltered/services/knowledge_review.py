@@ -140,25 +140,29 @@ def decide_review(conn, code: str, decision: str, reviewer: str,
                WHERE entity='knowledge_units' AND entity_id=%s
                  AND action='knowledge.review.decide'
                ORDER BY at DESC, id DESC LIMIT 1""", (unit_id,)).fetchone()
+        has_previous = previous is not None
         previous_ids = []
-        if previous and isinstance(previous[0], dict):
+        if has_previous and isinstance(previous[0], dict):
             snapshot = previous[0].get("evidence_ids")
             if isinstance(snapshot, list):
                 previous_ids = sorted(str(x) for x in snapshot)
 
         current_set, previous_set = set(evidence_ids), set(previous_ids)
-        if not previous_ids:
+        if not has_previous:
+            # 没有上一条 review 决策记录：首次快照
             change_kind = "initial"
             evidence_added = []
         elif current_set == previous_set:
+            # 包括“历史 evidence_ids=[] 且当前仍为空”
             change_kind = "none"
             evidence_added = []
-        elif current_set - previous_set:
+        elif previous_set.issubset(current_set):
+            # 严格超集；空历史快照 + 当前新增也走这里
             change_kind = "added"
             evidence_added = sorted(current_set - previous_set)
         else:
-            # evidence 不可删除；出现“只有减少”说明数据异常，必须中止，不伪造 none。
-            raise ReviewError("evidence 集合出现缺失，无法生成合法变更审计")
+            # 只要出现任何历史 evidence 缺失（包括同时新增+缺失），必须中止。
+            raise ReviewError("evidence 集合出现历史缺失，无法生成合法变更审计")
 
         updated = conn.execute(
             """UPDATE knowledge_units
