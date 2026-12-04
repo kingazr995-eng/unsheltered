@@ -382,6 +382,8 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
     ev_map = _pack_evidence(pack)
     review_doc = _read_json(os.path.join(base, "evidence_review.json")) or {}
     evidence_reviews = review_doc.get("reviews") if isinstance(review_doc.get("reviews"), dict) else {}
+    fidelity_doc = _read_json(os.path.join(base, "evidence_fidelity.json")) or {}
+    fidelity_by_id = {r.get("evidence_id"): r for r in fidelity_doc.get("records", [])}
     verified = [f for f in findings if f.get("finding_type") == "verified_fact" and f.get("status") == "confirmed"]
     leads = [f for f in findings if f.get("finding_type") == "evidence_lead"]
     inferences = [f for f in findings if f.get("finding_type") == "inference"]
@@ -403,6 +405,9 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
             "evidence_review": evidence_reviews.get(str(ev.get("evidence_id")), {
                 "human_status": "pending_review", "reviewer": None, "reason": "",
             }),
+            "fidelity": fidelity_by_id.get(str(ev.get("evidence_id")), {
+                "fidelity_status": "unknown", "issues": [],
+            }),
         })
     brief = {
         "version": 1,
@@ -419,6 +424,7 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
         "hypotheses": hypotheses,
         "citations": citations,
         "evidence_reviews": evidence_reviews,
+        "evidence_fidelity": fidelity_doc.get("summary", {}),
         "warnings": pack.get("warnings", []),
     }
     _write_json(os.path.join(base, "research_brief.json"), brief)
@@ -469,7 +475,10 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
     for f in leads:
         refs = " ".join(_cite(ev_map[eid]) for eid in f.get("supporting_evidence_ids", [])
                         if eid in ev_map)
-        lines.append("- %s %s" % (f.get("statement"), refs))
+        fids = [fidelity_by_id.get(str(eid), {}).get("fidelity_status", "unknown")
+                for eid in f.get("supporting_evidence_ids", [])]
+        lines.append("- %s %s [fidelity=%s]" % (
+            f.get("statement"), refs, ",".join(fids) if fids else "unknown"))
     lines += ["", "### Evidence 审核状态", ""]
     if evidence_reviews:
         for eid, review in evidence_reviews.items():
@@ -478,6 +487,19 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
                 review.get("reviewer"), review.get("reason") or ""))
     else:
         lines.append("- 未建立 Evidence 审核 overlay；所有候选按待复核处理。")
+    lines += ["", "### Evidence 引用忠实性", ""]
+    fs = fidelity_doc.get("summary", {}) if fidelity_doc else {}
+    if fs:
+        lines.append("- total=%s · direct=%s · derived=%s · unsupported=%s · unavailable=%s · reprint=%s" % (
+            fs.get("total"), fs.get("direct"), fs.get("derived"),
+            fs.get("unsupported"), fs.get("unavailable"), fs.get("source_reprint")))
+        for r in fidelity_doc.get("records", []):
+            if r.get("fidelity_status") != "direct":
+                lines.append("- evidence=%s · %s · issues=%s · derived=%s" % (
+                    r.get("evidence_id"), r.get("fidelity_status"),
+                    r.get("issues"), r.get("derived_values")))
+    else:
+        lines.append("- 未建立引用忠实性审计；不能把 Evidence 数字当作已核验。")
     lines += ["", "## 9. 研究推断", ""]
     if inferences:
         for f in inferences:

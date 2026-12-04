@@ -69,6 +69,8 @@ def test_evidence_review_requires_reviewer_and_preserves_pending(conn, tmp_path)
                                   reason="需要补证")
     assert updated["human_status"] == "needs_revision"
     assert updated["reviewer"] == "test-reviewer"
+    assert updated["history"][0]["before"] == "pending_review"
+    assert updated["history"][0]["after"] == "needs_revision"
     # 再次 ensure 不覆盖人工状态
     ensure_evidence_review(str(tmp_path), "RES-C03-REVIEW")
     doc = json.load(open(os.path.join(str(tmp_path), "RES-C03-REVIEW", "evidence_review.json"),

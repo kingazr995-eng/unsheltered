@@ -26,6 +26,7 @@ from .research_workflow import (
     build_comparison,
     ensure_findings,
 )
+from .evidence_fidelity import build_fidelity
 
 EVIDENCE_REVIEW_STATUSES = {"pending_review", "accepted", "rejected", "needs_revision"}
 
@@ -102,6 +103,8 @@ def ensure_evidence_review(out_root: str, research_id: str) -> Dict[str, Any]:
     pack = _read_json(os.path.join(base, "research_pack.json"))
     if not pack:
         raise ValueError("research_pack.json 不存在：请先生成 Research Pack")
+    fidelity = _read_json(os.path.join(base, "evidence_fidelity.json")) or {}
+    fidelity_by_id = {r.get("evidence_id"): r for r in fidelity.get("records", [])}
     path = os.path.join(base, "evidence_review.json")
     doc = _read_json(path) or {"research_id": research_id, "reviews": {}}
     reviews = doc.setdefault("reviews", {})
@@ -118,6 +121,9 @@ def ensure_evidence_review(out_root: str, research_id: str) -> Dict[str, Any]:
                 "reason": "",
                 "updated_at": _now(),
                 "stale": False,
+                "fidelity_status": (fidelity_by_id.get(eid) or {}).get("fidelity_status", "unknown"),
+                "fidelity_issues": (fidelity_by_id.get(eid) or {}).get("issues", []),
+                "history": [],
             }
         else:
             reviews[eid]["stale"] = eid not in pack_ids
@@ -138,7 +144,13 @@ def set_evidence_review(out_root: str, research_id: str, *, evidence_id: str,
     doc = ensure_evidence_review(out_root, research_id)
     if evidence_id not in doc["reviews"]:
         raise ValueError("evidence_id 不在当前 Research Pack：%s" % evidence_id)
-    doc["reviews"][evidence_id].update({
+    review = doc["reviews"][evidence_id]
+    before = review.get("human_status")
+    review.setdefault("history", []).append({
+        "at": _now(), "before": before, "after": status,
+        "reviewer": reviewer, "reason": reason,
+    })
+    review.update({
         "human_status": status,
         "reviewer": reviewer,
         "reason": reason,
@@ -244,6 +256,7 @@ def run_research_task(conn, *, out_root: str, research_id: str,
     if pack.get("status") != "ok":
         return {"status": "blocked", "stage": "pack", "result": pack,
                 "research_id": research_id}
+    fidelity = build_fidelity(conn, out_root=out_root, research_id=research_id)
     comparison = build_comparison(conn, out_root=out_root, research_id=research_id)
     findings = ensure_findings(conn, out_root=out_root, research_id=research_id)
     task_findings = add_task_findings(out_root, research_id)
@@ -256,6 +269,7 @@ def run_research_task(conn, *, out_root: str, research_id: str,
         "test_data": False,
         "workspace": workspace,
         "pack": pack,
+        "fidelity": fidelity["summary"],
         "comparison": comparison,
         "findings": findings,
         "task_findings": task_findings,
@@ -322,6 +336,7 @@ def task_summary(out_root: str, research_id: str) -> Dict[str, Any]:
         "comparison_count": len(comparison.get("candidates", [])),
         "findings_count": len(findings.get("findings", [])),
         "review_statuses": _review_counts(review),
+        "fidelity": (_read_json(os.path.join(base, "evidence_fidelity.json")) or {}).get("summary", {}),
         "brief_summary": brief.get("summary"),
         "files": sorted(os.listdir(base)),
     }
