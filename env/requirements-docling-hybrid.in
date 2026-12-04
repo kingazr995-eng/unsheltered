@@ -1,0 +1,2 @@
+docling-slim[format-pdf]==2.156.0
+docling-ibm-models>=4.0.2,<5
