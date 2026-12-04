@@ -239,6 +239,26 @@ def cmd_knowledge_get(args) -> int:
     return 0
 
 
+def cmd_knowledge_brief(args) -> int:
+    from .services.knowledge_brief import build_knowledge_brief, render_text
+
+    settings, conn = _g2a_conn()
+    try:
+        result = build_knowledge_brief(conn, code=args.code, kind=args.kind,
+                                       query=args.query, limit=args.limit)
+    finally:
+        conn.close()
+    if args.format == "text":
+        print(render_text(result))
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    if result["status"] == "invalid_query":
+        return 2
+    if result["status"] == "evidence_unavailable":
+        return 3
+    return 0
+
+
 def cmd_g2a_verify_blobs(args) -> int:
     from .services.blob_audit import verify_all
 
@@ -426,6 +446,14 @@ def main(argv=None) -> int:
     kget = sub.add_parser("knowledge-get", help="G2-B：按 code 获取知识及全部证据链")
     kget.add_argument("--code", required=True)
     kget.set_defaults(func=cmd_knowledge_get)
+
+    kbrief = sub.add_parser("knowledge-brief", help="G2-B：只读知识证据简报")
+    kbrief.add_argument("--code")
+    kbrief.add_argument("--kind", choices=["concept", "theory", "fact", "case", "opinion", "method"])
+    kbrief.add_argument("--query")
+    kbrief.add_argument("--limit", type=int, default=20)
+    kbrief.add_argument("--format", choices=["json", "text"], default="json")
+    kbrief.set_defaults(func=cmd_knowledge_brief)
 
     verify = sub.add_parser("verify-blobs", help="G2-A：巡检已登记 Blob 的完整性")
     verify.add_argument("--storage")
