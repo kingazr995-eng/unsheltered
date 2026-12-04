@@ -1,0 +1,29 @@
+{
+  "schema": "c1-2a-b5-r3-s1-font-license/v1",
+  "conclusion": "LICENSE_CLEAR_NO_FONT_SOFTWARE_DISTRIBUTED",
+  "method": "生成 scratch PDF 并检查字节结构 + 官方文档核对",
+  "findings": {
+    "pymupdf_cjk_fontname": "china-s",
+    "resolved_font": "Droid Sans Fallback Regular（PyMuPDF 官方文档：CJK fontnames 总是创建该 universal 字体，支持中日韩+拉丁+希腊）",
+    "pdf_font_dict": "/Type0 /BaseFont/Heiti /Encoding/UniGB-UTF16-H + CIDFontType0 (Adobe-GB1, Supplement 5)",
+    "embedded_font_files_in_output": 0,
+    "evidence": "生成的 PDF 中 /FontFile 出现次数为 0；PDF 仅引用预定义 CMap 与标准 CJK 字体名，不携带字体程序",
+    "text_extraction_verified": {"pymupdf": true, "pdfplumber": true, "markers_found": true}
+  },
+  "license_reasoning": [
+    "S1 PDF 不嵌入任何字体文件，因此不构成字体软件的再分发",
+    "引用的 UniGB-UTF16-H 为 PDF 标准预定义 CMap（Adobe-GB1），仅以名称引用，未复制其数据",
+    "PyMuPDF 本身为 AGPL-3.0 或商业双许可；本机使用其生成自造样本属于本地工具使用，样本本身不含 PyMuPDF 代码",
+    "Droid Sans Fallback 为 Android 平台字体（Apache-2.0/AOSP）；因未嵌入，仅作为本机渲染回退使用，不随样本分发"
+  ],
+  "constraints_honored": {
+    "downloaded_new_font": false,
+    "installed_new_dependency": false,
+    "modified_locks": false,
+    "modified_parse_env": false
+  },
+  "residual_risks": [
+    "若未来改用 subset 嵌入或换字体生成正式样本，必须重新做许可核查",
+    "样本在缺少 Heiti/Droid 的查看器上会显示替代字形，但不影响文本提取测试"
+  ]
+}

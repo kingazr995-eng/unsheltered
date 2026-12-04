@@ -1,0 +1,73 @@
+{
+  "schema": "c1-2a-b5-r3-s1-gt/v1",
+  "sample": "S1",
+  "purpose": "中文复杂排版合成样本的独立真值（自造内容，无版权正文）",
+  "page_count": 6,
+  "capabilities": {
+    "C1_cjk_offsets": {
+      "page": 1,
+      "markers": ["S1-CJK-001", "S1-CJK-002", "S1-CJK-003"],
+      "assertions": [
+        "三个标记均出现在第 1 页提取文本中",
+        "每个 chunk 的 text 能在所在页规范化文本中定位，且 page_text[char_start:char_end] == text",
+        "全文中无 U+FFFD 替换字符"
+      ]
+    },
+    "C2_column_order": {
+      "page": 2,
+      "left": ["S1-COL-L1", "S1-COL-L2", "S1-COL-L3", "S1-COL-L4"],
+      "right": ["S1-COL-R1", "S1-COL-R2", "S1-COL-R3", "S1-COL-R4"],
+      "assertions": [
+        "左栏与右栏全部标记都出现",
+        "提取顺序必须满足：全部左栏标记的下标 < 全部右栏标记的下标（按栏阅读）",
+        "记录实际出现的标记顺序，用于比较两个解析器"
+      ]
+    },
+    "C3_table_body": {
+      "page": 3,
+      "body": ["S1-BODY-A", "S1-BODY-B"],
+      "table_cells": [["S1-TBL-11", "S1-TBL-12"], ["S1-TBL-21", "S1-TBL-22"]],
+      "assertions": [
+        "两个正文标记都出现",
+        "至少一条表格记录（find_tables/extract_tables）的 cells 与 GT 完全一致",
+        "四个表格标记在提取文本中各自只出现一次（不重复）"
+      ]
+    },
+    "C4_header_footer_note": {
+      "page": 1,
+      "header": "S1-HEADER-001",
+      "footer_pattern": "Page N",
+      "footnote": "S1-NOTE-001",
+      "assertions": [
+        "页眉在 6 页中每页都出现",
+        "页脚 'Page N' 出现在解析器原始文本中",
+        "分块结果中不得含以 'Page ' 开头的 chunk（现有分块规则会丢弃页脚）",
+        "脚注标记出现在分块结果中"
+      ]
+    },
+    "C5_cross_page": {
+      "pages": [4, 5],
+      "part1": "S1-XPAGE-001",
+      "part2": "S1-XPAGE-002",
+      "assertions": [
+        "含 part1 的 chunk 的 page_start == 4",
+        "含 part2 的 chunk 的 page_start == 5",
+        "part1 在文本顺序中先于 part2",
+        "记录现状：当前分块按页切分，不做跨页合并（如出现合并则为异常）"
+      ]
+    },
+    "C6_heading_levels": {
+      "page": 6,
+      "chapter": "Chapter 3 S1 Hierarchy",
+      "section": "Section 3.1 S1-SUB",
+      "subsection": "Subsection 3.1.1 S1-SUBSUB",
+      "paragraph": "S1-H-P",
+      "assertions": [
+        "存在 kind=chapter 且 heading 含 'Chapter 3' 的 chunk",
+        "存在 kind=section 且 heading 含 'Section 3.1' 的 chunk",
+        "记录现状：分块规则 v1 不识别 Subsection（应落入 paragraph），作为能力缺口报告"
+      ]
+    }
+  },
+  "isolation_note": "S1 结论仅代表合成中文排版；不代表 A1/N1/P1，也不代表中文年鉴解析能力已验证。"
+}

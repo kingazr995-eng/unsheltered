@@ -1,0 +1,944 @@
+{
+  "gt_sha256": "14163e434afc6aebd73a14831c6625dca34c33406328859ed4456c620cbf2e4c",
+  "input_sha256": "06817f62a5cb246f9a88f84f6bb2d3a3365e12f4c23d39bcfcb2f92808d443fe",
+  "parsers": {
+    "pdfplumber": {
+      "capabilities": {
+        "C1_cjk_offsets": {
+          "detail": {
+            "chunk_slice_bad": [
+              {
+                "actual": "S1-HEADER-001\nS1-CJK-001 中文字符偏移测试第一行，含标点",
+                "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                "ordinal": 0
+              },
+              {
+                "actual": "S1-HEADER-001\nS1-COL-CAPTION 双栏阅读顺序测试\nS1",
+                "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                "ordinal": 1
+              },
+              {
+                "actual": "S1-HEADER-001\nS1-BODY-A 表前段落，用于验证正文与表格的边",
+                "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                "ordinal": 2
+              },
+              {
+                "actual": "S1-HEADER-001\nS1-XPAGE-001 跨页段落前半部分：本段在第",
+                "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                "ordinal": 3
+              },
+              {
+                "actual": "S1-HEADER-001\nS1-XPAGE-002 跨页段落后半部分：本段承接",
+                "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                "ordinal": 4
+              }
+            ],
+            "chunk_slice_ok": 2,
+            "missing_markers": [],
+            "replacement_chars": 0,
+            "verdict": "FAIL"
+          },
+          "per_run": [
+            "FAIL",
+            "FAIL",
+            "FAIL"
+          ],
+          "verdict": "FAIL"
+        },
+        "C2_column_order": {
+          "detail": {
+            "left_before_right": false,
+            "missing_markers": [],
+            "observed_order": [
+              "S1-COL-L1",
+              "S1-COL-R1",
+              "S1-COL-L2",
+              "S1-COL-R2",
+              "S1-COL-L3",
+              "S1-COL-R3",
+              "S1-COL-L4",
+              "S1-COL-R4"
+            ],
+            "verdict": "PARTIAL"
+          },
+          "per_run": [
+            "PARTIAL",
+            "PARTIAL",
+            "PARTIAL"
+          ],
+          "verdict": "PARTIAL"
+        },
+        "C3_table_body": {
+          "detail": {
+            "duplicate_cells": [],
+            "missing_body": [],
+            "table_apis": [
+              "extract_tables",
+              "find_tables"
+            ],
+            "table_matches": 2,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C4_header_footer_note": {
+          "detail": {
+            "footer_chunks": [],
+            "footer_in_raw_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "footnote_chunk_ordinals": [
+              0
+            ],
+            "header_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C5_cross_page": {
+          "detail": {
+            "merged_chunks": 0,
+            "order_ok": true,
+            "part1_page": 4,
+            "part2_page": 5,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C6_heading_levels": {
+          "detail": {
+            "chapter_chunks": 1,
+            "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+            "paragraph_found": true,
+            "section_chunks": 1,
+            "subsection_as_own_level": false,
+            "subsection_found": true,
+            "subsection_kind": "section",
+            "verdict": "PARTIAL"
+          },
+          "per_run": [
+            "PARTIAL",
+            "PARTIAL",
+            "PARTIAL"
+          ],
+          "verdict": "PARTIAL"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_slice_bad": [
+                {
+                  "actual": "S1-HEADER-001\nS1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "ordinal": 0
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-COL-CAPTION 双栏阅读顺序测试\nS1",
+                  "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                  "ordinal": 1
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "ordinal": 2
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "ordinal": 3
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "ordinal": 4
+                }
+              ],
+              "chunk_slice_ok": 2,
+              "missing_markers": [],
+              "replacement_chars": 0,
+              "verdict": "FAIL"
+            },
+            "C2_column_order": {
+              "left_before_right": false,
+              "missing_markers": [],
+              "observed_order": [
+                "S1-COL-L1",
+                "S1-COL-R1",
+                "S1-COL-L2",
+                "S1-COL-R2",
+                "S1-COL-L3",
+                "S1-COL-R3",
+                "S1-COL-L4",
+                "S1-COL-R4"
+              ],
+              "verdict": "PARTIAL"
+            },
+            "C3_table_body": {
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_apis": [
+                "extract_tables",
+                "find_tables"
+              ],
+              "table_matches": 2,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunk_ordinals": [
+                0
+              ],
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+              "paragraph_found": true,
+              "section_chunks": 1,
+              "subsection_as_own_level": false,
+              "subsection_found": true,
+              "subsection_kind": "section",
+              "verdict": "PARTIAL"
+            }
+          },
+          "chunk_sha256": "98a4591dd8d4034443be4c3ae22f86010832d6e5992d15319be479d532ee91f0",
+          "normalized_sha256": "9eaf2da9d3a692f08436e25cf02f614b31bb5025f1eab5cd680309d144746989",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_slice_bad": [
+                {
+                  "actual": "S1-HEADER-001\nS1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "ordinal": 0
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-COL-CAPTION 双栏阅读顺序测试\nS1",
+                  "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                  "ordinal": 1
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "ordinal": 2
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "ordinal": 3
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "ordinal": 4
+                }
+              ],
+              "chunk_slice_ok": 2,
+              "missing_markers": [],
+              "replacement_chars": 0,
+              "verdict": "FAIL"
+            },
+            "C2_column_order": {
+              "left_before_right": false,
+              "missing_markers": [],
+              "observed_order": [
+                "S1-COL-L1",
+                "S1-COL-R1",
+                "S1-COL-L2",
+                "S1-COL-R2",
+                "S1-COL-L3",
+                "S1-COL-R3",
+                "S1-COL-L4",
+                "S1-COL-R4"
+              ],
+              "verdict": "PARTIAL"
+            },
+            "C3_table_body": {
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_apis": [
+                "extract_tables",
+                "find_tables"
+              ],
+              "table_matches": 2,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunk_ordinals": [
+                0
+              ],
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+              "paragraph_found": true,
+              "section_chunks": 1,
+              "subsection_as_own_level": false,
+              "subsection_found": true,
+              "subsection_kind": "section",
+              "verdict": "PARTIAL"
+            }
+          },
+          "chunk_sha256": "98a4591dd8d4034443be4c3ae22f86010832d6e5992d15319be479d532ee91f0",
+          "normalized_sha256": "9eaf2da9d3a692f08436e25cf02f614b31bb5025f1eab5cd680309d144746989",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_slice_bad": [
+                {
+                  "actual": "S1-HEADER-001\nS1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "ordinal": 0
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-COL-CAPTION 双栏阅读顺序测试\nS1",
+                  "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                  "ordinal": 1
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "ordinal": 2
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "ordinal": 3
+                },
+                {
+                  "actual": "S1-HEADER-001\nS1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "ordinal": 4
+                }
+              ],
+              "chunk_slice_ok": 2,
+              "missing_markers": [],
+              "replacement_chars": 0,
+              "verdict": "FAIL"
+            },
+            "C2_column_order": {
+              "left_before_right": false,
+              "missing_markers": [],
+              "observed_order": [
+                "S1-COL-L1",
+                "S1-COL-R1",
+                "S1-COL-L2",
+                "S1-COL-R2",
+                "S1-COL-L3",
+                "S1-COL-R3",
+                "S1-COL-L4",
+                "S1-COL-R4"
+              ],
+              "verdict": "PARTIAL"
+            },
+            "C3_table_body": {
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_apis": [
+                "extract_tables",
+                "find_tables"
+              ],
+              "table_matches": 2,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunk_ordinals": [
+                0
+              ],
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+              "paragraph_found": true,
+              "section_chunks": 1,
+              "subsection_as_own_level": false,
+              "subsection_found": true,
+              "subsection_kind": "section",
+              "verdict": "PARTIAL"
+            }
+          },
+          "chunk_sha256": "98a4591dd8d4034443be4c3ae22f86010832d6e5992d15319be479d532ee91f0",
+          "normalized_sha256": "9eaf2da9d3a692f08436e25cf02f614b31bb5025f1eab5cd680309d144746989",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    },
+    "pymupdf": {
+      "capabilities": {
+        "C1_cjk_offsets": {
+          "detail": {
+            "chunk_slice_bad": [
+              {
+                "actual": "S1-HEADER-001\nPage 1\nS1-CJK-001 中文字符偏移测试",
+                "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                "ordinal": 0
+              },
+              {
+                "actual": "S1-HEADER-001\nPage 2\nS1-COL-CAPTION 双栏阅读",
+                "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                "ordinal": 1
+              },
+              {
+                "actual": "S1-HEADER-001\nPage 3\nS1-BODY-A 表前段落，用于验证",
+                "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                "ordinal": 2
+              },
+              {
+                "actual": "S1-HEADER-001\nPage 4\nS1-XPAGE-001 跨页段落前半",
+                "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                "ordinal": 3
+              },
+              {
+                "actual": "S1-HEADER-001\nPage 5\nS1-XPAGE-002 跨页段落后半",
+                "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                "ordinal": 4
+              }
+            ],
+            "chunk_slice_ok": 2,
+            "missing_markers": [],
+            "replacement_chars": 0,
+            "verdict": "FAIL"
+          },
+          "per_run": [
+            "FAIL",
+            "FAIL",
+            "FAIL"
+          ],
+          "verdict": "FAIL"
+        },
+        "C2_column_order": {
+          "detail": {
+            "left_before_right": true,
+            "missing_markers": [],
+            "observed_order": [
+              "S1-COL-L1",
+              "S1-COL-L2",
+              "S1-COL-L3",
+              "S1-COL-L4",
+              "S1-COL-R1",
+              "S1-COL-R2",
+              "S1-COL-R3",
+              "S1-COL-R4"
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C3_table_body": {
+          "detail": {
+            "duplicate_cells": [],
+            "missing_body": [],
+            "table_apis": [
+              "find_tables"
+            ],
+            "table_matches": 1,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C4_header_footer_note": {
+          "detail": {
+            "footer_chunks": [],
+            "footer_in_raw_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "footnote_chunk_ordinals": [
+              0
+            ],
+            "header_pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C5_cross_page": {
+          "detail": {
+            "merged_chunks": 0,
+            "order_ok": true,
+            "part1_page": 4,
+            "part2_page": 5,
+            "verdict": "PASS"
+          },
+          "per_run": [
+            "PASS",
+            "PASS",
+            "PASS"
+          ],
+          "verdict": "PASS"
+        },
+        "C6_heading_levels": {
+          "detail": {
+            "chapter_chunks": 1,
+            "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+            "paragraph_found": true,
+            "section_chunks": 1,
+            "subsection_as_own_level": false,
+            "subsection_found": true,
+            "subsection_kind": "section",
+            "verdict": "PARTIAL"
+          },
+          "per_run": [
+            "PARTIAL",
+            "PARTIAL",
+            "PARTIAL"
+          ],
+          "verdict": "PARTIAL"
+        }
+      },
+      "chunk_3of3": true,
+      "normalized_3of3": true,
+      "per_run": [
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_slice_bad": [
+                {
+                  "actual": "S1-HEADER-001\nPage 1\nS1-CJK-001 中文字符偏移测试",
+                  "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "ordinal": 0
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 2\nS1-COL-CAPTION 双栏阅读",
+                  "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                  "ordinal": 1
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 3\nS1-BODY-A 表前段落，用于验证",
+                  "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "ordinal": 2
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 4\nS1-XPAGE-001 跨页段落前半",
+                  "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "ordinal": 3
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 5\nS1-XPAGE-002 跨页段落后半",
+                  "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "ordinal": 4
+                }
+              ],
+              "chunk_slice_ok": 2,
+              "missing_markers": [],
+              "replacement_chars": 0,
+              "verdict": "FAIL"
+            },
+            "C2_column_order": {
+              "left_before_right": true,
+              "missing_markers": [],
+              "observed_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_apis": [
+                "find_tables"
+              ],
+              "table_matches": 1,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunk_ordinals": [
+                0
+              ],
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+              "paragraph_found": true,
+              "section_chunks": 1,
+              "subsection_as_own_level": false,
+              "subsection_found": true,
+              "subsection_kind": "section",
+              "verdict": "PARTIAL"
+            }
+          },
+          "chunk_sha256": "bb4ed933538e4b4290b2fa47c451374605faf01622f56ae8ebf87f7c83f1480a",
+          "normalized_sha256": "5c40b02cad36ed67efd88cd38d7eabe4b07760032af49e37dc4406eeff702872",
+          "run": "run1"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_slice_bad": [
+                {
+                  "actual": "S1-HEADER-001\nPage 1\nS1-CJK-001 中文字符偏移测试",
+                  "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "ordinal": 0
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 2\nS1-COL-CAPTION 双栏阅读",
+                  "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                  "ordinal": 1
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 3\nS1-BODY-A 表前段落，用于验证",
+                  "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "ordinal": 2
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 4\nS1-XPAGE-001 跨页段落前半",
+                  "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "ordinal": 3
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 5\nS1-XPAGE-002 跨页段落后半",
+                  "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "ordinal": 4
+                }
+              ],
+              "chunk_slice_ok": 2,
+              "missing_markers": [],
+              "replacement_chars": 0,
+              "verdict": "FAIL"
+            },
+            "C2_column_order": {
+              "left_before_right": true,
+              "missing_markers": [],
+              "observed_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_apis": [
+                "find_tables"
+              ],
+              "table_matches": 1,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunk_ordinals": [
+                0
+              ],
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+              "paragraph_found": true,
+              "section_chunks": 1,
+              "subsection_as_own_level": false,
+              "subsection_found": true,
+              "subsection_kind": "section",
+              "verdict": "PARTIAL"
+            }
+          },
+          "chunk_sha256": "bb4ed933538e4b4290b2fa47c451374605faf01622f56ae8ebf87f7c83f1480a",
+          "normalized_sha256": "5c40b02cad36ed67efd88cd38d7eabe4b07760032af49e37dc4406eeff702872",
+          "run": "run2"
+        },
+        {
+          "capabilities": {
+            "C1_cjk_offsets": {
+              "chunk_slice_bad": [
+                {
+                  "actual": "S1-HEADER-001\nPage 1\nS1-CJK-001 中文字符偏移测试",
+                  "expected": "S1-HEADER-001 S1-CJK-001 中文字符偏移测试第一行，含标点",
+                  "ordinal": 0
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 2\nS1-COL-CAPTION 双栏阅读",
+                  "expected": "S1-HEADER-001 S1-COL-CAPTION 双栏阅读顺序测试 S1",
+                  "ordinal": 1
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 3\nS1-BODY-A 表前段落，用于验证",
+                  "expected": "S1-HEADER-001 S1-BODY-A 表前段落，用于验证正文与表格的边",
+                  "ordinal": 2
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 4\nS1-XPAGE-001 跨页段落前半",
+                  "expected": "S1-HEADER-001 S1-XPAGE-001 跨页段落前半部分：本段在第",
+                  "ordinal": 3
+                },
+                {
+                  "actual": "S1-HEADER-001\nPage 5\nS1-XPAGE-002 跨页段落后半",
+                  "expected": "S1-HEADER-001 S1-XPAGE-002 跨页段落后半部分：本段承接",
+                  "ordinal": 4
+                }
+              ],
+              "chunk_slice_ok": 2,
+              "missing_markers": [],
+              "replacement_chars": 0,
+              "verdict": "FAIL"
+            },
+            "C2_column_order": {
+              "left_before_right": true,
+              "missing_markers": [],
+              "observed_order": [
+                "S1-COL-L1",
+                "S1-COL-L2",
+                "S1-COL-L3",
+                "S1-COL-L4",
+                "S1-COL-R1",
+                "S1-COL-R2",
+                "S1-COL-R3",
+                "S1-COL-R4"
+              ],
+              "verdict": "PASS"
+            },
+            "C3_table_body": {
+              "duplicate_cells": [],
+              "missing_body": [],
+              "table_apis": [
+                "find_tables"
+              ],
+              "table_matches": 1,
+              "verdict": "PASS"
+            },
+            "C4_header_footer_note": {
+              "footer_chunks": [],
+              "footer_in_raw_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "footnote_chunk_ordinals": [
+                0
+              ],
+              "header_pages": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "verdict": "PASS"
+            },
+            "C5_cross_page": {
+              "merged_chunks": 0,
+              "order_ok": true,
+              "part1_page": 4,
+              "part2_page": 5,
+              "verdict": "PASS"
+            },
+            "C6_heading_levels": {
+              "chapter_chunks": 1,
+              "known_gap": "分块规则 v1 不识别 Subsection，应记为能力缺口",
+              "paragraph_found": true,
+              "section_chunks": 1,
+              "subsection_as_own_level": false,
+              "subsection_found": true,
+              "subsection_kind": "section",
+              "verdict": "PARTIAL"
+            }
+          },
+          "chunk_sha256": "bb4ed933538e4b4290b2fa47c451374605faf01622f56ae8ebf87f7c83f1480a",
+          "normalized_sha256": "5c40b02cad36ed67efd88cd38d7eabe4b07760032af49e37dc4406eeff702872",
+          "run": "run3"
+        }
+      ],
+      "runs": 3
+    }
+  },
+  "sample": "S1",
+  "schema": "c1-2a-b5-r3-s1-results/v1"
+}
