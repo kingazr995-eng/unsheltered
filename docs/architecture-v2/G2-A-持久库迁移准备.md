@@ -51,7 +51,7 @@
 4. 验证 020：
    - `schema_migrations` 19 条；
    - 新表 6 个（含 023 的 2 个）→ 表总数 42；
-   - `documents_source_file_hash_fkey`、`documents_one_current_per_file_idx`、`documents_version_per_file_unique` 存在；
+   - `documents_source_file_hash_fkey`、`documents_one_current_per_file_idx`、`documents_file_sha256_current_uidx`（派生哈希守卫，非 source 级 current）、`documents_version_per_file_unique` 存在；
    - 018 的 `documents_file_sha256_unique`、015 的 `documents_version_unique`/`documents_one_current_idx` 已替换；
    - `documents` 仍 0 行；`chunks` 新列存在；
 5. 记迁移后指纹（预期变化，记录在案）。

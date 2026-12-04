@@ -94,12 +94,19 @@ audit_log（横切）
 - **复合外键**：`FOREIGN KEY (source_file_id, file_sha256) REFERENCES source_files (id, sha256)`，
   要求 `source_files UNIQUE (id, sha256)`；
 - 该复合外键由数据库强制 `documents.file_sha256 = 所引用 source_files.sha256`，应用层校验仅作早失败提示；
+- 删除/更新语义：`source_file_id` 单列 FK 与 `(source_file_id, file_sha256)` 复合 FK 均为 `ON DELETE RESTRICT`；删除 `source_files` 行不得级联删除 `documents`，必须先确认无解析版本引用。两列 FK 未声明 `ON UPDATE`，采用 PostgreSQL 默认 `NO ACTION`；`source_files.sha256` 属于不可变内容身份，不允许原地改哈希。`source_files` 另有 020 的 `source_files_no_delete` 守卫触发器。
 - 复合外键使用默认 `MATCH SIMPLE`：任一引用列为 NULL 时不检查，因此：
   - 历史行（`source_file_id IS NULL`）不受影响；
   - 新增 `CHECK (source_file_id IS NULL OR file_sha256 IS NOT NULL)`，禁止"有文件归属但无哈希"的新行；
   - 020 迁移预检：若存在无法映射的旧 `documents` 行，迁移**中止并报错**，不静默放行。
 
 **为什么不用触发器**：复合外键是声明式、可被 `pg_dump`/恢复/并发写入统一强制，且无需维护触发器逻辑；触发器仅作为复合外键不可用时的备选（本设计不采用）。
+
+**数据库保证边界（必须按此理解，不得扩大表述）**：
+- 复合外键 + CHECK 对 `source_file_id IS NOT NULL` 的行构成**数据库级**哈希一致性保证；不一致写入被数据库拒绝；
+- `source_file_id` 为 `NULL` 的行是 020 前的历史兼容形态；`MATCH SIMPLE` 使其不参与复合外键检查，因此这部分**没有**哈希对应的数据库保证；
+- 020 的正向预检要求 `documents` 为空，故 020 之后不应再产生需要 `NULL` 的历史行；新写入路径必须提供 `source_file_id`，否则不能声称已验证；
+- 若要将"新行不得为 NULL"也升级为数据库级强制，需要 020 增补 `NOT NULL` 或等效触发器；**当前 020 未包含该强制**，列为未实施/后续验证项，本文不把应用层校验写成数据库保证。
 
 **与迁移 018 的关系（显式整改，与 §9 约束生命周期表一致）**：
 - 迁移 018 建立了 `documents_file_sha256_unique UNIQUE(file_sha256)`；该约束在"一个 `source_file` 可产生多个解析版本"的模型下会阻塞历史版本，由迁移 020 按 §9 的 C1 生命周期替换。
@@ -392,7 +399,7 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 ## 8. 数据完整性与不变量
 
 18. `source_files.sha256` 全局唯一；blob 与行必须 1:1（一致性校验：导入后、恢复后、定期巡检）。
-   `documents.file_sha256` 必须等于其 `source_file_id` 对应 source_files.sha256（**复合外键强制**）。
+   `documents.file_sha256` 必须等于其 `source_file_id` 对应 source_files.sha256（**复合外键强制；仅限 source_file_id 非空行**）。`source_file_id IS NULL` 仅作为 020 前历史兼容，不享受该数据库级保证；020 后新写入必须非空，禁止 NULL 的数据库约束当前未实施（见 §2.3.1）。
 19. `documents` 同一 `source_file_id` 至多一个 `is_current=true`（部分唯一索引）。
 20. `documents.parsing_run_id` 唯一；current 粒度按 source_file（见 §3.2）。
 21. `chunks.ranges` 每段满足 `0 ≤ start < end`，且 `join(page_text[s:e]) == text`（服务层校验）。
@@ -417,10 +424,10 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 | C2 | `documents_one_current_idx`（UNIQUE INDEX，015） | 015 | 020 `DROP INDEX IF EXISTS` | 预检"每 source 至多 1 current"后重建；失败→中止 | 被 C6（per-file current）替代 |
 | C3 | `documents_version_unique`（UNIQUE 约束，015） | 015 | 020 `DROP CONSTRAINT IF EXISTS` | 预检"每 source 至多 1 行同 version"后重建 | 被 C7（per-file version）替代 |
 | C4 | `source_files_id_sha256_unique`（UNIQUE，020） | 020 | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | 复合外键 C5 的目标 |
-| C5 | `documents_source_file_hash_fkey`（复合 FK，020） | 020（**依赖 023 与 C4**） | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | 强制 file_sha256 = source_files.sha256 |
+| C5 | `documents_source_file_hash_fkey`（复合 FK，020） | 020（**依赖 C4**；与 023 无直接依赖） | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | 强制 file_sha256 = source_files.sha256；020 对 023 的依赖仅来自 C11 |
 | C6 | `documents_one_current_per_file_idx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | per source_file current 唯一 |
 | C7 | `documents_version_per_file_unique`（UNIQUE，020） | 020 | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | per source_file 版本唯一 |
-| C8 | `documents_file_sha256_current_uidx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | 与 C6 等价（`source_files.sha256` 全局唯一），冗余保护 |
+| C8 | `documents_file_sha256_current_uidx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | **派生的哈希 current 守卫，不是 source 级 current 规则**；因 `source_files.sha256` 全局唯一，与 C6 对当前版本等价，作为额外保护 |
 | C9 | `documents_source_file_id_fkey`（FK→source_files.id，020） | 020 | 020 回滚 DROP | — | 归属外键 |
 | C10 | `documents_source_file_id_check`（CHECK 020） | 020 | 020 回滚 DROP | — | source_file_id 非空则 file_sha256 非空 |
 | C11 | `parsing_runs.task_id`（FK→task_runs.id，020） | 020（**依赖 023**） | 020 回滚先 DROP 该 FK | — | 020 必须在 023 之后应用；回滚 020 先于 023 |
@@ -431,7 +438,9 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 - **正向：023（C12）→ 020（C4–C11；020 内部先建 source_files 相关约束，再建 documents 约束）**；
 - **回滚：020（先 C11/C10/C9/C8/C7/C6/C5/C4，再恢复 C1–C3 时按预检）→ 023（DROP C12 前确认无引用）**；
 - 020 回滚不得删除 `task_runs`/`task_profiles`（023 负责）；
-- 019 只能在 020 之前使用；020 应用后，018 的约束已由 020 精确替代，**不得再执行 019**（其 `IF NOT EXISTS` 保护会给出 NOTICE，不会造成假成功，但也不代表恢复正确状态）。
+- **019 的适用前提**：`schema_migrations` 中没有 020 记录，且 `documents_file_sha256_unique` 仍存在；执行器必须在调用 019 前断言这两个条件，任一不满足即拒绝执行。
+- 020 应用后，018 的约束已由 020 精确替代，**不得再执行 019**；`019_rollback_018.sql` 的 `IF NOT EXISTS` 只会输出 NOTICE 并 no-op，**NOTICE 不是成功证明**，操作者不得据此判定恢复完成。
+- **020 回滚的执行前提**：先核对 C1–C12 中属于 020 的对象是否处于预期状态；若对象缺失/半套存在，回滚器必须中止并报告，不能仅靠 `IF EXISTS` 跳过。`IF EXISTS` 只用于可重试幂等，不作为成功判据。
 
 ### 9.3 防假成功规则
 

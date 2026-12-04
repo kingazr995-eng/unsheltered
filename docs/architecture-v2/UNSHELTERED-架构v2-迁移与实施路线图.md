@@ -52,7 +52,8 @@
 - `chunks`：加 `obj_type`、`level`、`ranges`、`structure_status`、`table_data`
 - `documents`：加 `source_file_id`；建复合外键 `(source_file_id,file_sha256)→source_files(id,sha256)`（source_files 需 `UNIQUE(id,sha256)`）；current 粒度改为 **per source_file**；version 唯一改为 per source_file；替换 018 的全局唯一（完整生命周期见数据模型 §9）
 - 索引：`source_external_ids(scheme,normalized_value)` UNIQUE、`source_files(sha256)` UNIQUE、
-  `documents(parsing_run_id)` UNIQUE、`documents(source_id,is_current)` 部分唯一、
+  `documents(parsing_run_id)` UNIQUE、`documents(source_file_id) WHERE is_current AND source_file_id IS NOT NULL` 部分唯一、
+  `documents(file_sha256) WHERE is_current` 派生哈希守卫（不是 source 级 current 规则；与 C6 等价，依赖 `source_files.sha256` 全局唯一）、
   `review_items(stable_id)` UNIQUE、`review_items(status,created_at)`
 
 验证：
