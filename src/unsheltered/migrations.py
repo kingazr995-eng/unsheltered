@@ -38,13 +38,35 @@ class MigrationError(RuntimeError):
 
 
 def _discover(directory: str) -> List[str]:
+    """发现迁移文件。
+
+    默认按文件名排序；若目录内有 `APPLY_ORDER`，则严格按该清单顺序执行。
+    `APPLY_ORDER` 用于表达"后编号先执行"的依赖（例如 023 必须先于 020），
+    同时校验清单与目录一致，避免漏文件或多文件。
+    """
     if not os.path.isdir(directory):
         raise MigrationError("迁移目录不存在：%s" % directory)
     files = [f for f in os.listdir(directory) if f.endswith(".sql")]
     files.sort()
     if not files:
         raise MigrationError("迁移目录里没有 .sql 文件：%s" % directory)
-    return files
+
+    order_path = os.path.join(directory, "APPLY_ORDER")
+    if not os.path.exists(order_path):
+        return files
+
+    with open(order_path, encoding="utf-8") as fh:
+        ordered = [line.strip() for line in fh
+                   if line.strip() and not line.strip().startswith("#")]
+    if len(set(ordered)) != len(ordered):
+        raise MigrationError("APPLY_ORDER 含重复条目")
+    missing = [f for f in ordered if f not in files]
+    extra = [f for f in files if f not in ordered]
+    if missing or extra:
+        raise MigrationError(
+            "APPLY_ORDER 与迁移目录不一致：缺失=%s 未列出=%s" % (missing, extra)
+        )
+    return ordered
 
 
 def _checksum(path: str) -> str:

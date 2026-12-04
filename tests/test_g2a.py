@@ -1,0 +1,315 @@
+"""G2-A 垂直切片测试：ingest → parse → persist → review → search → brief。"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import shutil
+import tempfile
+
+import pytest
+
+from unsheltered import migrations
+from unsheltered.services import brief as brief_svc
+from unsheltered.services import ingest as ingest_svc
+from unsheltered.services import parse as parse_svc
+from unsheltered.services import review as review_svc
+from unsheltered.services import search as search_svc
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P1 = os.path.join(ROOT, "tests", "fixtures", "p1", "P1.pdf")
+
+
+def _admin(pg_env):
+    from dbtest import open_guarded
+    return open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
+
+
+@pytest.fixture(scope="module")
+def env(pg_env):
+    admin = _admin(pg_env)
+    admin.execute('DROP DATABASE IF EXISTS "g2a_test"')
+    admin.execute('CREATE DATABASE "g2a_test"')
+    admin.close()
+    settings = dataclasses.replace(pg_env["settings"], pg_db="g2a_test")
+    applied = migrations.apply_all(settings, verbose=False)
+    assert "023_task_model.sql" in applied and "020_source_structure.sql" in applied
+    yield {"settings": settings, "pgdata": pg_env["pgdata"], "pg_env": pg_env}
+    admin = _admin(pg_env)
+    admin.execute('DROP DATABASE IF EXISTS "g2a_test"')
+    admin.close()
+
+
+@pytest.fixture(scope="module")
+def storage(tmp_path_factory):
+    return str(tmp_path_factory.mktemp("g2a-blobs"))
+
+
+@pytest.fixture(scope="module")
+def parsed(env, storage):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        spec = ingest_svc.SourceSpec(
+            kind="paper", title="情境教学在国际中文词汇教学中的应用研究",
+            authors=("迟玲",), year=2024, language="zh", doi="10.5281/zenodo.14167264",
+            external_ids=(ingest_svc.ExternalId("doi", "10.5281/zenodo.14167264"),))
+        result = ingest_svc.ingest(conn, storage, P1, spec, actor="test")
+        parsed = parse_svc.parse_document(conn, result["source_file_id"], parser="pymupdf",
+                                          actor="test")
+    finally:
+        conn.close()
+    return {"ingest": result, "parse": parsed}
+
+
+def test_tables_and_constraints(env):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        q = lambda s: conn.execute(s).fetchone()[0]
+        assert q("SELECT to_regclass('public.parsing_runs')") is not None
+        assert q("SELECT count(*) FROM pg_constraint WHERE conname='documents_source_file_hash_fkey'") == 1
+        assert q("SELECT count(*) FROM pg_indexes WHERE indexname='documents_one_current_per_file_idx'") == 1
+    finally:
+        conn.close()
+
+
+def test_ingest_sha_and_dedupe(env, storage):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        # 同一资料重复 ingest：用与 parsed fixture 相同的外部标识
+        spec = ingest_svc.SourceSpec(
+            kind="paper", title="情境教学在国际中文词汇教学中的应用研究",
+            authors=("迟玲",), year=2024, doi="10.5281/zenodo.14167264",
+            external_ids=(ingest_svc.ExternalId("doi", "10.5281/zenodo.14167264"),))
+        first = ingest_svc.ingest(conn, storage, P1, spec, actor="test")
+        second = ingest_svc.ingest(conn, storage, P1, spec, actor="test")
+        assert first["source_file_id"] == second["source_file_id"]
+        assert second["deduplicated"] is True
+        sha = conn.execute("SELECT sha256 FROM source_files WHERE id=%s",
+                           (first["source_file_id"],)).fetchone()[0]
+        assert sha == ingest_svc.sha256_file(P1)[0]
+    finally:
+        conn.close()
+
+
+def test_blob_write_verify_and_readonly(tmp_path):
+    from unsheltered import storage as storage_svc
+    ref = storage_svc.put_blob(P1, str(tmp_path / "blobs"))
+    assert os.path.exists(ref.storage_path)
+    assert os.stat(ref.storage_path).st_mode & 0o777 == 0o444
+    assert storage_svc.verify_blob(ref) is True
+    again = storage_svc.put_blob(P1, str(tmp_path / "blobs"))
+    assert again.sha256 == ref.sha256
+    with pytest.raises(storage_svc.StorageError):
+        storage_svc.put_blob(str(tmp_path / "missing.pdf"), str(tmp_path / "blobs"))
+
+
+def test_parse_persisted_and_ranges_roundtrip(env, parsed):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        output = parsed["parse"]
+        doc = conn.execute(
+            """SELECT d.id, d.source_file_id, d.parsing_run_id, d.file_sha256, d.version,
+                      d.is_current, f.sha256
+               FROM documents d JOIN source_files f ON f.id=d.source_file_id
+               WHERE d.id=%s""", (output["document_id"],)).fetchone()
+        assert doc and doc[1] and doc[2] and doc[5] is True
+        assert doc[3] == doc[6], "documents.file_sha256 必须等于 source_files.sha256"
+        chunks = conn.execute(
+            "SELECT ranges, body, page_start FROM chunks WHERE document_id=%s ORDER BY ordinal",
+            (output["document_id"],)).fetchall()
+        assert chunks
+        normalized = json.load(open(os.path.join(
+            parse_svc.ARTIFACTS, output["parsing_run_id"], "normalized", "normalized.json")))
+        pages = {int(p["page"]): p["text"] for p in normalized["pages"]}
+        for ranges, body, page in chunks:
+            text = pages[int(page)]
+            sliced = "\n".join(text[int(s):int(e)] for s, e in ranges)
+            assert sliced == body
+    finally:
+        conn.close()
+
+
+def test_reparse_new_version(env, parsed):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        second = parse_svc.parse_document(conn, parsed["ingest"]["source_file_id"],
+                                          parser="pymupdf", actor="test", new_run=True)
+        assert second["version"] == parsed["parse"]["version"] + 1
+        rows = conn.execute(
+            """SELECT id, version, is_current FROM documents
+               WHERE source_file_id=%s ORDER BY version""",
+            (parsed["ingest"]["source_file_id"],)).fetchall()
+        assert sum(1 for r in rows if r[2]) == 1
+        assert rows[-1][2] is True and rows[0][2] is False
+    finally:
+        conn.close()
+
+
+def test_idempotent_same_key(env, parsed):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        again = parse_svc.parse_document(conn, parsed["ingest"]["source_file_id"],
+                                         parser="pymupdf", actor="test")
+        assert again.get("idempotent") is True
+        assert again["document_id"] == parsed["parse"]["document_id"]
+    finally:
+        conn.close()
+
+
+def test_review_generated_and_decided(env, parsed):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        items = review_svc.list_reviews(conn, document_id=parsed["parse"]["document_id"])
+        assert items, "P1 应产生至少一个 review_item"
+        before_chunks = conn.execute("SELECT count(*), sum(octet_length(body)) FROM chunks").fetchone()
+        target = items[0]
+        result = review_svc.decide_review(conn, target["id"], "accepted",
+                                          reviewer="auditor", notes="测试复核")
+        assert result["status"] == "accepted"
+        after = conn.execute("SELECT status, reviewer FROM review_items WHERE id=%s",
+                             (target["id"],)).fetchone()
+        assert after == ("accepted", "auditor")
+        audit = conn.execute("""SELECT count(*) FROM audit_log
+                                WHERE action='review.decide' AND entity_id=%s""",
+                             (target["id"],)).fetchone()[0]
+        assert audit == 1
+        assert conn.execute("SELECT count(*), sum(octet_length(body)) FROM chunks").fetchone() == before_chunks
+    finally:
+        conn.close()
+
+
+def test_search_and_verification(env, parsed):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        hits = search_svc.search_chunks(conn, "情境教学", limit=5)
+        assert hits
+        assert all(brief_svc.verify_hit(conn, h) for h in hits)
+        tampered = dict(hits[0], quote="伪造引用")
+        assert brief_svc.verify_hit(conn, tampered) is False
+    finally:
+        conn.close()
+
+
+def test_search_no_hit(env):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        assert search_svc.search_chunks(conn, "不存在的查询词XYZ", limit=5) == []
+    finally:
+        conn.close()
+
+
+def test_two_source_files_have_independent_current(env, parsed):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        source_id = parsed["ingest"]["source_id"]
+        sha = "b" * 64
+        sf2 = conn.execute("""INSERT INTO source_files
+            (source_id, sha256, size_bytes, mime, storage_path, role)
+            VALUES (%s,%s,100,'application/pdf',%s,'scan') RETURNING id""",
+            (source_id, sha, "blobs/" + sha)).fetchone()[0]
+        conn.execute("""INSERT INTO documents
+            (source_id, source_file_id, file_sha256, version, is_current,
+             kind, parser, page_count, status)
+            VALUES (%s,%s,%s,1,true,'pdf','pymupdf',10,'parsed')""",
+            (source_id, sf2, sha))
+        rows = conn.execute("""SELECT source_file_id, count(*) FROM documents
+                               WHERE source_id=%s AND is_current GROUP BY source_file_id""",
+                            (source_id,)).fetchall()
+        assert len(rows) == 2 and all(r[1] == 1 for r in rows)
+        import psycopg
+        with pytest.raises(psycopg.Error):
+            with conn.transaction():
+                conn.execute("""INSERT INTO documents
+                    (source_id, source_file_id, file_sha256, version, is_current,
+                     kind, parser, page_count, status)
+                    VALUES (%s,%s,%s,2,true,'pdf','pymupdf',10,'parsed')""",
+                    (source_id, sf2, sha))
+    finally:
+        conn.close()
+
+
+def test_parse_failure_leaves_no_document(env, tmp_path):
+    from dbtest import open_guarded
+    bad = tmp_path / "bad.txt"
+    bad.write_text("这不是 PDF，解析器应失败。", encoding="utf-8")
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        spec = ingest_svc.SourceSpec(kind="report", title="坏输入测试", year=2024)
+        result = ingest_svc.ingest(conn, str(tmp_path / "blobs"), str(bad), spec, actor="test")
+        with pytest.raises(parse_svc.ParseError):
+            parse_svc.parse_document(conn, result["source_file_id"], parser="pymupdf",
+                                     actor="test")
+        runs = conn.execute("""SELECT status, error_class FROM parsing_runs
+                               WHERE source_file_id=%s ORDER BY created_at DESC LIMIT 1""",
+                            (result["source_file_id"],)).fetchone()
+        assert runs[0] == "failed" and runs[1] == "ParseFailed"
+        assert conn.execute("SELECT count(*) FROM documents WHERE source_file_id=%s",
+                            (result["source_file_id"],)).fetchone()[0] == 0
+        task = conn.execute("""SELECT status FROM task_runs WHERE id=(
+                               SELECT task_id FROM parsing_runs WHERE source_file_id=%s
+                               ORDER BY created_at DESC LIMIT 1)""",
+                            (result["source_file_id"],)).fetchone()
+        assert task[0] == "failed"
+    finally:
+        conn.close()
+
+
+def test_cli_end_to_end(env, tmp_path, monkeypatch):
+    """CLI 子命令接入冒烟：ingest → parse → search → brief。"""
+    from unsheltered import cli
+
+    settings = env["settings"]
+    monkeypatch.setenv("POSTGRES_SOCKET_DIR", settings.pg_socket_dir)
+    monkeypatch.setenv("POSTGRES_PORT", str(settings.pg_port))
+    monkeypatch.setenv("POSTGRES_DB", settings.pg_db)
+    monkeypatch.setenv("POSTGRES_USER", settings.pg_user)
+    monkeypatch.delenv("POSTGRES_HOST", raising=False)
+    monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
+
+    import io, contextlib
+    # 用 P1 的副本（内容不同 → 不同 sha），避免与既有 source 的文件身份冲突
+    cli_pdf = tmp_path / "cli-smoke.pdf"
+    cli_pdf.write_bytes(open(P1, "rb").read() + b"\n%cli-smoke")
+    out = io.StringIO()
+    storage = str(tmp_path / "cli-blobs")
+    with contextlib.redirect_stdout(out):
+        assert cli.main(["ingest", str(cli_pdf), "--kind", "paper", "--title", "CLI 冒烟资料",
+                         "--doi", "10.9999/cli", "--storage", storage]) == 0
+    info = json.loads(out.getvalue().strip().splitlines()[-1])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert cli.main(["parse", "--source-file", info["source_file_id"]]) == 0
+    parsed = json.loads(out.getvalue().strip().splitlines()[-1])
+    assert parsed["chunk_count"] > 0
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert cli.main(["search", "--query", "情境教学", "--limit", "3"]) == 0
+    hits = json.loads(out.getvalue())
+    assert hits
+    brief_path = tmp_path / "brief.md"
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert cli.main(["brief", "--query", "情境教学", "--out", str(brief_path)]) == 0
+    assert "Evidence Brief" in brief_path.read_text(encoding="utf-8")
+
+
+def test_brief_ok(env, parsed):
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        result = brief_svc.build_brief(conn, "情境教学", limit=8)
+        assert result["verified_count"] == 3
+        assert all(c["verified"] for c in result["citations"])
+        text = brief_svc.render_markdown(result)
+        assert "# Evidence Brief" in text and "情境教学" in text
+    finally:
+        conn.close()

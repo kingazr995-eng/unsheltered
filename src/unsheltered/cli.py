@@ -102,6 +102,104 @@ def cmd_inbox(args) -> int:
     return 0
 
 
+def _g2a_conn():
+    from .db import connect
+    settings = load_settings()
+    return settings, connect(settings, autocommit=True)
+
+
+def cmd_g2a_ingest(args) -> int:
+    from .services.ingest import ExternalId, SourceSpec, ingest
+
+    spec = SourceSpec(
+        kind=args.kind, title=args.title,
+        authors=tuple(a.strip() for a in (args.authors or "").split(",") if a.strip()),
+        year=args.year, language=args.language, publisher=args.publisher,
+        edition=args.edition, page_count=args.page_count,
+        duration_seconds=args.duration, isbn=args.isbn, doi=args.doi, url=args.url,
+        discipline=tuple(d.strip() for d in (args.discipline or "").split(",") if d.strip()),
+        access=args.access,
+        external_ids=tuple(
+            ExternalId(scheme, value) for scheme, value in
+            (("doi", args.doi), ("url", args.url), ("isbn13", args.isbn)) if value))
+    storage = args.storage or os.environ.get("UNSHELTERED_STORAGE_DIR") or "managed_storage"
+    settings, conn = _g2a_conn()
+    try:
+        result = ingest(conn, storage, args.path, spec, role=args.role, actor="cli")
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def cmd_g2a_parse(args) -> int:
+    from .services.parse import ParseError, parse_document
+
+    params = json.loads(args.params) if args.params else {}
+    settings, conn = _g2a_conn()
+    try:
+        result = parse_document(conn, args.source_file, parser=args.parser,
+                                actor="cli", params=params, new_run=args.new_run)
+    except ParseError as exc:
+        print("解析失败：%s" % exc, file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def cmd_g2a_review(args) -> int:
+    from .services.review import ReviewError, decide_review, list_reviews
+
+    settings, conn = _g2a_conn()
+    try:
+        if args.review_action == "list":
+            rows = list_reviews(conn, document_id=args.document, status=args.status)
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            result = decide_review(conn, args.id, args.status, args.reviewer,
+                                   notes=args.notes)
+            print(json.dumps(result, ensure_ascii=False))
+    except ReviewError as exc:
+        print("复核失败：%s" % exc, file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    return 0
+
+
+def cmd_g2a_search(args) -> int:
+    from .services.search import search_chunks
+
+    settings, conn = _g2a_conn()
+    try:
+        hits = search_chunks(conn, args.query, limit=args.limit)
+    finally:
+        conn.close()
+    print(json.dumps(hits, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_g2a_brief(args) -> int:
+    from .services.brief import BriefError, build_brief, render_markdown
+
+    settings, conn = _g2a_conn()
+    try:
+        brief = build_brief(conn, args.query, limit=args.limit)
+    except BriefError as exc:
+        print("简报失败：%s" % exc, file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    text = render_markdown(brief)
+    with open(args.out, "w", encoding="utf-8") as fh:
+        fh.write(text + "\n")
+    print(json.dumps({"out": args.out, "verified": brief["verified_count"]},
+                     ensure_ascii=False))
+    return 0
+
+
 def cmd_migrate(_args) -> int:
     from .migrations import MigrationError, apply_all
 
@@ -188,6 +286,61 @@ def main(argv=None) -> int:
     ing.add_argument("--storage", help="存储根目录（默认环境变量 UNSHELTERED_STORAGE_DIR 或 ./managed_storage）")
     ing.add_argument("--json", action="store_true", help="输出 JSON")
     ing.set_defaults(func=cmd_inbox)
+
+
+    ingest = sub.add_parser("ingest", help="G2-A：登记资料 + 原始文件（内容寻址）")
+    ingest.add_argument("path")
+    ingest.add_argument("--kind", required=True, choices=sorted(
+        ["book", "paper", "report", "video", "news", "data"]))
+    ingest.add_argument("--title", required=True)
+    ingest.add_argument("--authors")
+    ingest.add_argument("--year", type=int)
+    ingest.add_argument("--language", default="zh", choices=["zh", "en", "bo", "other"])
+    ingest.add_argument("--publisher")
+    ingest.add_argument("--edition")
+    ingest.add_argument("--page-count", dest="page_count", type=int)
+    ingest.add_argument("--duration", type=int)
+    ingest.add_argument("--isbn")
+    ingest.add_argument("--doi")
+    ingest.add_argument("--url")
+    ingest.add_argument("--discipline")
+    ingest.add_argument("--access", default="internal",
+                        choices=["public", "internal", "private", "restricted"])
+    ingest.add_argument("--role", default="original",
+                        choices=["original", "scan", "transcript", "subtitle", "supplement", "cover"])
+    ingest.add_argument("--storage")
+    ingest.set_defaults(func=cmd_g2a_ingest)
+
+    parse = sub.add_parser("parse", help="G2-A：解析一个 source_file 并入库")
+    parse.add_argument("--source-file", required=True, dest="source_file")
+    parse.add_argument("--parser", default="pymupdf", choices=["pymupdf", "pdfplumber"])
+    parse.add_argument("--params", help="参数 JSON 字符串")
+    parse.add_argument("--new-run", action="store_true", help="新 key：生成新的解析版本")
+    parse.set_defaults(func=cmd_g2a_parse)
+
+    review = sub.add_parser("review", help="G2-A：复核项列表与决策")
+    review_sub = review.add_subparsers(dest="review_action", required=True)
+    rl = review_sub.add_parser("list")
+    rl.add_argument("--document")
+    rl.add_argument("--status", choices=["pending", "accepted", "rejected", "resolved"])
+    rl.set_defaults(func=cmd_g2a_review)
+    rd = review_sub.add_parser("decide")
+    rd.add_argument("--id", required=True)
+    rd.add_argument("--status", required=True, choices=["accepted", "rejected", "resolved"])
+    rd.add_argument("--reviewer", required=True)
+    rd.add_argument("--notes")
+    rd.set_defaults(func=cmd_g2a_review)
+
+    search = sub.add_parser("search", help="G2-A：词法检索（LIKE）")
+    search.add_argument("--query", required=True)
+    search.add_argument("--limit", type=int, default=20)
+    search.set_defaults(func=cmd_g2a_search)
+
+    brief = sub.add_parser("brief", help="G2-A：Evidence Brief（带引用校验）")
+    brief.add_argument("--query", required=True)
+    brief.add_argument("--out", required=True)
+    brief.add_argument("--limit", type=int, default=5)
+    brief.set_defaults(func=cmd_g2a_brief)
 
     args = parser.parse_args(argv)
     try:

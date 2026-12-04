@@ -35,26 +35,31 @@ def _tables(sql: str):
 
 
 def test_migrations_are_numbered_and_ordered():
+    """迁移顺序由 APPLY_ORDER 唯一规定（023 必须先于 020）。"""
     files = sorted(f for f in os.listdir(MIG) if f.endswith(".sql"))
     assert files, "没有迁移文件"
     numbers = [int(f[:3]) for f in files]
-    assert numbers == sorted(numbers)
     assert len(set(numbers)) == len(numbers), "迁移编号重复"
 
-    # 允许编号缺口：某些编号按设计是"手工回滚脚本"，放在 maintenance/rollback/ 而不是
-    # migrations/，以免被迁移执行器扫描/执行/登记（例如 016_rollback_015.sql）。
+    order_path = os.path.join(MIG, "APPLY_ORDER")
+    assert os.path.exists(order_path), "缺少 APPLY_ORDER，执行顺序不确定"
+    with open(order_path, encoding="utf-8") as fh:
+        ordered = [line.strip() for line in fh
+                   if line.strip() and not line.strip().startswith("#")]
+    assert set(ordered) == set(files), "APPLY_ORDER 与迁移目录不一致"
+    assert len(ordered) == len(files), "APPLY_ORDER 有重复条目"
+    assert ordered.index("023_task_model.sql") < ordered.index("020_source_structure.sql"), \
+        "023 必须先于 020（parsing_runs.task_id 依赖 task_runs）"
+
+    # 迁移编号允许缺口：021/022/024 等属于后续批次；016/019 是手工回滚工件。
     rollback_numbers = set()
     rollbacks_dir = os.path.join(os.path.dirname(MIG), "maintenance", "rollback")
     if os.path.isdir(rollbacks_dir):
         for name in os.listdir(rollbacks_dir):
             if name.endswith(".sql") and name[:3].isdigit():
                 rollback_numbers.add(int(name[:3]))
-
-    present = set(numbers)
-    expected = [n for n in range(1, max(numbers) + 1)
-                if n in present or n not in rollback_numbers]
-    assert numbers == expected, "迁移编号不连续（缺口：%r）" % (
-        sorted(set(expected) - set(numbers)),)
+    # 016/019 是纯手工回滚工件，不在迁移序列；020/023 另有同名回滚工件是正常的。
+    assert 16 not in numbers and 19 not in numbers
 
 
 def test_every_table_has_primary_key():

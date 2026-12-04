@@ -1,0 +1,21 @@
+# 迁移执行顺序（严格按此清单；用于 023 必须先于 020 的依赖）
+# 新增迁移时必须同时更新本清单，否则 apply_all 会报错。
+001_extensions.sql
+002_enums.sql
+003_core_tables.sql
+004_personal_core.sql
+005_research.sql
+006_rights.sql
+007_triggers.sql
+008_audit_indexes.sql
+009_vectors.sql
+010_seed_disciplines.sql
+011_model_gateway.sql
+012_seed_prices.sql
+013_provider_usage.sql
+014_idempotency_scope.sql
+015_research_pipeline.sql
+017_review_guard_fixes.sql
+018_documents_file_sha256_unique.sql
+023_task_model.sql
+020_source_structure.sql

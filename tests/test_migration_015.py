@@ -107,20 +107,44 @@ def test_sources_has_status_column(conn):
                 "VALUES ('book','x',2000,10,'deleted')", (), "status")
 
 
+def make_source_file(conn, source_id, sha="a" * 64, role="original"):
+    return ok(conn, """INSERT INTO source_files
+        (source_id, sha256, size_bytes, mime, storage_path, role)
+        VALUES (%s, %s, 100, 'application/pdf', %s, %s) RETURNING id""",
+        (source_id, sha, "blobs/" + sha, role)).fetchone()[0]
+
+
 def test_documents_one_current_per_source(conn):
+    """020 起 current 唯一性按 source_file 维度（G1-R2 冻结定义）。"""
     sid = make_source(conn)
-    make_document(conn, sid, version=1, is_current=True)
-    fails(conn, """INSERT INTO documents (source_id, version, is_current, kind, parser, page_count, status)
-                   VALUES (%s, 2, true, 'pdf', 'docling', 300, 'parsed')""",
-          (sid,), "documents_one_current_idx")
+    sf1 = make_source_file(conn, sid, "b" * 64)
+    sf2 = make_source_file(conn, sid, "c" * 64, role="scan")
+    ok(conn, """INSERT INTO documents
+        (source_id, source_file_id, file_sha256, version, is_current, kind, parser, page_count, status)
+        VALUES (%s, %s, %s, 1, true, 'pdf', 'docling', 300, 'parsed')""",
+       (sid, sf1, "b" * 64))
+    fails(conn, """INSERT INTO documents
+        (source_id, source_file_id, file_sha256, version, is_current, kind, parser, page_count, status)
+        VALUES (%s, %s, %s, 2, true, 'pdf', 'docling', 300, 'parsed')""",
+          (sid, sf1, "b" * 64), "documents_one_current_per_file_idx")
+    # 不同 source_file 各自可以有一个 current
+    ok(conn, """INSERT INTO documents
+        (source_id, source_file_id, file_sha256, version, is_current, kind, parser, page_count, status)
+        VALUES (%s, %s, %s, 1, true, 'pdf', 'docling', 300, 'parsed')""",
+       (sid, sf2, "c" * 64))
 
 
 def test_documents_version_unique_and_requires_pages(conn):
     sid = make_source(conn)
-    make_document(conn, sid, version=1, is_current=False)
-    fails(conn, """INSERT INTO documents (source_id, version, is_current, kind, parser, page_count, status)
-                   VALUES (%s, 1, true, 'pdf', 'docling', 300, 'parsed')""",
-          (sid,), "documents_version_unique")
+    sf = make_source_file(conn, sid, "d" * 64)
+    ok(conn, """INSERT INTO documents
+        (source_id, source_file_id, file_sha256, version, is_current, kind, parser, page_count, status)
+        VALUES (%s, %s, %s, 1, false, 'pdf', 'docling', 300, 'parsed')""",
+       (sid, sf, "d" * 64))
+    fails(conn, """INSERT INTO documents
+        (source_id, source_file_id, file_sha256, version, is_current, kind, parser, page_count, status)
+        VALUES (%s, %s, %s, 1, true, 'pdf', 'docling', 300, 'parsed')""",
+          (sid, sf, "d" * 64), "documents_version_per_file_unique")
     fails(conn, """INSERT INTO documents (source_id, version, kind, parser, status)
                    VALUES (%s, 2, 'pdf', 'docling', 'parsed')""",
           (sid,), "documents_parsed_needs_pages")

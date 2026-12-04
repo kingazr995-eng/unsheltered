@@ -44,35 +44,47 @@ def make_source(conn, title="018 测试来源"):
                            VALUES ('book', %s, 2024, 100) RETURNING id""", (title,)).fetchone()[0]
 
 
-def make_doc(conn, source_id, version, sha=None):
+def make_doc(conn, source_id, version, sha=None, source_file_id=None):
     return conn.execute("""INSERT INTO documents
-        (source_id, version, is_current, kind, parser, file_sha256, page_count, status)
-        VALUES (%s, %s, false, 'pdf', 'manual', %s, 100, 'pending') RETURNING id""",
-        (source_id, version, sha)).fetchone()[0]
+        (source_id, source_file_id, version, is_current, kind, parser, file_sha256, page_count, status)
+        VALUES (%s, %s, %s, false, 'pdf', 'manual', %s, 100, 'pending') RETURNING id""",
+        (source_id, source_file_id, version, sha)).fetchone()[0]
+
+
+def make_source_file(conn, source_id, sha, role="original"):
+    return conn.execute("""INSERT INTO source_files
+        (source_id, sha256, size_bytes, mime, storage_path, role)
+        VALUES (%s, %s, 100, 'application/pdf', %s, %s) RETURNING id""",
+        (source_id, sha, "blobs/" + sha, role)).fetchone()[0]
 
 
 # ---------------------------------------------------------------- 结构与语义
 
 def test_018_recorded_and_constraint_present(conn):
+    """018 已登记；020 起其全局唯一约束由 per-file current 唯一索引替换（数据模型 §9）。"""
     row = conn.execute("""SELECT version FROM schema_migrations
                           WHERE version = '018_documents_file_sha256_unique.sql'""").fetchone()
     assert row is not None
-    assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 17
 
-    con = conn.execute("""SELECT pg_get_constraintdef(oid) FROM pg_constraint
+    old = conn.execute("""SELECT 1 FROM pg_constraint
                           WHERE conname='documents_file_sha256_unique'
                             AND conrelid='documents'::regclass""").fetchone()
-    assert con is not None and "UNIQUE (file_sha256)" in con[0]
+    assert old is None, "020 应已替换 018 的全局唯一约束"
+    new = conn.execute("""SELECT 1 FROM pg_indexes
+                          WHERE schemaname='public'
+                            AND indexname='documents_file_sha256_current_uidx'""").fetchone()
+    assert new is not None, "020 应建立 per-file current 唯一索引"
 
 
 def test_structure_counts_after_018(conn):
+    """020/023 之后结构演进：断言关键对象存在，不再硬编码历史计数。"""
     q = lambda s: conn.execute(s).fetchone()[0]
-    assert q("""SELECT count(*) FROM information_schema.tables
-                WHERE table_schema='public' AND table_type='BASE TABLE'""") == 36
-    assert q("SELECT count(*) FROM pg_indexes WHERE schemaname='public'") == 110
+    for table in ("source_files", "parsing_runs", "review_items",
+                  "task_runs", "task_profiles", "source_external_ids"):
+        assert q("SELECT to_regclass('public.%s')" % table) is not None, table
     assert q("""SELECT count(*) FROM pg_constraint
-                WHERE connamespace='public'::regnamespace AND contype='u'""") == 27
-    # 口径提醒：UNIQUE 约束与它自动创建的唯一索引是同一个对象在两处视图里的计数
+                WHERE conname='documents_source_file_hash_fkey'""") == 1
+    assert q("SELECT count(*) FROM pg_indexes WHERE indexname='documents_one_current_per_file_idx'") == 1
 
 
 def test_multiple_null_hashes_allowed(conn):
@@ -83,22 +95,27 @@ def test_multiple_null_hashes_allowed(conn):
 
 
 def test_duplicate_non_null_hash_rejected(conn):
+    """同一文件允许多解析版本；但 documents.file_sha256 必须与 source_files 一致。"""
     sid = make_source(conn)
-    make_doc(conn, sid, 1, HASH_A)
-    fails(conn, """INSERT INTO documents (source_id, version, is_current, kind, parser,
-                   file_sha256, page_count, status)
-                   VALUES (%s, 2, false, 'pdf', 'manual', %s, 100, 'pending')""",
-          (sid, HASH_A), "documents_file_sha256_unique")
+    sf = make_source_file(conn, sid, HASH_A)
+    make_doc(conn, sid, 1, HASH_A, source_file_id=sf)
+    make_doc(conn, sid, 2, HASH_A, source_file_id=sf)  # 同文件多版本：允许
+    fails(conn, """INSERT INTO documents
+                   (source_id, source_file_id, version, is_current, kind, parser,
+                    file_sha256, page_count, status)
+                   VALUES (%s, %s, 99, false, 'pdf', 'manual', %s, 100, 'pending')""",
+          (sid, sf, HASH_B), "documents_source_file_hash_fkey")
 
 
 def test_non_null_hash_unique_across_sources(conn):
+    """原始文件内容身份由 source_files.sha256 全局唯一保证。"""
     sid1 = make_source(conn, "来源一")
     sid2 = make_source(conn, "来源二")
-    make_doc(conn, sid1, 1, HASH_B)
-    fails(conn, """INSERT INTO documents (source_id, version, is_current, kind, parser,
-                   file_sha256, page_count, status)
-                   VALUES (%s, 1, false, 'pdf', 'manual', %s, 100, 'pending')""",
-          (sid2, HASH_B), "documents_file_sha256_unique")
+    make_source_file(conn, sid1, HASH_B)
+    fails(conn, """INSERT INTO source_files
+                   (source_id, sha256, size_bytes, mime, storage_path)
+                   VALUES (%s, %s, 100, 'application/pdf', %s)""",
+          (sid2, HASH_B, "blobs/" + HASH_B), "source_files_sha256_key")
 
 
 @pytest.mark.parametrize("bad,fragment", [
@@ -191,9 +208,12 @@ def test_rollback_artifact_is_not_a_migration():
 
 
 def test_rollback_drops_constraint_and_audits(pg_env):
+    """019 只适用于 020 之前的状态：在 001–018 的独立库上验证回滚工件。"""
     settings = _make_db(pg_env, "mig018_rb_test")
+    tmpdir = tempfile.mkdtemp(prefix="mig018-rb-")
     try:
-        migrations.apply_all(settings, verbose=False)
+        _copy_upto(tmpdir, "018_documents_file_sha256_unique.sql")
+        migrations.apply_all(settings, directory=tmpdir, verbose=False)
 
         from dbtest import open_guarded
 
@@ -220,4 +240,5 @@ def test_rollback_drops_constraint_and_audits(pg_env):
         finally:
             conn.close()
     finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
         _drop_db(pg_env, "mig018_rb_test")
