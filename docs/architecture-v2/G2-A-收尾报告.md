@@ -24,11 +24,16 @@
 
 ## 2. A：G1 冻结前置条件核查
 
-### 2.1 F1 复核结论
+### 2.1 F1 复核结论（更正：报告在人类工作区）
 
 - `7b7243c`（G1-R2-F1）存在，内容为数据模型 §2.3.1 与 §9 对齐的单点修正；
-- **本机工作区未找到 WorkBuddy 针对 F1 的独立复核报告文件**（已检索 `*F1*` / `*workbuddy*` / `*复核*`，无匹配的新报告）；
-- 因此：**无法确认 F1 已获独立复核通过**；不能自行宣布 G1 最终冻结。
+- WorkBuddy 独立复核报告位于：
+  `/Users/zhuoma/WorkBuddy/spaces/2026_12_04_23-23-55/审计报告-F1单点修正复核.md`
+  （同目录另有 `审计报告-G2A实施独立审计.md`，其 §6 完整列出 D1–D8）；
+- **F1 复核结论：交付判定 PASS｜终判 APPROVED WITH CONDITIONS（维持）**；
+  三处修改全部到位，上一轮唯一条件（§2.3.1 底部残留旧段）已消除；
+- F1 报告遗留一项 L1（路线图 `:55` 索引清单表述），不属 F1 授权范围，需 A 批迁移文件编写前清理；
+- G1 是否最终无条件冻结仍由 ChatGPT 裁定；本轮不自行宣布冻结。
 
 ### 2.2 G1 设计文档闭环抽查
 
@@ -39,8 +44,8 @@
 
 ### 2.3 结论
 
-- F1 文档修正已在仓库中；**独立复核结论缺失**；
-- G1 最终冻结仍待 WorkBuddy/ChatGPT 裁定；本轮不代行该裁定；
+- F1 文档修正已在仓库中；**F1 已获 WorkBuddy 独立复核 PASS**（报告见 §2.1 路径）；
+- G1 最终无条件冻结仍待 ChatGPT 裁定；本轮不代行该裁定；
 - G2-A 实施不依赖 G1 新改动，无阻塞冲突。
 
 ---
@@ -52,7 +57,7 @@
 **问题**：`find_orphan_blobs` / `_discard_orphan_blob` 以 `documents.file_sha256` 判定引用；G2-A 入库即写 `source_files`，尚未解析的文件没有 document → 会被误判孤儿，甚至被清理逻辑误删。
 
 **修复**（`src/unsheltered/inbox.py`）：
-- 新增 `_blob_referenced()`：优先查 `source_files.sha256`；仅当 `source_files` 表不存在（pre-020 环境）时回退 `documents.file_sha256`；
+- 新增 `_blob_referenced()`（实际实现 `inbox.py:259-267`）：先查 `source_files.sha256`，命中即返回；**未命中（或 source_files 表不存在）时一律回退查 `documents.file_sha256`**——该回退在 post-020 过渡期同样生效，属于保守兼容，不是"仅 pre-020 才回退"；
 - `find_orphan_blobs` 与 `_discard_orphan_blob` 统一走该函数。
 
 **测试**：
@@ -67,7 +72,8 @@
 
 **测试**：
 - `test_concurrent_same_sha_ingest`：两线程 barrier 同时 ingest 同一文件 → 同一 `source_file_id`，`source_files` 恰好 1 行；
-- `test_blob_after_rollback_is_detected_and_cleanable`：blob 已 rename、DB 回滚（模拟 commit 失败）→ 巡检识别为孤儿，可安全清理。
+- `test_blob_after_rollback_is_detected_and_cleanable`：blob 已 rename、**调用方主动 `rollback()`**（等价语义模拟，不是真实 commit 故障）→ 巡检识别为孤儿，可安全清理；
+- **验证边界**：真实 commit 故障（连接中断、延迟约束失败等）**尚未验证**；tmp 写失败 / rename 失败**尚未验证**（P2-01）。
 
 ### 3.3 对既有测试与 G2-A 流程影响
 
@@ -111,6 +117,18 @@
 
 ---
 
+### 3.4 验证边界（主动模拟 vs 真实故障）
+
+| 路径 | 验证方式 | 结论 |
+|---|---|---|
+| 并发同 SHA ingest | 双线程 + `Barrier(2)` + 两个独立连接（真实并发） | **已验证** |
+| blob 已写、DB 未提交 | 调用方主动 `writer.rollback()`（主动回滚模拟） | **等价语义已验证** |
+| 真实 commit 故障（连接中断/延迟约束失败） | 未测试 | **NOT VERIFIED** |
+| tmp 写入失败 / rename 失败 | 未测试 | **NOT CHECKED（P2-01）** |
+| 孤儿清理 TOCTOU | 未测试；CLI 未接入巡检 | **NOT VERIFIED（E 批前）** |
+
+> 不得把"主动 rollback 模拟"表述为"真实 commit 故障已覆盖"。
+
 ## 7. 结论（必须区分的四件事）
 
 1. **代码修复是否完成**：D1、D2 已完成，测试通过；
@@ -123,7 +141,7 @@
 
 ## 8. 下一阶段建议
 
-1. WorkBuddy 对 F1 与本轮收尾做针对性复核；
+1. F1 已由 WorkBuddy 复核 PASS；本轮收尾的整改项（F1 位置、D4/D5/D6/D8 补登、回退条件描述）由 WorkBuddy 抽查；
 2. ChatGPT 裁定 G1 冻结状态与 G2-A 验收；
 3. 授权后按《G2-A 持久库迁移准备》执行 023→020，并跑 P1 端到端验收；
 4. 验收通过后再讨论 G2-B 多文档研究验证；本轮不启动。
