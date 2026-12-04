@@ -265,6 +265,110 @@ def cmd_knowledge_review(args) -> int:
     return 0
 
 
+def cmd_research_workflow(args) -> int:
+    if args.research_action == "pack":
+        return cmd_research_pack(args)
+    from .services.research_workflow import (ResearchWorkflowError, add_finding,
+                                             build_brief, build_comparison,
+                                             ensure_findings, history_research,
+                                             review_comparison, show_research)
+
+    settings, conn = _g2a_conn()
+    try:
+        if args.research_action == "compare":
+            if args.review_candidate:
+                result = review_comparison(
+                    conn, out_root=args.out, research_id=args.research_id,
+                    candidate_id=args.review_candidate, status=args.review_status,
+                    note=args.note or "", reviewer=args.reviewer or "")
+            else:
+                result = build_comparison(conn, out_root=args.out,
+                                          research_id=args.research_id)
+        elif args.research_action == "findings":
+            if args.findings_action == "list":
+                doc = ensure_findings(conn, out_root=args.out, research_id=args.research_id)
+                result = {"status": "ok", "research_id": args.research_id,
+                          "findings": doc["findings"]}
+            else:
+                result = add_finding(
+                    conn, out_root=args.out, research_id=args.research_id,
+                    finding_type=args.finding_type, statement=args.statement,
+                    supporting_evidence_ids=args.evidence_ids or [],
+                    confidence=args.confidence, reviewer=args.reviewer,
+                    human_note=args.note or "", reasoning=args.reasoning,
+                    uncertainty=args.uncertainty,
+                    alternative_explanation=args.alternative)
+        elif args.research_action == "brief":
+            result = build_brief(conn, out_root=args.out, research_id=args.research_id)
+        elif args.research_action == "show":
+            result = show_research(conn, out_root=args.out, research_id=args.research_id)
+        elif args.research_action == "history":
+            result = history_research(conn, out_root=args.out, research_id=args.research_id)
+        else:
+            raise ResearchWorkflowError("未知 research action")
+    except (ResearchWorkflowError, OSError, ValueError) as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
+        return 2
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_research_pack(args) -> int:
+    from .services.research import ResearchPackError, build_research_pack
+
+    comparison_groups = None
+    if args.comparison_groups:
+        comparison_groups = []
+        for raw in args.comparison_groups:
+            try:
+                value = json.loads(raw)
+            except ValueError as exc:
+                print(json.dumps({"status": "error", "error": "comparison-group 不是合法 JSON：%s" % exc},
+                                 ensure_ascii=False, indent=2))
+                return 2
+            if isinstance(value, dict):
+                value = [value]
+            if not isinstance(value, list):
+                print(json.dumps({"status": "error", "error": "comparison-group 必须是对象或数组"},
+                                 ensure_ascii=False, indent=2))
+                return 2
+            comparison_groups.extend(value)
+    publication_notes = None
+    if args.source_publication_notes:
+        try:
+            publication_notes = json.loads(args.source_publication_notes)
+        except ValueError as exc:
+            print(json.dumps({"status": "error", "error": "source-publication-notes 不是合法 JSON：%s" % exc},
+                             ensure_ascii=False, indent=2))
+            return 2
+        if not isinstance(publication_notes, dict):
+            print(json.dumps({"status": "error", "error": "source-publication-notes 必须是对象"},
+                             ensure_ascii=False, indent=2))
+            return 2
+    settings, conn = _g2a_conn()
+    try:
+        result = build_research_pack(
+            conn, out_root=args.out, research_id=args.research_id,
+            title=args.title, research_question=args.question,
+            geography=args.geography, time_range=args.time_range,
+            keywords=args.keywords, source_ids=args.source_ids,
+            unit_codes=args.unit_codes,
+            reprint_source_ids=args.reprint_sources,
+            reprint_unit_codes=args.reprint_units,
+            known_missing_years=args.known_missing_years,
+            source_publication_notes=publication_notes,
+            comparison_groups=comparison_groups)
+    except ResearchPackError as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
+        return 2
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_knowledge_brief(args) -> int:
     from .services.knowledge_brief import build_knowledge_brief, render_text
 
@@ -507,6 +611,91 @@ def main(argv=None) -> int:
     kbrief.add_argument("--limit", type=int, default=20)
     kbrief.add_argument("--format", choices=["json", "text"], default="json")
     kbrief.set_defaults(func=cmd_knowledge_brief)
+
+    rp = sub.add_parser("research-pack", help="B1：只读 Research Pack")
+    rp.add_argument("--research-id", required=True)
+    rp.add_argument("--out", default="data/research", help="研究输出根目录")
+    rp.add_argument("--title")
+    rp.add_argument("--question", dest="question")
+    rp.add_argument("--geography")
+    rp.add_argument("--time-range", help="YYYY-YYYY")
+    rp.add_argument("--keyword", action="append", dest="keywords")
+    rp.add_argument("--unit-code", action="append", dest="unit_codes")
+    rp.add_argument("--source-id", action="append", dest="source_ids")
+    rp.add_argument("--reprint-source", action="append", dest="reprint_sources")
+    rp.add_argument("--reprint-unit", action="append", dest="reprint_units")
+    rp.add_argument("--known-missing-year", action="append", type=int, dest="known_missing_years")
+    rp.add_argument("--source-publication-notes", dest="source_publication_notes",
+                    help="source_id → 发布日期说明的 JSON 对象")
+    rp.add_argument("--comparison-group", action="append", dest="comparison_groups",
+                    help="研究组配置 JSON（object 或 array）")
+    rp.set_defaults(func=cmd_research_pack)
+
+    research = sub.add_parser("research", help="B1：研究工作流")
+    research_sub = research.add_subparsers(dest="research_action", required=True)
+    rp_pack = research_sub.add_parser("pack", help="生成 Research Pack")
+    rp_pack.add_argument("--research-id", required=True)
+    rp_pack.add_argument("--out", default="data/research")
+    rp_pack.add_argument("--title")
+    rp_pack.add_argument("--question", dest="question")
+    rp_pack.add_argument("--geography")
+    rp_pack.add_argument("--time-range")
+    rp_pack.add_argument("--keyword", action="append", dest="keywords")
+    rp_pack.add_argument("--unit-code", action="append", dest="unit_codes")
+    rp_pack.add_argument("--source-id", action="append", dest="source_ids")
+    rp_pack.add_argument("--reprint-source", action="append", dest="reprint_sources")
+    rp_pack.add_argument("--reprint-unit", action="append", dest="reprint_units")
+    rp_pack.add_argument("--known-missing-year", action="append", type=int, dest="known_missing_years")
+    rp_pack.add_argument("--source-publication-notes", dest="source_publication_notes")
+    rp_pack.add_argument("--comparison-group", action="append", dest="comparison_groups")
+    rp_pack.set_defaults(func=cmd_research_workflow)
+
+    rp_compare = research_sub.add_parser("compare", help="生成/复核跨来源比较")
+    rp_compare.add_argument("--research-id", required=True)
+    rp_compare.add_argument("--out", default="data/research")
+    rp_compare.add_argument("--review-candidate")
+    rp_compare.add_argument("--review-status", default="unresolved")
+    rp_compare.add_argument("--note")
+    rp_compare.add_argument("--reviewer")
+    rp_compare.set_defaults(func=cmd_research_workflow)
+
+    rp_find = research_sub.add_parser("findings", help="研究判断管理")
+    rp_find.add_argument("--research-id")
+    rp_find.add_argument("--out", default="data/research")
+    rp_find_sub = rp_find.add_subparsers(dest="findings_action", required=True)
+    rp_find_list = rp_find_sub.add_parser("list")
+    rp_find_list.add_argument("--research-id", required=True)
+    rp_find_list.add_argument("--out", default="data/research")
+    rp_find_list.set_defaults(func=cmd_research_workflow)
+    rp_find_add = rp_find_sub.add_parser("add")
+    rp_find_add.add_argument("--research-id", required=True)
+    rp_find_add.add_argument("--out", default="data/research")
+    rp_find_add.add_argument("--type", required=True, dest="finding_type",
+                             choices=["verified_fact", "inference", "unknown", "research_hypothesis"])
+    rp_find_add.add_argument("--statement", required=True)
+    rp_find_add.add_argument("--evidence-id", action="append", dest="evidence_ids")
+    rp_find_add.add_argument("--confidence", default="medium")
+    rp_find_add.add_argument("--reviewer")
+    rp_find_add.add_argument("--note")
+    rp_find_add.add_argument("--reasoning")
+    rp_find_add.add_argument("--uncertainty")
+    rp_find_add.add_argument("--alternative")
+    rp_find_add.set_defaults(func=cmd_research_workflow)
+
+    rp_brief = research_sub.add_parser("brief", help="生成 Research Brief")
+    rp_brief.add_argument("--research-id", required=True)
+    rp_brief.add_argument("--out", default="data/research")
+    rp_brief.set_defaults(func=cmd_research_workflow)
+
+    rp_show = research_sub.add_parser("show", help="查看研究状态")
+    rp_show.add_argument("--research-id", required=True)
+    rp_show.add_argument("--out", default="data/research")
+    rp_show.set_defaults(func=cmd_research_workflow)
+
+    rp_hist = research_sub.add_parser("history", help="查看研究历史")
+    rp_hist.add_argument("--research-id", required=True)
+    rp_hist.add_argument("--out", default="data/research")
+    rp_hist.set_defaults(func=cmd_research_workflow)
 
     verify = sub.add_parser("verify-blobs", help="G2-A：巡检已登记 Blob 的完整性")
     verify.add_argument("--storage")
