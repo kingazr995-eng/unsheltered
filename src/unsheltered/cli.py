@@ -208,6 +208,37 @@ def cmd_knowledge_import(args) -> int:
     return 0
 
 
+def cmd_knowledge_search(args) -> int:
+    from .services.knowledge_search import search_knowledge
+
+    settings, conn = _g2a_conn()
+    try:
+        result = search_knowledge(conn, code=args.code, kind=args.kind,
+                                  query=args.query, limit=args.limit)
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if result["status"] == "invalid_query":
+        return 2
+    return 0
+
+
+def cmd_knowledge_get(args) -> int:
+    from .services.knowledge_search import get_knowledge
+
+    settings, conn = _g2a_conn()
+    try:
+        result = get_knowledge(conn, args.code)
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if result["status"] == "invalid_query":
+        return 2
+    if result["status"] == "evidence_unavailable":
+        return 3
+    return 0
+
+
 def cmd_g2a_verify_blobs(args) -> int:
     from .services.blob_audit import verify_all
 
@@ -384,6 +415,17 @@ def main(argv=None) -> int:
     kimp.add_argument("--batch-id")
     kimp.add_argument("--actor", default="cli")
     kimp.set_defaults(func=cmd_knowledge_import)
+
+    ksearch = sub.add_parser("knowledge-search", help="G2-B：只读知识检索（code/kind/关键词）")
+    ksearch.add_argument("--code")
+    ksearch.add_argument("--kind", choices=["concept", "theory", "fact", "case", "opinion", "method"])
+    ksearch.add_argument("--query")
+    ksearch.add_argument("--limit", type=int, default=20)
+    ksearch.set_defaults(func=cmd_knowledge_search)
+
+    kget = sub.add_parser("knowledge-get", help="G2-B：按 code 获取知识及全部证据链")
+    kget.add_argument("--code", required=True)
+    kget.set_defaults(func=cmd_knowledge_get)
 
     verify = sub.add_parser("verify-blobs", help="G2-A：巡检已登记 Blob 的完整性")
     verify.add_argument("--storage")
