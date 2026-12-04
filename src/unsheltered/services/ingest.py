@@ -153,14 +153,29 @@ def attach_file(conn, source_id: str, src_path: str, storage_root: str,
                 "size_bytes": int(existing[3]), "storage_path": existing[4],
                 "deduplicated": True}
 
-    source_file_id = conn.execute(
-        """INSERT INTO source_files
-           (source_id, sha256, size_bytes, mime, storage_path, role, origin)
-           VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (source_id, ref.sha256, ref.size_bytes, _guess_mime(src_path, mime),
-         ref.storage_path, role,
-         json.dumps({"src_path": os.path.abspath(src_path),
-                     "collected_at": spec_time()}, ensure_ascii=False))).fetchone()[0]
+    import psycopg
+    try:
+        with conn.transaction():
+            source_file_id = conn.execute(
+                """INSERT INTO source_files
+                   (source_id, sha256, size_bytes, mime, storage_path, role, origin)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                (source_id, ref.sha256, ref.size_bytes, _guess_mime(src_path, mime),
+                 ref.storage_path, role,
+                 json.dumps({"src_path": os.path.abspath(src_path),
+                             "collected_at": spec_time()}, ensure_ascii=False))).fetchone()[0]
+    except psycopg.errors.UniqueViolation:
+        # D2：并发同 SHA ingest —— 另一事务已登记，本事务回查并复用
+        existing = conn.execute(
+            """SELECT id, source_id, sha256, size_bytes, storage_path
+               FROM source_files WHERE sha256=%s""", (ref.sha256,)).fetchone()
+        if not existing:
+            raise
+        if str(existing[1]) != source_id:
+            raise IngestError("文件已登记到其他 source：%s" % existing[1])
+        return {"source_file_id": str(existing[0]), "sha256": ref.sha256,
+                "size_bytes": int(existing[3]), "storage_path": existing[4],
+                "deduplicated": True}
     conn.execute(
         """INSERT INTO audit_log (actor, action, entity, entity_id, detail)
            VALUES (%s, 'source_file.attach', 'source_files', %s, %s)""",

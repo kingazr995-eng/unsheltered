@@ -264,6 +264,117 @@ def test_parse_failure_leaves_no_document(env, tmp_path):
         conn.close()
 
 
+def test_unparsed_source_file_is_not_orphan(env, storage, tmp_path):
+    """D1：入库但尚未解析的 source_file，其 blob 不得被识别为孤儿。"""
+    from dbtest import open_guarded
+    from unsheltered.inbox import find_orphan_blobs
+    from unsheltered.storage import sha256_file
+
+    payload = tmp_path / "unparsed.pdf"
+    payload.write_bytes(open(P1, "rb").read() + b"\n%unparsed")
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        spec = ingest_svc.SourceSpec(kind="report", title="未解析资料", year=2024)
+        result = ingest_svc.ingest(conn, storage, str(payload), spec, actor="test")
+        from unsheltered.inbox import _discard_orphan_blob
+        orphans = find_orphan_blobs(conn, storage)
+        assert result["storage_path"] not in orphans
+        digest = sha256_file(str(payload))[0]
+        assert digest not in {os.path.basename(p) for p in orphans}
+        # 清理逻辑也不得删除"已入库但未解析"的 blob
+        _discard_orphan_blob(conn, digest, result["storage_path"], True)
+        assert os.path.exists(result["storage_path"])
+    finally:
+        conn.close()
+
+
+def test_blob_after_rollback_is_detected_and_cleanable(env, storage, parsed, tmp_path):
+    """D2：blob rename 成功但 DB 未提交 → 可被巡检识别并安全清理。"""
+    from dbtest import open_guarded
+    from unsheltered.inbox import _discard_orphan_blob, find_orphan_blobs
+    from unsheltered.storage import sha256_file
+
+    payload = tmp_path / "rollback.pdf"
+    payload.write_bytes(open(P1, "rb").read() + b"\n%rollback")
+    digest, _size = sha256_file(str(payload))
+    source_id = parsed["ingest"]["source_id"]
+
+    writer = open_guarded(env["settings"], env["pgdata"], autocommit=False)
+    try:
+        info = ingest_svc.attach_file(writer, source_id, str(payload), storage, actor="test")
+        writer.rollback()  # 模拟 DB 提交失败：blob 已 rename，但行未提交
+    finally:
+        writer.close()
+
+    checker = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        blob = info["storage_path"]
+        assert os.path.exists(blob)
+        assert blob in find_orphan_blobs(checker, storage)
+        _discard_orphan_blob(checker, digest, blob, True)
+        assert not os.path.exists(blob)
+        assert blob not in find_orphan_blobs(checker, storage)
+    finally:
+        checker.close()
+
+
+def test_concurrent_same_sha_ingest(env, storage, parsed, tmp_path):
+    """D2：并发同 SHA ingest 不得重复/覆盖/报错，最终只有一行。"""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from dbtest import open_guarded
+
+    payload = tmp_path / "concurrent.pdf"
+    payload.write_bytes(open(P1, "rb").read() + b"\n%concurrent")
+    source_id = parsed["ingest"]["source_id"]
+    barrier = threading.Barrier(2)
+
+    def worker():
+        conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+        try:
+            barrier.wait(timeout=10)
+            info = ingest_svc.attach_file(conn, source_id, str(payload), storage, actor="test")
+            return info["source_file_id"]
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ids = [f.result() for f in [pool.submit(worker) for _ in range(2)]]
+    assert ids[0] == ids[1]
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        from unsheltered.storage import sha256_file
+        digest = sha256_file(str(payload))[0]
+        assert conn.execute("SELECT count(*) FROM source_files WHERE sha256=%s",
+                            (digest,)).fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM source_files WHERE id=%s",
+                            (ids[0],)).fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_legacy_document_blob_not_orphan(env, storage):
+    """D1 兼容：020 之前用 inbox 登记的 document（无 source_file_id）不算孤儿。"""
+    from dbtest import open_guarded
+    from unsheltered.inbox import find_orphan_blobs
+
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        source_id = conn.execute("""INSERT INTO sources (kind,title,year,page_count)
+                                    VALUES ('book','legacy 资料',2024,10) RETURNING id""").fetchone()[0]
+        digest = "c" * 64
+        conn.execute("""INSERT INTO documents
+            (source_id, version, is_current, kind, parser, file_sha256, page_count, status)
+            VALUES (%s,1,false,'pdf','manual',%s,10,'pending')""", (source_id, digest))
+        blob = os.path.join(storage, digest[:2], digest)
+        os.makedirs(os.path.dirname(blob), exist_ok=True)
+        with open(blob, "wb") as fh:
+            fh.write(b"legacy")
+        assert blob not in find_orphan_blobs(conn, storage)
+    finally:
+        conn.close()
+
+
 def test_cli_end_to_end(env, tmp_path, monkeypatch):
     """CLI 子命令接入冒烟：ingest → parse → search → brief。"""
     from unsheltered import cli

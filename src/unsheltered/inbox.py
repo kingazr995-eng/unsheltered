@@ -238,11 +238,9 @@ def _discard_orphan_blob(conn, digest: str, blob: Optional[str], created_blob: b
     if not created_blob or not blob or not os.path.exists(blob):
         return
     try:
-        refs = conn.execute(
-            "SELECT count(*) FROM documents WHERE file_sha256 = %s", (digest,)).fetchone()[0]
+        if _blob_referenced(conn, digest):
+            return
     except Exception:  # noqa: BLE001 - 无法确认引用时保守不删
-        return
-    if refs:
         return
     try:
         os.chmod(blob, 0o644)
@@ -251,10 +249,29 @@ def _discard_orphan_blob(conn, digest: str, blob: Optional[str], created_blob: b
         pass
 
 
-def find_orphan_blobs(conn, storage_root: str) -> List[str]:
-    """列出"存储里有、数据库里没有任何 document 引用"的 blob（兜底巡检）。
+def _blob_referenced(conn, digest: str) -> bool:
+    """Blob 是否被登记（D1）。
 
-    用于发现崩溃/异常路径遗留的文件；不代表可以随便删除——删除前应人工确认。
+    身份以 `source_files.sha256` 为准：入库即登记，尚未解析的 source_file 也必须算引用。
+    兼容 020 之前的环境：source_files 表不存在时，回退到 documents.file_sha256（旧 ingress）。
+    """
+    has_source_files = conn.execute(
+        "SELECT to_regclass('public.source_files')").fetchone()[0]
+    if has_source_files is not None:
+        row = conn.execute(
+            "SELECT 1 FROM source_files WHERE sha256 = %s LIMIT 1", (digest,)).fetchone()
+        if row is not None:
+            return True
+    row = conn.execute(
+        "SELECT 1 FROM documents WHERE file_sha256 = %s LIMIT 1", (digest,)).fetchone()
+    return row is not None
+
+
+def find_orphan_blobs(conn, storage_root: str) -> List[str]:
+    """列出"存储里有、但没有任何 source_file/document 引用"的 blob（兜底巡检）。
+
+    D1：引用身份优先 source_files.sha256（入库即存在，未解析也不算孤儿）；
+    pre-020 环境回退 documents.file_sha256。不代表可以随便删除——删除前应人工确认。
     """
     orphans: List[str] = []
     if not os.path.isdir(storage_root):
@@ -266,9 +283,7 @@ def find_orphan_blobs(conn, storage_root: str) -> List[str]:
             if any(c not in "0123456789abcdef" for c in name):
                 continue
             path = os.path.join(root, name)
-            row = conn.execute(
-                "SELECT 1 FROM documents WHERE file_sha256 = %s LIMIT 1", (name,)).fetchone()
-            if row is None:
+            if not _blob_referenced(conn, name):
                 orphans.append(path)
     return sorted(orphans)
 
