@@ -11,10 +11,14 @@ import pytest
 
 from unsheltered import migrations
 from unsheltered.services import brief as brief_svc
+from unsheltered.services import blob_audit
+from uuid import UUID
+
 from unsheltered.services import ingest as ingest_svc
 from unsheltered.services import parse as parse_svc
 from unsheltered.services import review as review_svc
 from unsheltered.services import search as search_svc
+from unsheltered import storage as storage_svc
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 P1 = os.path.join(ROOT, "tests", "fixtures", "p1", "P1.pdf")
@@ -371,6 +375,195 @@ def test_legacy_document_blob_not_orphan(env, storage):
         with open(blob, "wb") as fh:
             fh.write(b"legacy")
         assert blob not in find_orphan_blobs(conn, storage)
+    finally:
+        conn.close()
+
+
+def test_verify_hit_rejects_invalid_ranges(env, parsed):
+    """B1/B2：负数、越界、空/反向区间、非法类型都必须拒绝。"""
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        hit = search_svc.search_chunks(conn, "情境教学", limit=1)[0]
+        assert brief_svc.verify_hit(conn, hit) is True
+        bad_ranges = [
+            [[-1, 5]], [[5, 5]], [[6, 5]], [[0, 10 ** 9]],
+            [[0.0, 5]], [[True, 5]], [[0, "5"]], [[0]], [[None, 1]],
+            [0, 5], "not-a-list", [],
+        ]
+        for ranges in bad_ranges:
+            broken = dict(hit, ranges=ranges)
+            assert brief_svc.verify_hit(conn, broken) is False, ranges
+        assert brief_svc.verify_hit(conn, dict(hit, quote="伪造")) is False
+        assert brief_svc.verify_hit(conn, dict(hit, page_start="1")) is False
+    finally:
+        conn.close()
+
+
+def test_manifest_tamper_rejects_brief(env, parsed):
+    """C1：规范化证据文件被篡改后，Brief 必须拒绝生成。"""
+    from dbtest import open_guarded
+    path = os.path.join(parse_svc.ARTIFACTS, parsed["parse"]["parsing_run_id"],
+                        "normalized", "normalized.json")
+    original = open(path, "rb").read()
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        run_id = parsed["parse"]["parsing_run_id"]
+        try:
+            with open(path, "wb") as fh:
+                fh.write(original + b"\n")
+            with pytest.raises(brief_svc.BriefError) as exc:
+                brief_svc._normalized_pages(conn, run_id)
+            assert "manifest 哈希不匹配" in str(exc.value)
+        finally:
+            with open(path, "wb") as fh:
+                fh.write(original)
+        assert brief_svc._normalized_pages(conn, run_id)
+    finally:
+        conn.close()
+
+
+def test_blob_tamper_blocks_parse(env, storage, tmp_path, monkeypatch):
+    """C2：Blob 被篡改后，解析入口必须拒绝使用（不是仅函数存在）。"""
+    from dbtest import open_guarded
+    payload = tmp_path / "tamper.pdf"
+    payload.write_bytes(open(P1, "rb").read() + b"\n%tamper")
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        spec = ingest_svc.SourceSpec(kind="report", title="Blob 篡改测试", year=2024)
+        info = ingest_svc.ingest(conn, storage, str(payload), spec, actor="test")
+        blob = info["storage_path"]
+        os.chmod(blob, 0o644)
+        with open(blob, "wb") as fh:
+            fh.write(b"tampered")
+        with pytest.raises(parse_svc.ParseError) as exc:
+            parse_svc.parse_document(conn, info["source_file_id"], actor="test")
+        assert "Blob 完整性校验失败" in str(exc.value)
+        assert conn.execute("SELECT count(*) FROM documents WHERE source_file_id=%s",
+                            (info["source_file_id"],)).fetchone()[0] == 0
+        run = conn.execute("""SELECT status, error_class, error_message_redacted
+                              FROM parsing_runs WHERE source_file_id=%s
+                              ORDER BY created_at DESC LIMIT 1""",
+                           (info["source_file_id"],)).fetchone()
+        assert run[0] == "failed" and run[1] == "ParseFailed"
+        assert "Blob 完整性" in (run[2] or "")
+        report = blob_audit.verify_all(conn, storage)
+        assert report["ok"] is False
+        assert any(m["source_file_id"] == info["source_file_id"] for m in report["mismatches"])
+        # 巡检 CLI 实际可用且对篡改返回非 0
+        from unsheltered import cli
+        settings = env["settings"]
+        monkeypatch.setenv("POSTGRES_SOCKET_DIR", settings.pg_socket_dir)
+        monkeypatch.setenv("POSTGRES_PORT", str(settings.pg_port))
+        monkeypatch.setenv("POSTGRES_DB", settings.pg_db)
+        monkeypatch.setenv("POSTGRES_USER", settings.pg_user)
+        monkeypatch.delenv("POSTGRES_HOST", raising=False)
+        monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
+        import io, contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert cli.main(["verify-blobs", "--storage", storage]) == 1
+        assert report["mismatches"][0]["expected_sha256"] in out.getvalue()
+    finally:
+        conn.close()
+
+
+def test_retry_failed_task_same_key(env, tmp_path, monkeypatch):
+    """A3：同 key 失败重试；首次失败不产生 document，重试成功后可追溯。"""
+    from dbtest import open_guarded
+    payload = tmp_path / "retry.pdf"
+    payload.write_bytes(open(P1, "rb").read() + b"\n%retry")
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        spec = ingest_svc.SourceSpec(kind="report", title="失败重试测试", year=2024)
+        info = ingest_svc.ingest(conn, str(tmp_path / "retry-blobs"), str(payload), spec, actor="test")
+        original = parse_svc._run
+        calls = {"n": 0}
+
+        def flaky(cmd, cwd):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise parse_svc.ParseError("injected first failure")
+            return original(cmd, cwd)
+
+        monkeypatch.setattr(parse_svc, "_run", flaky)
+        with pytest.raises(parse_svc.ParseError):
+            parse_svc.parse_document(conn, info["source_file_id"], actor="test")
+        assert conn.execute("SELECT count(*) FROM documents WHERE source_file_id=%s",
+                            (info["source_file_id"],)).fetchone()[0] == 0
+        first_task = conn.execute("""SELECT id, status, attempts FROM task_runs
+                                     WHERE id=(SELECT task_id FROM parsing_runs
+                                               WHERE source_file_id=%s ORDER BY created_at DESC LIMIT 1)""",
+                                  (info["source_file_id"],)).fetchone()
+        assert first_task[1] == "failed" and first_task[2] == 0
+        first_run = conn.execute("""SELECT status FROM parsing_runs WHERE source_file_id=%s
+                                    ORDER BY created_at DESC LIMIT 1""",
+                                 (info["source_file_id"],)).fetchone()[0]
+        assert first_run == "failed"
+
+        second = parse_svc.parse_document(conn, info["source_file_id"], actor="test")
+        assert second["chunk_count"] > 0
+        task = conn.execute("""SELECT status, attempts FROM task_runs WHERE id=%s""",
+                            (first_task[0],)).fetchone()
+        assert task[0] == "succeeded" and task[1] == 1
+        doc = conn.execute("""SELECT d.id, d.parsing_run_id, r.status
+                              FROM documents d JOIN parsing_runs r ON r.id=d.parsing_run_id
+                              WHERE d.source_file_id=%s""", (info["source_file_id"],)).fetchone()
+        assert doc is not None and doc[2] == "succeeded"
+        assert doc[0] == UUID(second["document_id"])
+    finally:
+        conn.close()
+
+
+def test_tmp_write_failure_cleanup(env, storage, tmp_path, monkeypatch):
+    """A1：fsync 失败 → 临时文件清理、无最终 Blob、无 DB 行。"""
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        source_id = ingest_svc.register_source(
+            conn, ingest_svc.SourceSpec(kind="report", title="tmp 失败测试", year=2024), actor="test")
+        payload = tmp_path / "tmpfail.pdf"
+        payload.write_bytes(b"tmp-failure")
+
+        def boom(_fd):
+            raise OSError("injected fsync failure")
+
+        monkeypatch.setattr(storage_svc.os, "fsync", boom)
+        with pytest.raises(storage_svc.StorageError):
+            ingest_svc.attach_file(conn, source_id, str(payload), storage, actor="test")
+        monkeypatch.undo()
+        assert conn.execute("SELECT count(*) FROM source_files WHERE source_id=%s",
+                            (source_id,)).fetchone()[0] == 0
+        leftovers = [n for _r, _d, fs in os.walk(storage) for n in fs if n.startswith(".tmp-")]
+        assert leftovers == []
+    finally:
+        conn.close()
+
+
+def test_rename_failure_cleanup(env, storage, tmp_path, monkeypatch):
+    """A1：rename 失败 → 临时文件清理、无最终 Blob、无 DB 行。"""
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        source_id = ingest_svc.register_source(
+            conn, ingest_svc.SourceSpec(kind="report", title="rename 失败测试", year=2024), actor="test")
+        payload = tmp_path / "renamefail.pdf"
+        payload.write_bytes(b"rename-failure")
+
+        def boom(_src, _dst):
+            raise OSError("injected rename failure")
+
+        monkeypatch.setattr(storage_svc.os, "replace", boom)
+        with pytest.raises(storage_svc.StorageError):
+            ingest_svc.attach_file(conn, source_id, str(payload), storage, actor="test")
+        monkeypatch.undo()
+        assert conn.execute("SELECT count(*) FROM source_files WHERE source_id=%s",
+                            (source_id,)).fetchone()[0] == 0
+        leftovers = [n for _r, _d, fs in os.walk(storage) for n in fs if n.startswith(".tmp-")]
+        assert leftovers == []
+        import hashlib
+        digest = hashlib.sha256(payload.read_bytes()).hexdigest()
+        assert not os.path.exists(os.path.join(storage, digest[:2], digest))
     finally:
         conn.close()
 

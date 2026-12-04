@@ -74,6 +74,12 @@ def put_blob(src_path: str, root: str) -> BlobRef:
             raise StorageError("临时文件哈希校验失败：%s" % tmp)
         os.chmod(tmp, 0o444)
         os.replace(tmp, target)
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise StorageError("Blob 写入失败（%s）：%s" % (type(exc).__name__, exc)) from None
     except Exception:
         try:
             os.unlink(tmp)

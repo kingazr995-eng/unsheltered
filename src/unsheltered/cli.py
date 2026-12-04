@@ -181,6 +181,19 @@ def cmd_g2a_search(args) -> int:
     return 0
 
 
+def cmd_g2a_verify_blobs(args) -> int:
+    from .services.blob_audit import verify_all
+
+    settings, conn = _g2a_conn()
+    try:
+        report = verify_all(conn, args.storage or os.environ.get(
+            "UNSHELTERED_STORAGE_DIR") or "managed_storage")
+    finally:
+        conn.close()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["ok"] else 1
+
+
 def cmd_g2a_brief(args) -> int:
     from .services.brief import BriefError, build_brief, render_markdown
 
@@ -335,6 +348,10 @@ def main(argv=None) -> int:
     search.add_argument("--query", required=True)
     search.add_argument("--limit", type=int, default=20)
     search.set_defaults(func=cmd_g2a_search)
+
+    verify = sub.add_parser("verify-blobs", help="G2-A：巡检已登记 Blob 的完整性")
+    verify.add_argument("--storage")
+    verify.set_defaults(func=cmd_g2a_verify_blobs)
 
     brief = sub.add_parser("brief", help="G2-A：Evidence Brief（带引用校验）")
     brief.add_argument("--query", required=True)

@@ -220,6 +220,11 @@ def parse_document(conn, source_file_id: str, parser: str = "pymupdf",
     os.makedirs(outdir, exist_ok=True)
 
     try:
+        # C2：关键 Blob 读取路径先做完整性校验，篡改后阻止解析
+        actual_sha, actual_size = sha256_file(blob_path)
+        if actual_sha != sha256:
+            raise ParseError("Blob 完整性校验失败：期望 %s，实际 %s（文件可能被篡改）"
+                             % (sha256, actual_sha))
         py = _parser_python(parser)
         _run([py, os.path.join(CONTROL, "run_parse.py"), "--parser", parser,
               "--input", blob_path, "--outdir", outdir, "--expect-sha256", sha256], ROOT)
