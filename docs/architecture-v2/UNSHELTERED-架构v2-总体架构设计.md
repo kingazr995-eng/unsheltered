@@ -1,7 +1,8 @@
 # UNSHELTERED 总体架构 v2 · 总体架构设计
 
 > 阶段：G1｜设计冻结
-> 基线：`cea8be6`
+> 输入材料基线：`cea8be6`（`docs/48` 现状盘点）
+> 设计包版本：`f38f9c2`（G1 原始）→ `4c9fddd`（G1-R1）→ 本轮 G1-R2
 > 输入：`docs/48-UNSHELTERED-架构v2-现状盘点与C1-2A冻结基线.md`
 > 性质：设计文档，**不含实现**；数据库变更均需后续迁移授权。
 > 配套文档：数据模型（02）、接口与任务（03）、15 项决策（04）、迁移与路线（05）、冻结评审（06）。
@@ -185,7 +186,7 @@ M8 运维横切（备份/权限/审计/成本）
 | 现有资产 | v2 处理 |
 |---|---|
 | `sources`(22 列) | 保留，新增 `published_at`/`collected_at`；`file_path` 标记 legacy |
-| `documents` | 语义收窄为"解析版本"，新增 `parsing_run_id`；`parser` CHECK 扩展（需迁移） |
+| `documents` | 语义收窄为"解析版本"，新增 `parsing_run_id`/`source_file_id`；`parser` CHECK 扩展；current 唯一粒度改为 per source_file（需迁移） |
 | `chunks` | 新增 5 列，`kind` 保留；迁移后新旧字段并存，逐步切换 |
 | `knowledge_units` | 新增 `chunk_id`/`stale`/`merged_into`/`version` |
 | `model_calls`/预算/账本 | 保留，新增 `task_id`/`budget_reservation_id` 关联 |

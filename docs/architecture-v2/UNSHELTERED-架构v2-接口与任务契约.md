@@ -1,6 +1,7 @@
 # UNSHELTERED 总体架构 v2 · 接口与任务契约
 
-> 阶段：G1｜设计冻结　基线：`cea8be6`
+> 阶段：G1｜设计冻结
+> 输入材料基线：`cea8be6`；设计包版本：`f38f9c2`（G1 原始）→ `4c9fddd`（G1-R1）→ 本轮 G1-R2
 > 本文定义模块接口、数据形状、任务状态机、失败语义、幂等与数据所有权。
 > **设计契约，不含实现。** 代码实施在 G2 批次中按本文实现并测试。
 
@@ -160,7 +161,7 @@ failed/partial ──requeue(手动)──> queued
 | rerank | 研究任务可选 LLM rerank（预算门禁）；默认关闭 |
 
 ### 6.3 过滤
-source_kind、年份区间、discipline、access、document 版本（默认 is_current=true）。
+source_kind、年份区间、discipline、access、document 版本（默认 `is_current=true`，**current 粒度按 source_file**：同一 source 的每个文件各有一个 current 版本；跨文件"source 当前版本"由 API 按 `source_files.role` 优先级派生，不依赖数据库唯一约束）。
 ### 6.4 定位
 返回 `pages/ranges` + `locator`，前端可跳原文；`source.access` 决定是否可展示原文。
 ### 6.5 索引刷新
@@ -178,7 +179,7 @@ REST 前缀 `/api/v1`，JSON；鉴权：本地 token（环境变量）换 sessio
 |---|---|---|---|
 | POST | /sources | 创建/导入资料（含文件上传） | admin |
 | GET | /sources | 列表（过滤/分页） | viewer |
-| GET | /sources/{id} | 详情（文件/版本/解析状态） | viewer |
+| GET | /sources/{id} | 详情（files[] 及每个文件的 current_document_id、解析状态） | viewer |
 | POST | /sources/{id}/parse | 触发解析 | admin |
 | GET | /documents/{id} | 解析版本与状态 | viewer |
 | GET | /documents/{id}/chunks | 结构对象分页 | viewer |

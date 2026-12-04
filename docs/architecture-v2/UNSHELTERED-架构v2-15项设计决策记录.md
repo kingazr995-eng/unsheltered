@@ -1,6 +1,7 @@
 # UNSHELTERED 总体架构 v2 · 15 项设计决策记录
 
-> 阶段：G1｜设计冻结　基线：`cea8be6`
+> 阶段：G1｜设计冻结
+> 输入材料基线：`cea8be6`；设计包版本：`f38f9c2`（G1 原始）→ `4c9fddd`（G1-R1）→ 本轮 G1-R2
 > 原始编号与原文保留自 `docs/48` §6，不改写问题；决策状态：**已决策 / 待验证 / 可延后**。
 > 本轮只决策，不执行迁移、不写业务代码。
 
@@ -60,7 +61,8 @@
 - **候选**：A. `parsing_runs` + `chunks.parsing_run_id`；B. 复用 document 版本；C. 仅 document 关联。
 - **推荐 A 变体**：`parsing_runs` 独立表 + `documents.parsing_run_id`（1:1），chunks 经 documents 关联。
 - **理由**：run 记录尝试（含失败），document 只记录成功/部分成功版本；chunks 加外键会造成大量冗余且解析产物已是 document 级。
-- **代价**：documents 加 1 列 + 新表；重解析生成新版本。
+- **代价**：documents 加 `parsing_run_id`/`source_file_id` + 新表；重解析生成新版本。
+- **粒度（审计整改 AUD-02B）**：`documents.version` 与 `is_current` 均按 **source_file** 维度；source 级"当前版本"由 API 派生，不设数据库唯一约束。
 - **依赖**：5。
 
 ### 决策 5｜chunks 扩展

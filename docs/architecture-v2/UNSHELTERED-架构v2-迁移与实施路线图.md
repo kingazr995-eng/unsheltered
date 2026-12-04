@@ -1,6 +1,7 @@
 # UNSHELTERED 总体架构 v2 · 迁移与实施路线图
 
-> 阶段：G1｜设计冻结　基线：`cea8be6`
+> 阶段：G1｜设计冻结
+> 输入材料基线：`cea8be6`；设计包版本：`f38f9c2` → `4c9fddd` → 本轮 G1-R2
 > 本文定义数据库迁移策略、A–E 批次、依赖关系、验收条件与回滚策略。
 > **本轮不执行迁移**；所有迁移脚本在后续批次编写、评审后由迁移角色执行。
 
@@ -49,7 +50,7 @@
 - `sources`：加 `published_at`、`collected_at`
 - `documents`：加 `parsing_run_id`；替换 `parser` CHECK（+pymupdf/pdfplumber）；`status` CHECK +needs_review
 - `chunks`：加 `obj_type`、`level`、`ranges`、`structure_status`、`table_data`
-- `documents`：加 `source_file_id`；用 `(source_file_id, version)` UNIQUE + `(file_sha256) WHERE is_current` 替换 018 的全局唯一（理由见数据模型 §2.3.1）
+- `documents`：加 `source_file_id`；建复合外键 `(source_file_id,file_sha256)→source_files(id,sha256)`（source_files 需 `UNIQUE(id,sha256)`）；current 粒度改为 **per source_file**；version 唯一改为 per source_file；替换 018 的全局唯一（完整生命周期见数据模型 §9）
 - 索引：`source_external_ids(scheme,normalized_value)` UNIQUE、`source_files(sha256)` UNIQUE、
   `documents(parsing_run_id)` UNIQUE、`documents(source_id,is_current)` 部分唯一、
   `review_items(stable_id)` UNIQUE、`review_items(status,created_at)`
@@ -58,7 +59,8 @@
 - 结构：`\d+` 五张表列齐全；CHECK 生效；
 - 约束空跑：插入重复 sha256/review stable_id 必须失败；
 - 行数：现有 0 业务行不受影响；指纹变化记录为新基线；
-- 回滚：`maintenance/rollback/020_rollback_source_structure.sql`（DROP 新表/新列，恢复旧 CHECK）。
+- 回滚：`maintenance/rollback/020_rollback_source_structure.sql`（DROP 新约束/索引/列；恢复 C1–C3 前做数据预检，失败中止；完整顺序见数据模型 §9）。
+- 019 交互：020 应用后不得再执行 019；020 回滚恢复 018 约束时若数据不兼容（存在重复非空 file_sha256）必须中止并报告，不得假成功。
 
 ### 021_knowledge（B 批）
 
@@ -82,7 +84,7 @@
 
 验证：索引创建耗时、查询计划、无 embedding 时查询降级；回滚 022（DROP INDEX/COLUMN）。
 
-### 023_task_model（A 批 schema，**先于 020**）
+### 023_task_model（A 批第一个迁移，**先于 020**；不得并入 C 批）
 
 新增：
 - `task_runs`（先建；020 的 `parsing_runs.task_id` 外键依赖此表）
@@ -125,14 +127,14 @@
 | 验收 | 场景 3、4；证据链可回溯；知识审核状态流转；检索返回原文定位 |
 | 回滚 | 021/022 rollback；重跑索引任务 |
 
-### C：AI 研究与生产引擎（023 数据 + 服务）
+### C：AI 研究与生产引擎（使用 A 批已应用的 023 schema + 服务；C 批不新增迁移）
 
 | 项 | 内容 |
 |---|---|
 | 交付 | task_profiles seed；prompt 版本管理（CLI/迁移 seed）；extract 服务（units+evidence）；research 服务（问题→报告）；预算联动；egress guard |
 | 依赖 | A（task schema）、B（检索/知识） |
 | 验收 | 场景 5；模型调用有 task_id/预算/成本；AI 推断隔离；报告含定位 |
-| 回滚 | 服务回退 + 023 rollback（数据保留） |
+| 回滚 | 服务回退；023 已在 A 批应用、保留（不在 C 批回滚） |
 
 ### D：交互与任务系统（worker + API/Web）
 
@@ -169,14 +171,24 @@ A ──→ B ──→ C ──→ D ──→ E
 1. **023 先建 `task_runs`/`task_profiles`**（020 的外键依赖）；再 **020** 建资料/结构对象；旧代码继续用旧字段（双写期开始）。
 2. A 批代码上线后，新解析写新字段；旧数据为空不影响。
 3. 021/022 在 A 稳定后应用；embedding 列允许 NULL。
-4. 023 schema 若在 A 批应用，则 C 批无需再迁移。
+4. **023 是 A 批的第一个迁移（先于 020），不是 C 批迁移；C 批不新增迁移。**
 5. 024 最后，且角色 runbook 需在维护窗口执行。
 
 **不变量**：任何批次不得 DROP 现有列/表；不得修改已登记迁移文件；回滚只撤销本批新增对象。
 
 ---
 
-## 4.1 Raw 一致性校验策略（审计整改）
+## 4.1 迁移批次归属（唯一口径）
+
+| 迁移 | 所属批次 | 说明 |
+|---|---|---|
+| 023_task_model | **A** | A 批第一个迁移；先于 020；不得描述为 C 批 |
+| 020_source_structure | **A** | 依赖 023；在 023 之后 |
+| 021_knowledge | B | 依赖 020 |
+| 022_retrieval | B | 依赖 020；启动前须完成决策 #7 |
+| 024_governance | E | 最后 |
+
+## 4.2 Raw 一致性校验策略（审计整改）
 
 **原则不变**：Raw 不可变；校验只读，不重写 blob、不修改原始文件。
 
@@ -195,7 +207,7 @@ A ──→ B ──→ C ──→ D ──→ E
 |---|---|---|
 | A | 020/023 rollback（DROP 新表/新列/恢复 CHECK）+ dump 恢复 | 新数据丢失（可重建） |
 | B | 021/022 rollback；保留原表数据 | 知识/索引丢失 |
-| C | 停服务；023 若已应用可保留 | 任务记录保留 |
+| C | 停服务；无 schema 回滚（023 属 A 批，保留） | 任务记录保留 |
 | D | 停 API/worker；无 schema 依赖 | 无 |
 | E | 角色 REVOKE；恢复演练快照；一致性校验报告归档 | 无业务数据影响 |
 

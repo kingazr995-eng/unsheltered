@@ -1,6 +1,8 @@
 # UNSHELTERED 总体架构 v2 · 数据模型与关系设计
 
-> 阶段：G1｜设计冻结　基线：`cea8be6`
+> 阶段：G1｜设计冻结
+> 输入材料基线：`cea8be6`（docs/48 现状盘点）
+> 设计包版本：`f38f9c2`（G1 原始设计）→ `4c9fddd`（G1-R1 整改）→ 本轮 G1-R2 整改提交
 > 本文定义实体、关系、字段、约束与三层边界；**不执行迁移**。
 > 字段类型沿用现有 PostgreSQL 16 约定；新表/新列只给设计，迁移脚本在实施批次中编写并审批。
 
@@ -75,6 +77,7 @@ audit_log（横切）
 | created_at | timestamptz | NOT NULL |
 
 约束：`UNIQUE(sha256)` 即全局去重；同一 source 允许多个 role。
+**复合唯一（迁移 020）**：`UNIQUE (id, sha256)`，作为 `documents` 复合外键的目标（PostgreSQL 外键必须引用一组列上的唯一约束，`id` 主键本身不足以让 `(id, sha256)` 成为外键目标）。
 **不改用 `assets`**：现有 `assets` 是视频脚本资产（`asset_usages.script_id`），与原始资料无关（差异见评审报告）。
 
 #### 2.3.1 `source_files.sha256` 与 `documents.file_sha256` 的语义关系
@@ -86,7 +89,17 @@ audit_log（横切）
 | `source_files.sha256` | Raw 层 | **原始文件字节**的内容哈希（权威内容身份） | **全局唯一**（同一文件只存一份 blob） | ingest 服务 |
 | `documents.file_sha256` | Structured 层 | 该解析版本**所依据的输入文件哈希**；是 source_files.sha256 的引用副本（反规范化，便于不 join 查询与完整性校验） | **不全局唯一**（同一文件可有多解析版本）；改为「同一 source_file 仅一个 current 版本」的部分唯一索引 | parse 服务（取自 source_files.sha256，禁止自行计算成不同值） |
 
-引用关系：`documents.source_file_id → source_files.id`；`documents.file_sha256` 必须等于所引用 source_files.sha256（由 parse.persist 校验，失败则拒绝入库）。
+引用关系（**数据库级，不只应用层**）：
+- `documents.source_file_id uuid NULL` → FK `source_files(id)`；
+- **复合外键**：`FOREIGN KEY (source_file_id, file_sha256) REFERENCES source_files (id, sha256)`，
+  要求 `source_files UNIQUE (id, sha256)`；
+- 该复合外键由数据库强制 `documents.file_sha256 = 所引用 source_files.sha256`，应用层校验仅作早失败提示；
+- 复合外键使用默认 `MATCH SIMPLE`：任一引用列为 NULL 时不检查，因此：
+  - 历史行（`source_file_id IS NULL`）不受影响；
+  - 新增 `CHECK (source_file_id IS NULL OR file_sha256 IS NOT NULL)`，禁止"有文件归属但无哈希"的新行；
+  - 020 迁移预检：若存在无法映射的旧 `documents` 行，迁移**中止并报错**，不静默放行。
+
+**为什么不用触发器**：复合外键是声明式、可被 `pg_dump`/恢复/并发写入统一强制，且无需维护触发器逻辑；触发器仅作为复合外键不可用时的备选（本设计不采用）。
 
 **与迁移 018 的关系（显式整改）**：
 - 迁移 018 建立了 `documents_file_sha256_unique UNIQUE(file_sha256)`；该约束在"一份文件多解析版本"模型下会阻塞历史版本。
@@ -139,14 +152,25 @@ audit_log（横切）
 - `parsing_run_id uuid FK parsing_runs(id) UNIQUE`（一次 run 最多一个 document）；
 - `source_file_id uuid FK source_files(id)`（版本归属的原始文件；`file_sha256` 必须与其 sha256 一致）。
 
-**唯一约束调整（迁移 020）**：用 `UNIQUE(source_file_id, version)` + `UNIQUE(file_sha256) WHERE is_current` 替换 018 的 `UNIQUE(file_sha256)`；理由见 §2.3.1。
-既有 `UNIQUE(source_id, version)` 保留（约束更严，与 `source_file_id` 版本约束兼容）。
+**current 粒度（审计整改 AUD-02B，统一为 source_file 维度）**：
+- 定义：**同一个 `source_file` 至多一个 `is_current=true` 的解析版本**；
+- 索引：`CREATE UNIQUE INDEX documents_one_current_per_file_idx ON documents(source_file_id) WHERE is_current AND source_file_id IS NOT NULL`；
+- **替换** 015 的 `documents_one_current_idx UNIQUE(source_id) WHERE is_current`：一个 source 可含多个 source_files（original/scan/transcript/subtitle），source 级唯一会错误地禁止各文件拥有各自的当前版本；
+- "source 当前版本"不再是 DB 约束，而是**派生查询**：按 `source_files.role` 优先级（original > scan > transcript > subtitle > supplement > cover）取各文件 current 文档，API 返回 `files[].current_document_id`；检索默认使用每个文件的 current 文档；
+- 版本编号：`documents.version` 在**同一 source_file 内**递增；因此替换 015 的 `UNIQUE(source_id, version)` 为 `UNIQUE(source_file_id, version)`（理由：source 级版本号会把不同文件的独立解析历史混在一起；当前 documents 0 行，替换无数据风险）；
+- 迁移 020 前的预检：如存在 `documents` 行且无法回填 `source_file_id`，迁移中止（不假成功）。
+
+**唯一约束调整（迁移 020）**：
+1. `UNIQUE(source_file_id, version)`（版本唯一，替换 015 的 source 级版本唯一）；
+2. `UNIQUE(file_sha256) WHERE is_current`（保留 018"同一文件当前版本唯一"的完整性意图）；
+3. **复合外键**强制 `file_sha256` 与 `source_files.sha256` 一致（§2.3.1）；
+4. 018 的 `UNIQUE(file_sha256)` 由 020 移除（详见 §9 约束生命周期表）；不是"删除约束了事"，而是用上述 1–3 精确替代。
 
 扩展 CHECK：
 - `parser` 允许 `'pymupdf','pdfplumber','docling','manual','mineru'`（迁移需替换旧 CHECK）；
 - `status` 增加 `'needs_review'`。
 
-保留：version（同 source_file 内递增）、is_current（同 source 的当前版本，唯一部分索引）、file_sha256、page_count、language、access。
+保留：version（同 source_file 内递增）、is_current（**同一 source_file 的当前版本**，per-file 唯一部分索引）、file_sha256、page_count、language、access。
 
 ### 3.3 `chunks` 扩展（关键）
 
@@ -230,20 +254,20 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 
 ### 4.3 证据链规则
 
-1. 每条 knowledge_unit 至少 1 条 `knowledge_evidence`（stance ∈ supports/refutes/context），指向 chunk（优先）或 locator+quote；
-2. `relations` 仅表达知识对象之间关系，必须经服务层校验两端存在且未 deleted；
-3. 证据冲突：同一 statement 存在 supports 与 refutes → `evidence_status='disputed'`（既有枚举）；
-4. 重解析：旧 document 保留；knowledge_units 引用旧 chunk 不受影响，但 `stale=true`；人工复核后 `stale=false` 并记录新 chunk；
-5. 合并：`merged_into` 指向保留单元，被合并单元 `deleted_at` 置位（软删），禁止物理删除。
+5. 每条 knowledge_unit 至少 1 条 `knowledge_evidence`（stance ∈ supports/refutes/context），指向 chunk（优先）或 locator+quote；
+6. `relations` 仅表达知识对象之间关系，必须经服务层校验两端存在且未 deleted；
+7. 证据冲突：同一 statement 存在 supports 与 refutes → `evidence_status='disputed'`（既有枚举）；
+8. 重解析：旧 document 保留；knowledge_units 引用旧 chunk 不受影响，但 `stale=true`；人工复核后 `stale=false` 并记录新 chunk；
+9. 合并：`merged_into` 指向保留单元，被合并单元 `deleted_at` 置位（软删），禁止物理删除。
 
 ### 4.4 stale 证据重定位（B 批启动前必须补齐）
 
 **触发**：同一 source_file 产生新 document 版本并成为 current 时，引用旧 document/chunk 的 knowledge_units 标记 `stale=true`，`stale_reason` 记录 `old_document_id/old_chunk_id`。
 
 **原则**：
-1. **禁止自动替换**：不得把旧证据静默改指向新 chunk；
-2. **独立复核接口**：知识证据复核不复用解析的 `review_items`（后者面向解析异常）；
-3. 复核通过后**追加**新证据行，旧证据保留，形成可追溯的替换链。
+10. **禁止自动替换**：不得把旧证据静默改指向新 chunk；
+11. **独立复核接口**：知识证据复核不复用解析的 `review_items`（后者面向解析异常）；
+12. 复核通过后**追加**新证据行，旧证据保留，形成可追溯的替换链。
 
 **新增表 `knowledge_evidence_reviews`（迁移 021）**：
 
@@ -264,11 +288,11 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 | created_at | timestamptz NOT NULL | |
 
 **受控流程（B 批实现）**：
-1. `POST /api/v1/knowledge/{id}/evidence-relocation`（reviewer）或 CLI `knowledge relocate`；
-2. 提交 old/new chunk、decision、note；
-3. 服务层校验新 chunk 属于新 document 且非 stale；
-4. accepted → 插入 `knowledge_evidence`（新证据，stance 继承）+ 写 review 行 + `audit_log action=knowledge.relocate` + 清除 `stale`；
-5. rejected/needs_more → 保持 stale，记录原因，不修改证据。
+13. `POST /api/v1/knowledge/{id}/evidence-relocation`（reviewer）或 CLI `knowledge relocate`；
+14. 提交 old/new chunk、decision、note；
+15. 服务层校验新 chunk 属于新 document 且非 stale；
+16. accepted → 插入 `knowledge_evidence`（新证据，stance 继承）+ 写 review 行 + `audit_log action=knowledge.relocate` + 清除 `stale`；
+17. rejected/needs_more → 保持 stale，记录原因，不修改证据。
 
 **B 批进入条件**：本表与流程设计冻结；实现与迁移 021 同批完成。**在此之前不得启动 B 批的知识重定位功能。**
 
@@ -339,7 +363,7 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 | `documents.status` CHECK | 增加 `needs_review` |
 | `chunks.kind` CHECK | **保持不变**（兼容）；`obj_type` 为新维度 |
 | 新表枚举 | `parsing_runs.status`、`review_items.status`、`task_runs.status/task_type`、`source_files.role`、`source_external_ids.scheme` 用 text+CHECK（不入 pg enum，降低迁移成本） |
-| 索引 | `source_external_ids(scheme,normalized_value)` UNIQUE；`source_files(sha256)` UNIQUE；`documents(source_file_id,version)` UNIQUE；`documents(file_sha256) WHERE is_current` UNIQUE（替换 018 的全局唯一）；`documents(parsing_run_id)` UNIQUE；`review_items(stable_id)` UNIQUE；`knowledge_evidence_reviews(knowledge_unit_id, reviewed_at)`；`chunks(document_id, ordinal)` 既有；`chunks.embedding` HNSW（迁移 022）；`knowledge_units(chunk_id)` |
+| 索引/约束 | `source_external_ids(scheme,normalized_value)` UNIQUE；`source_files(sha256)` UNIQUE；**`source_files(id,sha256)` UNIQUE**；`documents(source_file_id,version)` UNIQUE；`documents(file_sha256) WHERE is_current` UNIQUE；`documents(source_file_id) WHERE is_current AND source_file_id IS NOT NULL` UNIQUE；`documents(parsing_run_id)` UNIQUE；`documents` 复合外键 `(source_file_id,file_sha256)→source_files(id,sha256)`；`CHECK(source_file_id IS NULL OR file_sha256 IS NOT NULL)`；`review_items(stable_id)` UNIQUE；`knowledge_evidence_reviews(knowledge_unit_id, reviewed_at)`；`chunks(document_id, ordinal)` 既有；`chunks.embedding` HNSW（迁移 022）；`knowledge_units(chunk_id)` |
 | 定时/一致性 | 无新触发器；一致性由服务层+校验任务保证 |
 
 ---
@@ -349,7 +373,7 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 | 表 | 兼容性 | 处理 |
 |---|---|---|
 | `sources` | 兼容 | 加 2 列；`file_path` legacy |
-| `documents` | 需改 CHECK + 加列 | 迁移 020 |
+| `documents` | 需改 CHECK + 加列 + 约束替换（复合 FK / current 粒度 / version 粒度） | 迁移 020（约束生命周期见 §9） |
 | `chunks` | 加列，不动既有列 | 迁移 020 |
 | `knowledge_units` | 加列 | 迁移 021 |
 | `knowledge_evidence` | 兼容（chunk_id 已存在） | 直接使用 |
@@ -365,11 +389,51 @@ AI 生成：`provenance='ai'` 且 `review_state='ai_extracted'`（既有 M1 守�
 
 ## 8. 数据完整性与不变量
 
-1. `source_files.sha256` 全局唯一；blob 与行必须 1:1（一致性校验：导入后、恢复后、定期巡检）。
-   `documents.file_sha256` 必须等于其 `source_file_id` 对应 source_files.sha256。
-2. `documents.parsing_run_id` 唯一；同一 source 至多一个 `is_current=true`（部分唯一索引）。
-3. `chunks.ranges` 每段满足 `0 ≤ start < end`，且 `join(page_text[s:e]) == text`（服务层校验）。
-4. `review_items.stable_id` 由内容哈希生成，重复解析不新增。
-5. `knowledge_units` 证据锚点必须存在（chunk 未删除）或显式 stale。
-6. `approved` 状态的知识单元/结论不可物理删除；只能 revision/rejected。
-7. `model_calls` 必须关联 task_id 或明确的直接调用 actor（审计）。
+18. `source_files.sha256` 全局唯一；blob 与行必须 1:1（一致性校验：导入后、恢复后、定期巡检）。
+   `documents.file_sha256` 必须等于其 `source_file_id` 对应 source_files.sha256（**复合外键强制**）。
+19. `documents` 同一 `source_file_id` 至多一个 `is_current=true`（部分唯一索引）。
+20. `documents.parsing_run_id` 唯一；current 粒度按 source_file（见 §3.2）。
+21. `chunks.ranges` 每段满足 `0 ≤ start < end`，且 `join(page_text[s:e]) == text`（服务层校验）。
+22. `review_items.stable_id` 由内容哈希生成，重复解析不新增。
+23. `knowledge_units` 证据锚点必须存在（chunk 未删除）或显式 stale。
+24. `approved` 状态的知识单元/结论不可物理删除；只能 revision/rejected。
+25. `model_calls` 必须关联 task_id 或明确的直接调用 actor（审计）。
+
+
+---
+
+## 9. 约束生命周期表（018 / 019 / 020 / 023）
+
+> 目的：明确同一约束在 018、019、020、023 之间的创建、删除、恢复时点，避免重复 DROP、错误恢复或"假成功"。
+> 所有 DROP 使用 `IF EXISTS`；所有 CREATE 前用 `DO $$` 检查对象是否存在；回滚前做数据预检，失败即中止（不静默通过）。
+
+### 9.1 生命周期
+
+| # | 对象（名称/类型） | 创建 | 删除/替换 | 恢复（020 回滚） | 依赖与说明 |
+|---|---|---|---|---|---|
+| C1 | `documents_file_sha256_unique`（UNIQUE 约束，018） | 018 | 019 可手工删除；020 正向 `DROP CONSTRAINT IF EXISTS` | 预检"无重复非空 file_sha256"后 `ADD CONSTRAINT`；若重复→中止 | 018 迁移文件不可改；019 仅适用于 020 之前的状态 |
+| C2 | `documents_one_current_idx`（UNIQUE INDEX，015） | 015 | 020 `DROP INDEX IF EXISTS` | 预检"每 source 至多 1 current"后重建；失败→中止 | 被 C6（per-file current）替代 |
+| C3 | `documents_version_unique`（UNIQUE 约束，015） | 015 | 020 `DROP CONSTRAINT IF EXISTS` | 预检"每 source 至多 1 行同 version"后重建 | 被 C7（per-file version）替代 |
+| C4 | `source_files_id_sha256_unique`（UNIQUE，020） | 020 | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | 复合外键 C5 的目标 |
+| C5 | `documents_source_file_hash_fkey`（复合 FK，020） | 020（**依赖 023 与 C4**） | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | 强制 file_sha256 = source_files.sha256 |
+| C6 | `documents_one_current_per_file_idx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | per source_file current 唯一 |
+| C7 | `documents_version_per_file_unique`（UNIQUE，020） | 020 | 020 回滚 `DROP CONSTRAINT IF EXISTS` | — | per source_file 版本唯一 |
+| C8 | `documents_file_sha256_current_uidx`（UNIQUE INDEX，020） | 020 | 020 回滚 `DROP INDEX IF EXISTS` | — | 保留 018 的完整性意图（当前版本唯一） |
+| C9 | `documents_source_file_id_fkey`（FK→source_files.id，020） | 020 | 020 回滚 DROP | — | 归属外键 |
+| C10 | `documents_source_file_id_check`（CHECK 020） | 020 | 020 回滚 DROP | — | source_file_id 非空则 file_sha256 非空 |
+| C11 | `parsing_runs.task_id`（FK→task_runs.id，020） | 020（**依赖 023**） | 020 回滚先 DROP 该 FK | — | 020 必须在 023 之后应用；回滚 020 先于 023 |
+| C12 | `task_runs` / `task_profiles`（表，023） | 023 | 020 回滚不得删除 | — | 023 先建；020 依赖其存在 |
+
+### 9.2 正向顺序与回滚顺序
+
+- **正向：023（C12）→ 020（C4–C11；020 内部先建 source_files 相关约束，再建 documents 约束）**；
+- **回滚：020（先 C11/C10/C9/C8/C7/C6/C5/C4，再恢复 C1–C3 时按预检）→ 023（DROP C12 前确认无引用）**；
+- 020 回滚不得删除 `task_runs`/`task_profiles`（023 负责）；
+- 019 只能在 020 之前使用；020 应用后，018 的约束已由 020 精确替代，**不得再执行 019**（其 `IF NOT EXISTS` 保护会给出 NOTICE，不会造成假成功，但也不代表恢复正确状态）。
+
+### 9.3 防假成功规则
+
+1. 每个迁移末尾校验目标对象存在/不存在（`to_regclass`/`pg_constraint` 查询），不符则 RAISE EXCEPTION 回滚整个迁移；
+2. 回滚脚本同样校验；恢复 C1/C2/C3 前必须通过数据预检，否则中止；
+3. 迁移记录（`schema_migrations`）不因回滚删除；020 回滚后若需重放，按既有手工流程处理；
+4. 迁移预检：若 `documents` 存在无法回填 `source_file_id` 的行 → 020 中止，输出行数与原因。
