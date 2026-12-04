@@ -379,6 +379,8 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
     findings_doc = _load_findings(base, research_id)
     findings = findings_doc.get("findings", [])
     ev_map = _pack_evidence(pack)
+    review_doc = _read_json(os.path.join(base, "evidence_review.json")) or {}
+    evidence_reviews = review_doc.get("reviews") if isinstance(review_doc.get("reviews"), dict) else {}
     verified = [f for f in findings if f.get("finding_type") == "verified_fact" and f.get("status") == "confirmed"]
     leads = [f for f in findings if f.get("finding_type") == "evidence_lead"]
     inferences = [f for f in findings if f.get("finding_type") == "inference"]
@@ -397,6 +399,9 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
             "document_id": ev.get("document_id"), "chunk_id": ev.get("chunk_id"),
             "locator": ev.get("locator"), "quote": ev.get("quote"),
             "review_state": ev.get("review_state"), "source_reprint": ev.get("source_reprint"),
+            "evidence_review": evidence_reviews.get(str(ev.get("evidence_id")), {
+                "human_status": "pending_review", "reviewer": None, "reason": "",
+            }),
         })
     brief = {
         "version": 1,
@@ -412,6 +417,7 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
         "unknowns": unknowns,
         "hypotheses": hypotheses,
         "citations": citations,
+        "evidence_reviews": evidence_reviews,
         "warnings": pack.get("warnings", []),
     }
     _write_json(os.path.join(base, "research_brief.json"), brief)
@@ -463,6 +469,14 @@ def build_brief(conn, *, out_root: str = "data/research", research_id: str) -> D
         refs = " ".join(_cite(ev_map[eid]) for eid in f.get("supporting_evidence_ids", [])
                         if eid in ev_map)
         lines.append("- %s %s" % (f.get("statement"), refs))
+    lines += ["", "### Evidence 审核状态", ""]
+    if evidence_reviews:
+        for eid, review in evidence_reviews.items():
+            lines.append("- evidence=%s · model=%s · human=%s · reviewer=%s · reason=%s" % (
+                eid, review.get("model_status"), review.get("human_status"),
+                review.get("reviewer"), review.get("reason") or ""))
+    else:
+        lines.append("- 未建立 Evidence 审核 overlay；所有候选按待复核处理。")
     lines += ["", "## 9. 研究推断", ""]
     if inferences:
         for f in inferences:

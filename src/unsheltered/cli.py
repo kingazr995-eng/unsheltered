@@ -275,7 +275,34 @@ def cmd_research_workflow(args) -> int:
 
     settings, conn = _g2a_conn()
     try:
-        if args.research_action == "compare":
+        if args.research_action == "task":
+            from .services.research_task import run_research_task
+            scope = json.loads(args.scope_json) if args.scope_json else {}
+            groups = []
+            for raw in (args.comparison_groups or []):
+                value = json.loads(raw)
+                groups.extend(value if isinstance(value, list) else [value])
+            notes = json.loads(args.source_publication_notes) if args.source_publication_notes else {}
+            result = run_research_task(
+                conn, out_root=args.out, research_id=args.research_id,
+                title=args.title, research_question=args.question,
+                scope=scope, time_range=args.time_range,
+                dimensions=args.dimensions or ["事实", "比较", "未知"],
+                keywords=args.keywords, unit_codes=args.unit_codes,
+                source_ids=args.source_ids,
+                comparison_groups=groups,
+                known_missing_years=args.known_missing_years,
+                source_publication_notes=notes,
+                reprint_unit_codes=args.reprint_units)
+        elif args.research_action == "evidence-review":
+            from .services.research_task import ensure_evidence_review, set_evidence_review
+            if args.review_action == "list":
+                result = ensure_evidence_review(args.out, args.research_id)
+            else:
+                result = set_evidence_review(
+                    args.out, args.research_id, evidence_id=args.evidence_id,
+                    status=args.status, reviewer=args.reviewer, reason=args.reason or "")
+        elif args.research_action == "compare":
             if args.review_candidate:
                 result = review_comparison(
                     conn, out_root=args.out, research_id=args.research_id,
@@ -633,6 +660,37 @@ def main(argv=None) -> int:
 
     research = sub.add_parser("research", help="B1：研究工作流")
     research_sub = research.add_subparsers(dest="research_action", required=True)
+    rp_task = research_sub.add_parser("task", help="G2-C-03：完整研究任务编排")
+    rp_task.add_argument("--research-id", required=True)
+    rp_task.add_argument("--out", default="data/research")
+    rp_task.add_argument("--title", required=True)
+    rp_task.add_argument("--question", dest="question", required=True)
+    rp_task.add_argument("--scope-json", default='{"geography":"甘南藏族自治州","level":"prefecture"}')
+    rp_task.add_argument("--time-range", default="2022-2025")
+    rp_task.add_argument("--dimension", action="append", dest="dimensions")
+    rp_task.add_argument("--keyword", action="append", dest="keywords")
+    rp_task.add_argument("--unit-code", action="append", dest="unit_codes")
+    rp_task.add_argument("--source-id", action="append", dest="source_ids")
+    rp_task.add_argument("--reprint-unit", action="append", dest="reprint_units")
+    rp_task.add_argument("--known-missing-year", action="append", type=int, dest="known_missing_years")
+    rp_task.add_argument("--source-publication-notes")
+    rp_task.add_argument("--comparison-group", action="append", dest="comparison_groups")
+    rp_task.set_defaults(func=cmd_research_workflow)
+
+    rp_er = research_sub.add_parser("evidence-review", help="Evidence 审核 overlay（文件化）")
+    rp_er.add_argument("--research-id", required=True)
+    rp_er.add_argument("--out", default="data/research")
+    er_sub = rp_er.add_subparsers(dest="review_action", required=True)
+    er_list = er_sub.add_parser("list")
+    er_list.set_defaults(func=cmd_research_workflow)
+    er_dec = er_sub.add_parser("decide")
+    er_dec.add_argument("--evidence-id", required=True)
+    er_dec.add_argument("--status", required=True,
+                        choices=["pending_review", "accepted", "rejected", "needs_revision"])
+    er_dec.add_argument("--reviewer", required=True)
+    er_dec.add_argument("--reason")
+    er_dec.set_defaults(func=cmd_research_workflow)
+
     rp_pack = research_sub.add_parser("pack", help="生成 Research Pack")
     rp_pack.add_argument("--research-id", required=True)
     rp_pack.add_argument("--out", default="data/research")
