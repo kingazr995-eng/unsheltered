@@ -137,6 +137,30 @@ def test_parse_persisted_and_ranges_roundtrip(env, parsed):
         conn.close()
 
 
+def test_b1_locator_and_source_chain(env, parsed):
+    """G2-B-B1：locator 必须由 page_start 派生，source→file→document→chunk 链路一致。"""
+    from dbtest import open_guarded
+    conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
+    try:
+        rows = conn.execute(
+            """SELECT c.locator, c.page_start, c.page_end, d.source_id, d.source_file_id,
+                      f.sha256, d.file_sha256, s.id
+               FROM chunks c
+               JOIN documents d ON d.id=c.document_id
+               JOIN source_files f ON f.id=d.source_file_id
+               JOIN sources s ON s.id=d.source_id
+               WHERE d.id=%s ORDER BY c.ordinal""", (parsed["parse"]["document_id"],)).fetchall()
+        assert rows
+        for locator, p1, p2, source_id, file_id, file_sha, doc_sha, joined_source in rows:
+            expected = "p.%d" % p1 if (p2 is None or p2 == p1) else "p.%d-%d" % (p1, p2)
+            assert locator == expected
+            assert source_id == joined_source
+            assert file_sha == doc_sha
+            assert len(file_sha) == 64
+    finally:
+        conn.close()
+
+
 def test_reparse_new_version(env, parsed):
     from dbtest import open_guarded
     conn = open_guarded(env["settings"], env["pgdata"], autocommit=True)
