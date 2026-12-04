@@ -39,9 +39,11 @@ def _base(out_root: str, research_id: str) -> str:
     return os.path.join(os.path.abspath(out_root), _safe_research_id(research_id))
 
 
-def create_workspace(*, out_root: str, research_id: str, title: str,
-                     research_question: str, scope: Dict[str, Any],
-                     time_range: Dict[str, int], dimensions: List[str],
+def create_workspace(*, out_root: str, research_id: str, title: Optional[str] = None,
+                     research_question: Optional[str] = None,
+                     scope: Optional[Dict[str, Any]] = None,
+                     time_range: Optional[Dict[str, int]] = None,
+                     dimensions: Optional[List[str]] = None,
                      keywords: Optional[List[str]] = None,
                      unit_codes: Optional[List[str]] = None,
                      source_ids: Optional[List[str]] = None,
@@ -49,12 +51,6 @@ def create_workspace(*, out_root: str, research_id: str, title: str,
                      known_missing_years: Optional[List[int]] = None,
                      source_publication_notes: Optional[Dict[str, str]] = None,
                      reprint_unit_codes: Optional[List[str]] = None) -> Dict[str, Any]:
-    if not title.strip() or not research_question.strip():
-        raise ValueError("title 和 research_question 不能为空")
-    if not keywords and not unit_codes:
-        raise ValueError("keywords 和 unit_codes 至少提供一个")
-    if not dimensions:
-        raise ValueError("dimensions 不能为空")
     base = _base(out_root, research_id)
     os.makedirs(base, exist_ok=True)
     path = os.path.join(base, "workspace.json")
@@ -63,6 +59,14 @@ def create_workspace(*, out_root: str, research_id: str, title: str,
         if str(existing.get("research_id")) != research_id:
             raise ValueError("workspace research_id 不一致")
         return existing
+    if not title or not title.strip() or not research_question or not research_question.strip():
+        raise ValueError("新建任务时 title 和 research_question 不能为空")
+    if not keywords and not unit_codes:
+        raise ValueError("新建任务时 keywords 和 unit_codes 至少提供一个")
+    if not dimensions:
+        raise ValueError("新建任务时 dimensions 不能为空")
+    scope = scope or {}
+    time_range = time_range or {}
     workspace = {
         "research_id": research_id,
         "title": title.strip(),
@@ -184,30 +188,44 @@ def add_task_findings(out_root: str, research_id: str) -> Dict[str, Any]:
         added.append(result["finding"])
         findings.append(result["finding"])
 
-    # 真实数据中的已知缺口/双版本；只提出候选，不判定最终真相。
-    ensure("unknown",
-           "甘南州2023年州级GDP与三次产业结构在现有资料中缺失，无法确认2022—2025连续州级增长轨迹。",
-           [])
-    ensure("inference",
-           "2024年三次产业结构存在两个口径版本：2024年公报为16.9:17.0:66.1，2025年公报回溯为17.0:17.0:66.0；两者不能合并成单一事实。",
-           ["SRC-FACT-GN2024-STRUCT", "SRC-FACT-GN2025-STRUCT"],
-           reasoning="同一统计年度在两个公报中出现不同结构比例；需核对统计口径、发布时间和修订关系。",
-           uncertainty="high",
-           alternative="2025年公报的回溯值可能采用了修订后的口径，而不是2024年公报原始值。")
-    ensure("inference",
-           "现有资料可给出2022、2024、2025年名义GDP与当年实际增速，但不足以单独证明2022—2025连续实际增长趋势。",
-           ["SRC-FACT-GN2022-GDP", "SRC-FACT-GN2024-GDP", "SRC-FACT-GN2025-GDP"],
-           reasoning="2023年州级数据缺失，且名义总量、不变价增速、公报发布时间混合；不能直接拼接为连续序列。",
-           uncertainty="high",
-           alternative="可能存在未获取的2023年统计公报或年鉴，可补全连续序列。")
+    # 缺年：从 Research Pack 的真实 summary 派生，不绑定特定地区。
+    for year in (pack.get("summary", {}).get("missing_years") or []):
+        ensure("unknown",
+               "缺少 %s 年资料；在该年度证据补齐前，不能确认研究时间范围内的连续趋势。" % year,
+               [], reasoning="Research Pack 将该年度列为 missing_year。")
+
+    # 比较候选：从 comparison.json 派生，不硬编码地区或指标。
+    comparison = _read_json(os.path.join(base, "comparison.json")) or {}
+    for candidate in comparison.get("candidates", []):
+        cid = candidate.get("candidate_id") or "unknown"
+        codes = list(candidate.get("unit_codes") or [])
+        ctype = candidate.get("candidate_type")
+        support = [c for c in codes if c in units]
+        if not support:
+            continue
+        if ctype == "same_year_value_difference":
+            statement = ("比较候选 %s：同一统计年份的相似陈述存在数值差异；系统只标记候选，"
+                         "不判定哪一版本为真。" % cid)
+            reasoning = "same_year_value_difference 由同年度、相似表述、不同数值触发。"
+        else:
+            label = candidate.get("label") or candidate.get("indicator") or cid
+            statement = ("比较候选 %s：比较组「%s」包含多个版本/来源，需核对统计口径、"
+                         "时间范围与来源关系；系统不把差异自动裁定为冲突。" % (cid, label))
+            reasoning = "manually_selected_comparison 或未分类候选；需要人工比较。"
+        ensure("inference", statement, support,
+               reasoning=reasoning, uncertainty="high",
+               alternative="差异可能来自统计口径、发布时间、修订或来源转载，而不是事实矛盾。")
     _write_json(findings_path, doc)
     return {"added": added, "finding_count": len(findings)}
 
 
 def run_research_task(conn, *, out_root: str, research_id: str,
-                      title: str, research_question: str,
-                      scope: Dict[str, Any], time_range: Dict[str, int],
-                      dimensions: List[str], keywords: Optional[List[str]] = None,
+                      title: Optional[str] = None,
+                      research_question: Optional[str] = None,
+                      scope: Optional[Dict[str, Any]] = None,
+                      time_range: Optional[Dict[str, int]] = None,
+                      dimensions: Optional[List[str]] = None,
+                      keywords: Optional[List[str]] = None,
                       unit_codes: Optional[List[str]] = None,
                       source_ids: Optional[List[str]] = None,
                       comparison_groups: Optional[List[Dict[str, Any]]] = None,
@@ -256,6 +274,57 @@ def run_research_task(conn, *, out_root: str, research_id: str,
         ],
     }
 
+
+
+def list_research(out_root: str = "data/research") -> Dict[str, Any]:
+    root = os.path.abspath(out_root)
+    if not os.path.isdir(root):
+        return {"status": "ok", "count": 0, "tasks": []}
+    tasks = []
+    for name in sorted(os.listdir(root)):
+        base = os.path.join(root, name)
+        ws = _read_json(os.path.join(base, "workspace.json"))
+        if not ws:
+            continue
+        review = _read_json(os.path.join(base, "evidence_review.json")) or {}
+        pack = _read_json(os.path.join(base, "research_pack.json")) or {}
+        tasks.append({
+            "research_id": ws.get("research_id", name),
+            "title": ws.get("title"),
+            "status": ws.get("status"),
+            "dimensions": ws.get("dimensions", []),
+            "units": pack.get("summary", {}).get("unit_count", 0),
+            "evidence": pack.get("summary", {}).get("evidence_count", 0),
+            "review_statuses": _review_counts(review),
+            "has_brief": os.path.exists(os.path.join(base, "research_brief.md")),
+        })
+    return {"status": "ok", "count": len(tasks), "tasks": tasks}
+
+
+def task_summary(out_root: str, research_id: str) -> Dict[str, Any]:
+    base = _base(out_root, research_id)
+    ws = _read_json(os.path.join(base, "workspace.json"))
+    if not ws:
+        raise ValueError("research task 不存在：%s" % research_id)
+    pack = _read_json(os.path.join(base, "research_pack.json")) or {}
+    comparison = _read_json(os.path.join(base, "comparison.json")) or {}
+    findings = _read_json(os.path.join(base, "findings.json")) or {}
+    review = _read_json(os.path.join(base, "evidence_review.json")) or {}
+    brief = _read_json(os.path.join(base, "research_brief.json")) or {}
+    return {
+        "research_id": research_id,
+        "title": ws.get("title"),
+        "question": ws.get("research_question"),
+        "scope": ws.get("scope"),
+        "dimensions": ws.get("dimensions"),
+        "status": ws.get("status"),
+        "pack": pack.get("summary", {}),
+        "comparison_count": len(comparison.get("candidates", [])),
+        "findings_count": len(findings.get("findings", [])),
+        "review_statuses": _review_counts(review),
+        "brief_summary": brief.get("summary"),
+        "files": sorted(os.listdir(base)),
+    }
 
 def _review_counts(doc: Dict[str, Any]) -> Dict[str, int]:
     counts: Dict[str, int] = {}

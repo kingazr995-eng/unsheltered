@@ -148,6 +148,7 @@ def _candidate_from_pack(pair: Dict[str, Any], pack: Dict[str, Any]) -> Dict[str
         "statistical_years": pair.get("statistical_years") or sorted(
             {u.get("statistical_year") for u in selected if u.get("statistical_year") is not None}),
         "indicator": _indicator(selected[0].get("statement", "")) if selected else "unknown",
+        "label": pair.get("label") or (_indicator(selected[0].get("statement", "")) if selected else "unknown"),
         "values": values,
         "reason_for_flag": pair.get("note") or "系统候选差异",
         "resolution_status": "unresolved",

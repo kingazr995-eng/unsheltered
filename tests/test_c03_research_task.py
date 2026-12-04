@@ -30,6 +30,7 @@ def test_research_task_end_to_end_with_review_overlay(conn, tmp_path):
         dimensions=["事实", "比较", "未知"],
         keywords=None,
         unit_codes=["SRC-FACT-B2S11-01", "SRC-FACT-B2S9-01"],
+        known_missing_years=[2023],
         comparison_groups=[{"label": "测试比较", "unit_codes": [
             "SRC-FACT-B2S11-01", "SRC-FACT-B2S9-01"]}],
     )

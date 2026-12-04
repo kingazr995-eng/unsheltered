@@ -302,6 +302,9 @@ def cmd_research_workflow(args) -> int:
                 result = set_evidence_review(
                     args.out, args.research_id, evidence_id=args.evidence_id,
                     status=args.status, reviewer=args.reviewer, reason=args.reason or "")
+        elif args.research_action == "list":
+            from .services.research_task import list_research
+            result = list_research(args.out)
         elif args.research_action == "compare":
             if args.review_candidate:
                 result = review_comparison(
@@ -328,7 +331,8 @@ def cmd_research_workflow(args) -> int:
         elif args.research_action == "brief":
             result = build_brief(conn, out_root=args.out, research_id=args.research_id)
         elif args.research_action == "show":
-            result = show_research(conn, out_root=args.out, research_id=args.research_id)
+            from .services.research_task import task_summary
+            result = task_summary(args.out, args.research_id)
         elif args.research_action == "history":
             result = history_research(conn, out_root=args.out, research_id=args.research_id)
         else:
@@ -663,8 +667,8 @@ def main(argv=None) -> int:
     rp_task = research_sub.add_parser("task", help="G2-C-03：完整研究任务编排")
     rp_task.add_argument("--research-id", required=True)
     rp_task.add_argument("--out", default="data/research")
-    rp_task.add_argument("--title", required=True)
-    rp_task.add_argument("--question", dest="question", required=True)
+    rp_task.add_argument("--title")
+    rp_task.add_argument("--question", dest="question")
     rp_task.add_argument("--scope-json", default='{"geography":"甘南藏族自治州","level":"prefecture"}')
     rp_task.add_argument("--time-range", default="2022-2025")
     rp_task.add_argument("--dimension", action="append", dest="dimensions")
@@ -678,18 +682,26 @@ def main(argv=None) -> int:
     rp_task.set_defaults(func=cmd_research_workflow)
 
     rp_er = research_sub.add_parser("evidence-review", help="Evidence 审核 overlay（文件化）")
-    rp_er.add_argument("--research-id", required=True)
+    rp_er.add_argument("--research-id")
     rp_er.add_argument("--out", default="data/research")
     er_sub = rp_er.add_subparsers(dest="review_action", required=True)
     er_list = er_sub.add_parser("list")
+    er_list.add_argument("--research-id", required=True)
+    er_list.add_argument("--out", default="data/research")
     er_list.set_defaults(func=cmd_research_workflow)
     er_dec = er_sub.add_parser("decide")
+    er_dec.add_argument("--research-id", required=True)
+    er_dec.add_argument("--out", default="data/research")
     er_dec.add_argument("--evidence-id", required=True)
     er_dec.add_argument("--status", required=True,
                         choices=["pending_review", "accepted", "rejected", "needs_revision"])
     er_dec.add_argument("--reviewer", required=True)
     er_dec.add_argument("--reason")
     er_dec.set_defaults(func=cmd_research_workflow)
+
+    rp_list = research_sub.add_parser("list", help="列出研究任务")
+    rp_list.add_argument("--out", default="data/research")
+    rp_list.set_defaults(func=cmd_research_workflow)
 
     rp_pack = research_sub.add_parser("pack", help="生成 Research Pack")
     rp_pack.add_argument("--research-id", required=True)
