@@ -1,0 +1,223 @@
+"""G2-C-04：Evidence 数据库闭环服务。
+
+边界：
+- 候选、审核、Span、Brief 版本写入数据库；
+- 原始 Evidence 不 UPDATE/DELETE；
+- 修订是新增 Evidence 行 + supersedes 链；
+- 人工审核必须提供 reviewer/reason；不自动接受。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Dict, List, Optional
+
+
+class EvidenceStoreError(RuntimeError):
+    pass
+
+
+def table_exists(conn, name: str) -> bool:
+    return conn.execute("SELECT to_regclass(%s)", ("public." + name,)).fetchone()[0] is not None
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def persist_candidates(conn, result: Dict[str, Any], *, actor: str = "extractor") -> List[str]:
+    """把 C-02A 返回的候选持久化；只写候选，不写正式 Evidence。"""
+    if not table_exists(conn, "extraction_candidates"):
+        raise EvidenceStoreError("extraction_candidates 不存在：需要先应用 026")
+    run_id = result.get("extraction_run_id")
+    if not run_id:
+        raise EvidenceStoreError("缺少 extraction_run_id")
+    inserted = []
+    for cand in result.get("candidates", []):
+        key = cand.get("candidate_id")
+        if not key:
+            raise EvidenceStoreError("候选缺少 candidate_id")
+        row = conn.execute(
+            """INSERT INTO extraction_candidates
+               (candidate_key, extraction_run_id, document_id, chunk_id, source_id,
+                quote, statement, evidence_type, temporal, subjects, uncertainty,
+                validation_status, validation_errors)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,'valid','[]'::jsonb)
+               ON CONFLICT (candidate_key) DO NOTHING
+               RETURNING id""",
+            (key, run_id, cand["document_id"], cand["chunk_id"], cand["source_id"],
+             cand["quote"], cand["statement"], cand["evidence_type"],
+             json.dumps(cand.get("temporal") or {}, ensure_ascii=False),
+             cand.get("subjects") or [], cand.get("uncertainty") or "low")).fetchone()
+        if row:
+            inserted.append(str(row[0]))
+    return inserted
+
+
+def _candidate(conn, key: str):
+    row = conn.execute(
+        """SELECT id,candidate_key,extraction_run_id,document_id,chunk_id,source_id,
+                  quote,statement,evidence_type,temporal,subjects,uncertainty,validation_status
+           FROM extraction_candidates WHERE candidate_key=%s""", (key,)).fetchone()
+    if not row:
+        raise EvidenceStoreError("候选不存在：%s" % key)
+    if row[12] != "valid":
+        raise EvidenceStoreError("候选未通过校验：%s" % key)
+    return row
+
+
+def _chunk_info(conn, chunk_id: str):
+    row = conn.execute(
+        """SELECT c.id,c.body,c.locator,c.page_start,c.page_end,c.char_start,c.char_end,c.ranges,
+                  d.source_id
+           FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.id=%s""",
+        (chunk_id,)).fetchone()
+    if not row:
+        raise EvidenceStoreError("chunk 不存在：%s" % chunk_id)
+    return row
+
+
+def _insert_span(conn, evidence_id: str, chunk, quote: str,
+                 precision: str = "chunk") -> str:
+    if quote not in (chunk[1] or ""):
+        raise EvidenceStoreError("quote 不在 chunk.body 中")
+    page_start = chunk[3]
+    page_end = chunk[4] if chunk[4] is not None else page_start
+    char_start, char_end = chunk[5], chunk[6]
+    return str(conn.execute(
+        """INSERT INTO evidence_spans
+           (evidence_id,page_start,page_end,char_start,char_end,ranges,
+            precision,quote_sha256,validation_status)
+           VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s,'verified')
+           RETURNING id""",
+        (evidence_id, page_start, page_end, char_start, char_end,
+         json.dumps(chunk[7] or [], ensure_ascii=False), precision, _sha(quote))).fetchone()[0])
+
+
+def promote_candidate(conn, candidate_key: str, *, unit_code: str,
+                      reviewer: str, reason: str,
+                      actor: str = "evidence-store") -> Dict[str, Any]:
+    """人工接受候选：创建 Knowledge Unit + Evidence + 属性 + Span + accepted review。"""
+    if not reviewer.strip():
+        raise EvidenceStoreError("reviewer 不能为空；不得伪造人工审核")
+    if not reason.strip():
+        raise EvidenceStoreError("reason 不能为空")
+    if not unit_code.strip():
+        raise EvidenceStoreError("unit_code 不能为空")
+    cand = _candidate(conn, candidate_key)
+    existing = conn.execute(
+        "SELECT evidence_id FROM evidence_attributes WHERE candidate_id=%s", (cand[0],)).fetchone()
+    if existing:
+        return {"status": "already_promoted", "evidence_id": str(existing[0])}
+    chunk = _chunk_info(conn, str(cand[4]))
+    kind = {"direct": "fact", "derived": "fact",
+            "model_interpretation": "opinion", "uncertain": "concept"}[cand[8]]
+    stance = "supports" if cand[8] == "direct" else "context"
+    unit_id = conn.execute(
+        """INSERT INTO knowledge_units
+           (code,kind,statement,source_id,locator,quote,source_quality,freshness,
+            evidence_status,provenance,review_state)
+           VALUES (%s,%s,%s,%s,%s,%s,'commentary','period','unverified','ai','ai_extracted')
+           RETURNING id""",
+        (unit_code, kind, cand[7], cand[5], chunk[2], cand[6])).fetchone()[0]
+    evidence_id = conn.execute(
+        """INSERT INTO knowledge_evidence
+           (knowledge_unit_id,chunk_id,stance,locator,quote,extraction_run_id)
+           VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (unit_id, cand[4], stance, chunk[2], cand[6], cand[2])).fetchone()[0]
+    conn.execute(
+        """INSERT INTO evidence_attributes
+           (evidence_id,candidate_id,evidence_type,temporal,subjects,uncertainty)
+           VALUES (%s,%s,%s,%s::jsonb,%s,%s)""",
+        (evidence_id, cand[0], cand[8],
+         json.dumps(cand[9] or {}, ensure_ascii=False), cand[10] or [], cand[11]))
+    span_id = _insert_span(conn, str(evidence_id), chunk, cand[6])
+    review_id = conn.execute(
+        """INSERT INTO evidence_reviews (evidence_id,decision,reviewer,reason)
+           VALUES (%s,'accepted',%s,%s) RETURNING id""",
+        (evidence_id, reviewer, reason)).fetchone()[0]
+    return {"status": "promoted", "unit_id": str(unit_id),
+            "evidence_id": str(evidence_id), "span_id": span_id,
+            "review_id": str(review_id)}
+
+
+def record_review(conn, evidence_id: str, decision: str, reviewer: str,
+                  reason: str, replacement_evidence_id: Optional[str] = None) -> str:
+    if decision not in ("accepted", "rejected", "needs_revision"):
+        raise EvidenceStoreError("非法审核决定：%s" % decision)
+    if not reviewer.strip() or not reason.strip():
+        raise EvidenceStoreError("reviewer 和 reason 不能为空")
+    if replacement_evidence_id:
+        row = conn.execute("SELECT 1 FROM knowledge_evidence WHERE id=%s",
+                           (replacement_evidence_id,)).fetchone()
+        if not row:
+            raise EvidenceStoreError("replacement_evidence_id 不存在")
+    return str(conn.execute(
+        """INSERT INTO evidence_reviews
+           (evidence_id,decision,reviewer,reason,replacement_evidence_id)
+           VALUES (%s,%s,%s,%s,%s) RETURNING id""",
+        (evidence_id, decision, reviewer, reason, replacement_evidence_id)).fetchone()[0])
+
+
+def latest_review(conn, evidence_id: str) -> Optional[Dict[str, Any]]:
+    row = conn.execute(
+        """SELECT decision,reviewer,reason,replacement_evidence_id,created_at
+           FROM v_evidence_latest_review WHERE evidence_id=%s""", (evidence_id,)).fetchone()
+    if not row:
+        return None
+    return {"decision": row[0], "reviewer": row[1], "reason": row[2],
+            "replacement_evidence_id": str(row[3]) if row[3] else None,
+            "created_at": row[4].isoformat()}
+
+
+def revise_evidence(conn, evidence_id: str, *, quote: str, reviewer: str,
+                    reason: str, actor: str = "evidence-store") -> Dict[str, Any]:
+    """在原文 chunk 上创建新的 Evidence 行，旧行不修改。"""
+    if not reviewer.strip() or not reason.strip():
+        raise EvidenceStoreError("reviewer 和 reason 不能为空")
+    old = conn.execute(
+        """SELECT knowledge_unit_id,chunk_id,stance,locator,extraction_run_id
+           FROM knowledge_evidence WHERE id=%s""", (evidence_id,)).fetchone()
+    if not old:
+        raise EvidenceStoreError("Evidence 不存在：%s" % evidence_id)
+    chunk = _chunk_info(conn, str(old[1]))
+    new_id = conn.execute(
+        """INSERT INTO knowledge_evidence
+           (knowledge_unit_id,chunk_id,stance,locator,quote,extraction_run_id,
+            supersedes_evidence_id)
+           VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (old[0], old[1], old[2], old[3], quote, old[4], evidence_id)).fetchone()[0]
+    old_attr = conn.execute(
+        """SELECT evidence_type,temporal,subjects,uncertainty
+           FROM evidence_attributes WHERE evidence_id=%s""", (evidence_id,)).fetchone()
+    if old_attr:
+        conn.execute(
+            """INSERT INTO evidence_attributes
+               (evidence_id,candidate_id,evidence_type,temporal,subjects,uncertainty)
+               VALUES (%s,NULL,%s,%s::jsonb,%s,%s)""",
+            (new_id, old_attr[0], json.dumps(old_attr[1], ensure_ascii=False),
+             old_attr[2], old_attr[3]))
+    _insert_span(conn, str(new_id), chunk, quote)
+    record_review(conn, evidence_id, "needs_revision", reviewer, reason,
+                  replacement_evidence_id=str(new_id))
+    return {"status": "revised", "evidence_id": str(new_id),
+            "supersedes": evidence_id}
+
+
+def persist_brief_version(conn, *, research_id: str, markdown: str,
+                          structured: Dict[str, Any],
+                          evidence_snapshot: Dict[str, Any],
+                          actor: str = "research-task") -> Optional[str]:
+    if not table_exists(conn, "research_brief_versions"):
+        return None
+    row = conn.execute(
+        "SELECT coalesce(max(version),0)+1 FROM research_brief_versions WHERE research_id=%s",
+        (research_id,)).fetchone()
+    version = int(row[0])
+    return str(conn.execute(
+        """INSERT INTO research_brief_versions
+           (research_id,version,status,markdown,structured_json,evidence_snapshot,created_by)
+           VALUES (%s,%s,'generated',%s,%s::jsonb,%s::jsonb,%s) RETURNING id""",
+        (research_id, version, markdown,
+         json.dumps(structured, ensure_ascii=False),
+         json.dumps(evidence_snapshot, ensure_ascii=False), actor)).fetchone()[0])

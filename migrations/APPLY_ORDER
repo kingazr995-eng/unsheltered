@@ -21,3 +21,5 @@
 020_source_structure.sql
 024_review_needs_evidence_enum.sql
 025_knowledge_review_guard_needs_evidence.sql
+
+026_evidence_management.sql

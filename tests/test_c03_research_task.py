@@ -47,6 +47,9 @@ def test_research_task_end_to_end_with_review_overlay(conn, tmp_path):
     assert brief["citations"][0]["evidence_review"]["human_status"] == "pending_review"
     assert any(f["finding_type"] == "unknown" for f in brief["unknowns"])
     assert result["workspace"]["evidence_extraction"]["real_api_called"] is False
+    assert result["brief_version_id"]
+    assert conn.execute("SELECT count(*) FROM research_brief_versions WHERE research_id=%s",
+                        ("RES-C03-TEST",)).fetchone()[0] == 1
     assert _counts(conn) == before
 
 

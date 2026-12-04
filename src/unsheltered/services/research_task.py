@@ -263,6 +263,22 @@ def run_research_task(conn, *, out_root: str, research_id: str,
     review = ensure_evidence_review(out_root, research_id)
     brief = build_brief(conn, out_root=out_root, research_id=research_id)
     base = _base(out_root, research_id)
+    brief_version_id = None
+    try:
+        from .evidence_store import persist_brief_version, table_exists
+        if table_exists(conn, "research_brief_versions"):
+            brief_version_id = persist_brief_version(
+                conn, research_id=research_id,
+                markdown=open(os.path.join(base, "research_brief.md"), encoding="utf-8").read(),
+                structured=brief if isinstance(brief, dict) else {},
+                evidence_snapshot={
+                    "evidence_reviews": review.get("reviews", {}),
+                    "fidelity": fidelity.get("summary", {}),
+                },
+                actor="research-task")
+    except Exception:
+        # 文件化 Brief 仍是主产物；数据库快照失败不伪造 DB 成功。
+        brief_version_id = None
     return {
         "status": "ok",
         "research_id": research_id,
@@ -279,6 +295,7 @@ def run_research_task(conn, *, out_root: str, research_id: str,
             "statuses": _review_counts(review),
         },
         "brief": brief,
+        "brief_version_id": brief_version_id,
         "files": sorted(os.listdir(base)),
         "limitations": [
             "本轮未调用真实 DeepSeek；证据来自现有持久化 ai_extracted 单元，不是新模型提取。",
