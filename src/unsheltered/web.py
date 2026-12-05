@@ -513,7 +513,9 @@ def analysis_page(conn, p):
     body += """<section class='panel'><h2>Record a conflict</h2><form method='post' action='/p/%s/conflicts'>
       <div class='form-row'><div><label>Issue<input name='issue' required></label></div><div><label>Type<select name='type'><option>definition</option><option>period</option><option>unit</option><option>source_dependency</option><option>causal_interpretation</option></select></label></div></div>
       <label>Claim A<textarea name='claim_a' rows='2' required></textarea></label><label>Claim B<textarea name='claim_b' rows='2' required></textarea></label>
-      <div class='form-row'><div><label>Status<select name='status'><option>unresolved</option><option>partially_resolved</option><option>not_comparable</option></select></label></div><div><label>Note<input name='note'></label></div></div>
+      <div class='form-row'><div><label>Status<select name='status'><option>unresolved</option><option>retained</option><option>resolved</option><option>needs_investigation</option></select></label></div><div><label>Note / reason<input name='note'></label></div></div>
+      <div class='form-row'><div><label>Source A<input name='source_a'></label></div><div><label>Source B<input name='source_b'></label></div></div>
+      <div class='form-row'><div><label>Evidence A ID<input name='evidence_a_id'></label></div><div><label>Evidence B ID<input name='evidence_b_id'></label></div></div>
       <button>Record conflict</button></form></section>""" % p["project_id"]
     return page("Evidence Analysis", body, project=p, project_active="analysis")
 
@@ -606,6 +608,8 @@ def report_view(conn, p, version):
     body += "<div class='notice warn'><strong>%s</strong> · This is not an approved report. Only accepted Evidence appears as findings; pending/rejected/needs_revision are listed separately.</div>" % ui.status_tag(status)
     body += stale_notice
     structured = r.get("structured", {})
+    if structured and not structured.get("kind"):
+        body += "<div class='notice warn'><strong>LEGACY REPORT</strong> · No kind/schema_version; treated as legacy evidence report.</div>"
     body += "<div class='toolbar'><a class='button alt' href='/p/%s/report/%s/download'>Download Markdown</a><a class='button ghost' href='/p/%s/report/%s/impact'>Impact analysis</a><a class='button ghost' href='/p/%s/report'>← Reports</a></div>" % (
         p["project_id"], version, p["project_id"], version, p["project_id"])
     if structured.get("kind") == "findings_report":
@@ -658,7 +662,8 @@ def compose_report(conn, p):
               "- 未解决的统计口径/因果争议不自动合并。", "- 本版本未经真实基金/评审机构审阅。"]
     lines += ["", "## 统计", "- sources=%s documents=%s evidence=%s accepted=%s pending=%s rejected=%s needs_revision=%s conflicts=%s" % (
         s["sources"], s["documents"], s["evidence"], s["accepted"], s["pending"], s["rejected"], s["needs_revision"], len(p.get("conflicts", [])))]
-    return "\n".join(lines) + "\n", {"status": "draft", "summary": s,
+    return "\n".join(lines) + "\n", {"kind": "evidence_report", "schema_version": 1,
+                                      "status": "draft", "summary": s,
                                       "accepted_ids": [e["evidence_id"] for e in accepted],
                                       "pending_ids": [e["evidence_id"] for e in pending]}
 
@@ -1550,7 +1555,12 @@ class Handler(BaseHTTPRequestHandler):
                                           claim_a=fget(form, "claim_a", ""), claim_b=fget(form, "claim_b", ""),
                                           conflict_type=fget(form, "type", "definition"),
                                           status=fget(form, "status", "unresolved"),
-                                          note=fget(form, "note", ""), root=PROJECTS_ROOT)
+                                          note=fget(form, "note", ""),
+                                          source_a=fget(form, "source_a", ""),
+                                          source_b=fget(form, "source_b", ""),
+                                          evidence_a_id=fget(form, "evidence_a_id", ""),
+                                          evidence_b_id=fget(form, "evidence_b_id", ""),
+                                          root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/analysis" % pid)
                     if len(parts) == 5 and parts[2] == "report" and parts[4] == "edit":
                         from .services.research_report import edit_report_markdown

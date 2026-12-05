@@ -167,58 +167,58 @@ def update_status(project_id: str, status: str, *, actor: str = "web",
                  root: Optional[str] = None) -> Dict[str, Any]:
     if status not in STATUSES:
         raise ProjectError("非法项目状态：%s" % status)
-    p = get_project(project_id, root)
-    p["status"] = status
-    _append_event(p, "project.status", actor, {"status": status})
-    return save_project(p, root)
+    with mutate_project(project_id, root) as p:
+        p["status"] = status
+        _append_event(p, "project.status", actor, {"status": status})
+    return get_project(project_id, root)
 
 
 def add_source(project_id: str, *, source_id: str, source_file_id: str,
                document_id: Optional[str] = None, title: str = "",
                kind: str = "", actor: str = "web",
                root: Optional[str] = None) -> Dict[str, Any]:
-    p = get_project(project_id, root)
     item = {"source_id": source_id, "source_file_id": source_file_id,
             "document_id": document_id, "title": title, "kind": kind,
             "added_at": _now(), "parse_status": "parsed" if document_id else "pending",
             "added_by": actor}
-    p.setdefault("sources", [])
-    p["sources"] = [x for x in p["sources"] if x.get("source_id") != source_id] + [item]
-    if document_id:
-        p.setdefault("documents", [])
-        if document_id not in p["documents"]:
-            p["documents"].append(document_id)
-    p["status"] = "collecting"
-    _append_event(p, "project.source.added", actor,
-                  {"source_id": source_id, "document_id": document_id})
-    return save_project(p, root)
+    with mutate_project(project_id, root) as p:
+        p.setdefault("sources", [])
+        p["sources"] = [x for x in p["sources"] if x.get("source_id") != source_id] + [item]
+        if document_id:
+            p.setdefault("documents", [])
+            if document_id not in p["documents"]:
+                p["documents"].append(document_id)
+        p["status"] = "collecting"
+        _append_event(p, "project.source.added", actor,
+                      {"source_id": source_id, "document_id": document_id})
+    return get_project(project_id, root)
 
 
 def set_document(project_id: str, source_id: str, document_id: str,
                  *, parse_status: str = "parsed", actor: str = "web",
                  root: Optional[str] = None) -> Dict[str, Any]:
-    p = get_project(project_id, root)
-    for item in p.get("sources", []):
-        if item.get("source_id") == source_id:
-            item["document_id"] = document_id
-            item["parse_status"] = parse_status
-    if document_id not in p.setdefault("documents", []):
-        p["documents"].append(document_id)
-    p["status"] = "parsing" if parse_status == "pending" else "collecting"
-    _append_event(p, "project.document.set", actor,
-                  {"source_id": source_id, "document_id": document_id,
-                   "parse_status": parse_status})
-    return save_project(p, root)
+    with mutate_project(project_id, root) as p:
+        for item in p.get("sources", []):
+            if item.get("source_id") == source_id:
+                item["document_id"] = document_id
+                item["parse_status"] = parse_status
+        if document_id not in p.setdefault("documents", []):
+            p["documents"].append(document_id)
+        p["status"] = "parsing" if parse_status == "pending" else "collecting"
+        _append_event(p, "project.document.set", actor,
+                      {"source_id": source_id, "document_id": document_id,
+                       "parse_status": parse_status})
+    return get_project(project_id, root)
 
 
 def add_evidence_meta(project_id: str, evidence_id: str, *, root: Optional[str] = None,
                       **meta) -> Dict[str, Any]:
-    p = get_project(project_id, root)
-    current = dict(p.setdefault("evidence_meta", {}).get(evidence_id) or {})
-    current.update(meta)
-    p["evidence_meta"][evidence_id] = current
-    _append_event(p, "project.evidence.meta", "web", {"evidence_id": evidence_id})
-    return save_project(p, root)
+    with mutate_project(project_id, root) as p:
+        current = dict(p.setdefault("evidence_meta", {}).get(evidence_id) or {})
+        current.update(meta)
+        p["evidence_meta"][evidence_id] = current
+        _append_event(p, "project.evidence.meta", "web", {"evidence_id": evidence_id})
+    return get_project(project_id, root)
 
 
 def add_conflict(project_id: str, *, issue: str, claim_a: str, claim_b: str,
@@ -248,12 +248,12 @@ def add_conflict(project_id: str, *, issue: str, claim_a: str, claim_b: str,
 
 
 def add_unresolved(project_id: str, text: str, actor: str = "web") -> Dict[str, Any]:
-    p = get_project(project_id)
     text = text.strip()
     if text:
-        p.setdefault("unresolved", []).append({"text": text, "at": _now(), "actor": actor})
-        _append_event(p, "project.unresolved.added", actor, {"text": text})
-    return save_project(p)
+        with mutate_project(project_id) as p:
+            p.setdefault("unresolved", []).append({"text": text, "at": _now(), "actor": actor})
+            _append_event(p, "project.unresolved.added", actor, {"text": text})
+    return get_project(project_id)
 
 
 def save_report(project_id: str, *, markdown: str, structured: Dict[str, Any],
