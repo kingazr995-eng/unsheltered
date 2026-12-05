@@ -15,7 +15,8 @@ class FindingError(RuntimeError):
 def create_finding(conn, *, research_id: str, statement: str, finding_type: str,
                    project_id: Optional[str] = None,
                    evidence_ids: Optional[Iterable[str]] = None,
-                   relation: str = "supports", actor: str = "human") -> Dict[str, Any]:
+                   relation: str = "supports", actor: str = "human",
+                   project_source_ids: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     research_id = (research_id or "").strip()
     statement = (statement or "").strip()
     if not research_id:
@@ -32,8 +33,9 @@ def create_finding(conn, *, research_id: str, statement: str, finding_type: str,
                (research_id,project_id,finding_type,statement,status,created_by)
                VALUES (%s,%s,%s,%s,'pending_review',%s) RETURNING id""",
             (research_id, project_id, finding_type, statement, actor)).fetchone()[0])
+        allowed = {str(x) for x in project_source_ids} if project_source_ids else None
         for eid in sorted(set(str(x) for x in (evidence_ids or []))):
-            _link_evidence(conn, fid, eid, relation)
+            _link_evidence(conn, fid, eid, relation, allowed_source_ids=allowed)
         conn.execute(
             """INSERT INTO finding_revisions
                (finding_id,status,statement,detail)
@@ -42,13 +44,33 @@ def create_finding(conn, *, research_id: str, statement: str, finding_type: str,
     return finding_detail(conn, fid)
 
 
+def latest_review(conn, evidence_id: str):
+    row = conn.execute(
+        """SELECT decision,reviewer,reason,created_at FROM v_evidence_latest_review
+           WHERE evidence_id=%s""", (evidence_id,)).fetchone()
+    if not row:
+        return None
+    return {"decision": row[0], "reviewer": row[1], "reason": row[2],
+            "created_at": row[3].isoformat() if row[3] else None}
+
+
 def _link_evidence(conn, finding_id: str, evidence_id: str,
-                   relation: str = "supports") -> None:
+                   relation: str = "supports",
+                   allowed_source_ids=None) -> None:
     if relation not in ("supports", "refutes", "context"):
         raise FindingError("非法 evidence relation")
     row = conn.execute("SELECT 1 FROM knowledge_evidence WHERE id=%s", (evidence_id,)).fetchone()
     if not row:
         raise FindingError("Evidence 不存在：%s" % evidence_id)
+    review = latest_review(conn, evidence_id)
+    if review and review["decision"] == "rejected":
+        raise FindingError("已拒绝的 Evidence 不能关联 Finding：%s" % evidence_id)
+    if allowed_source_ids is not None:
+        source = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
+                                 JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                                 WHERE e.id=%s""", (evidence_id,)).fetchone()
+        if not source or str(source[0]) not in {str(x) for x in allowed_source_ids}:
+            raise FindingError("Evidence 不属于当前项目来源：%s" % evidence_id)
     conn.execute(
         """INSERT INTO finding_evidence (finding_id,evidence_id,relation)
            VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
@@ -56,7 +78,8 @@ def _link_evidence(conn, finding_id: str, evidence_id: str,
 
 
 def add_evidence(conn, finding_id: str, evidence_id: str,
-                 relation: str = "supports", actor: str = "human") -> Dict[str, Any]:
+                 relation: str = "supports", actor: str = "human",
+                 project_source_ids=None) -> Dict[str, Any]:
     with conn.transaction():
         row = conn.execute("SELECT status FROM research_findings WHERE id=%s FOR UPDATE",
                            (finding_id,)).fetchone()
@@ -64,7 +87,8 @@ def add_evidence(conn, finding_id: str, evidence_id: str,
             raise FindingError("Finding 不存在")
         if row[0] in ("confirmed", "rejected"):
             raise FindingError("已确认/已拒绝 的 Finding 不能修改证据；请创建修订")
-        _link_evidence(conn, finding_id, evidence_id, relation)
+        _link_evidence(conn, finding_id, evidence_id, relation,
+                       allowed_source_ids=project_source_ids)
         conn.execute(
             """INSERT INTO finding_revisions
                (finding_id,status,statement,detail)
@@ -90,13 +114,17 @@ def confirm_finding(conn, finding_id: str, *, reviewer: str, human_note: str = "
             return finding_detail(conn, finding_id)
         if row[1] not in ("pending_review", "needs_evidence"):
             raise FindingError("当前状态不能确认：%s" % row[1])
-        support = conn.execute(
-            """SELECT count(*) FROM finding_evidence fe
+        support_rows = conn.execute(
+            """SELECT fe.evidence_id FROM finding_evidence fe
                JOIN knowledge_evidence e ON e.id=fe.evidence_id
                WHERE fe.finding_id=%s AND fe.relation='supports'""",
-            (finding_id,)).fetchone()[0]
-        if support == 0:
+            (finding_id,)).fetchall()
+        if not support_rows:
             raise FindingError("Finding 确认必须有 supporting Evidence")
+        accepted = [r[0] for r in support_rows
+                    if (latest_review(conn, str(r[0])) or {}).get("decision") == "accepted"]
+        if not accepted:
+            raise FindingError("Finding 的 supporting Evidence 没有 accepted 最新审核")
         if row[2] == "verified_fact" and not human_note:
             raise FindingError("verified_fact 确认必须提供 human_note")
         conn.execute(
@@ -220,7 +248,7 @@ def finding_detail(conn, finding_id: str) -> Dict[str, Any]:
         raise FindingError("Finding 不存在")
     evidences = conn.execute(
         """SELECT fe.evidence_id,fe.relation,e.quote,e.locator,e.chunk_id,e.knowledge_unit_id,
-                  s.title,c.document_id
+                  s.title,c.document_id,u.source_id
            FROM finding_evidence fe
            JOIN knowledge_evidence e ON e.id=fe.evidence_id
            JOIN knowledge_units u ON u.id=e.knowledge_unit_id
@@ -246,7 +274,8 @@ def finding_detail(conn, finding_id: str) -> Dict[str, Any]:
         "evidences": [{"evidence_id": str(e[0]), "relation": e[1], "quote": e[2],
                        "locator": e[3], "chunk_id": str(e[4]),
                        "knowledge_unit_id": str(e[5]), "source_title": e[6],
-                       "document_id": str(e[7])} for e in evidences],
+                       "document_id": str(e[7]), "source_id": str(e[8]),
+                       "latest_review": latest_review(conn, str(e[0]))} for e in evidences],
         "relations": [{"from": str(x[0]), "to": str(x[1]), "relation": x[2],
                        "note": x[3]} for x in relations],
         "revisions": [{"status": x[0], "reviewer": x[1], "human_note": x[2],

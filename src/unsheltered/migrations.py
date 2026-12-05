@@ -74,6 +74,21 @@ def _checksum(path: str) -> str:
         return hashlib.sha256(fh.read()).hexdigest()
 
 
+def _strip_transaction_wrappers(sql: str) -> str:
+    """Run every migration and its ledger insert in the same outer transaction.
+
+    Migration files may contain a top-level BEGIN/COMMIT for standalone use.
+    Those statements must not commit the runner's transaction before the
+    schema_migrations row is written.
+    """
+    lines = []
+    for line in sql.splitlines():
+        if line.strip().upper() in ("BEGIN;", "COMMIT;"):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def apply_all(settings: Settings, directory: Optional[str] = None, verbose: bool = True) -> List[str]:
     """执行所有未应用的迁移，返回本次实际执行的版本列表。"""
     directory = directory or MIGRATIONS_DIR
@@ -110,7 +125,7 @@ def apply_all(settings: Settings, directory: Optional[str] = None, verbose: bool
                 sql = fh.read()
             try:
                 with conn.transaction():
-                    conn.execute(sql)
+                    conn.execute(_strip_transaction_wrappers(sql))
                     ms = int((time.time() - started) * 1000)
                     conn.execute(
                         "INSERT INTO schema_migrations (version, checksum, duration_ms) VALUES (%s, %s, %s)",

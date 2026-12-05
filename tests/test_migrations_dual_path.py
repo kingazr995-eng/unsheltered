@@ -22,7 +22,10 @@ def test_fresh_and_upgrade_paths(pg_env, tmp_path):
     names = _migration_names()
     assert "027_evidence_integrity.sql" in names
     assert "028_findings_retrieval.sql" in names
-    old_names = [n for n in names if n not in ("027_evidence_integrity.sql", "028_findings_retrieval.sql")]
+    assert "029_r4_audit_hardening.sql" in names
+    old_names = [n for n in names if n not in ("027_evidence_integrity.sql",
+                                               "028_findings_retrieval.sql",
+                                               "029_r4_audit_hardening.sql")]
     old_dir = tmp_path / "migrations_old"
     old_dir.mkdir()
     for n in old_names:
@@ -44,10 +47,10 @@ def test_fresh_and_upgrade_paths(pg_env, tmp_path):
         finally:
             conn.close()
         upgraded = migrations.apply_all(settings, verbose=False)
-        assert upgraded == ["027_evidence_integrity.sql", "028_findings_retrieval.sql"]
+        assert upgraded == ["027_evidence_integrity.sql", "028_findings_retrieval.sql", "029_r4_audit_hardening.sql"]
         conn = open_guarded(settings, pg_env["pgdata"], autocommit=True)
         try:
-            assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 24
+            assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 25
             assert conn.execute("SELECT to_regclass('public.research_findings')").fetchone()[0] is not None
             assert conn.execute("SELECT to_regclass('public.chunks_body_fts_idx')").fetchone()[0] is not None
             assert conn.execute("SELECT to_regclass('public.v_evidence_current')").fetchone()[0] is not None

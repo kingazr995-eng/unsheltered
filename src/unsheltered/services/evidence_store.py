@@ -130,7 +130,10 @@ def _insert_span(conn, evidence_id: str, chunk, quote: str,
     span = (_quote_span(chunk, quote)
             if page_start == page_end and page_count is not None else None)
     if span is not None:
-        char_start, char_end, mapped = span
+        _page_start_char, _page_end_char, mapped = span
+        # DB 契约：verified span 的 char_start/char_end 是 Chunk.body 的真实字符偏移。
+        char_start = body.find(quote)
+        char_end = char_start + len(quote)
         precision = "page_char"
         validation_status = "verified"
     else:

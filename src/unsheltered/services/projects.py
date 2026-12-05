@@ -33,7 +33,7 @@ _REPORT_LOCKS_GUARD = threading.Lock()
 def _report_lock(base: str):
     key = os.path.abspath(base)
     with _REPORT_LOCKS_GUARD:
-        lock = _REPORT_LOCKS.setdefault(key, threading.Lock())
+        lock = _REPORT_LOCKS.setdefault(key, threading.RLock())
     with lock:
         os.makedirs(base, exist_ok=True)
         lock_path = os.path.join(base, ".report.lock")
@@ -75,9 +75,11 @@ def _path(root: str, project_id: str) -> str:
 
 def _write_json(path: str, value: Any) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = path + ".tmp." + uuid.uuid4().hex
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(value, fh, ensure_ascii=False, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, path)
 
 
@@ -124,7 +126,10 @@ def list_projects(root: Optional[str] = None) -> List[Dict[str, Any]]:
         return []
     projects = []
     for name in sorted(os.listdir(base)):
-        p = _read_json(os.path.join(base, name, "project.json"))
+        try:
+            p = _read_json(os.path.join(base, name, "project.json"))
+        except (OSError, ValueError):
+            p = None
         if p:
             projects.append(p)
     return projects
@@ -137,10 +142,25 @@ def get_project(project_id: str, root: Optional[str] = None) -> Dict[str, Any]:
     return p
 
 
-def save_project(project: Dict[str, Any], root: Optional[str] = None) -> Dict[str, Any]:
+def _write_project(project: Dict[str, Any], root: Optional[str] = None) -> Dict[str, Any]:
     project["updated_at"] = _now()
     _write_json(os.path.join(_path(root, project["project_id"]), "project.json"), project)
     return project
+
+
+def save_project(project: Dict[str, Any], root: Optional[str] = None) -> Dict[str, Any]:
+    base = _path(root, project["project_id"])
+    with _report_lock(base):
+        return _write_project(project, root)
+
+
+@contextlib.contextmanager
+def mutate_project(project_id: str, root: Optional[str] = None):
+    base = _path(root, project_id)
+    with _report_lock(base):
+        p = get_project(project_id, root)
+        yield p
+        _write_project(p, root)
 
 
 def update_status(project_id: str, status: str, *, actor: str = "web",
@@ -204,17 +224,27 @@ def add_evidence_meta(project_id: str, evidence_id: str, *, root: Optional[str] 
 def add_conflict(project_id: str, *, issue: str, claim_a: str, claim_b: str,
                  source_a: str = "", source_b: str = "", conflict_type: str = "definition",
                  status: str = "unresolved", note: str = "",
+                 evidence_a_id: str = "", evidence_b_id: str = "",
                  actor: str = "web", root: Optional[str] = None) -> Dict[str, Any]:
-    p = get_project(project_id, root)
+    if status in ("resolved", "retained", "needs_investigation") and not note:
+        raise ProjectError("Conflict 不能直接创建为已裁决状态；必须提供裁决历史")
+    if status not in ("unresolved", "retained", "resolved", "needs_investigation"):
+        raise ProjectError("非法 conflict status")
     cid = "C-" + uuid.uuid4().hex[:8]
-    p.setdefault("conflicts", []).append({
-        "id": cid, "issue": issue, "claim_a": claim_a, "claim_b": claim_b,
-        "source_a": source_a, "source_b": source_b, "type": conflict_type,
-        "status": status, "note": note, "created_at": _now(), "actor": actor,
-    })
-    p["status"] = "cross_checking"
-    _append_event(p, "project.conflict.added", actor, {"conflict_id": cid})
-    return save_project(p, root)
+    with mutate_project(project_id, root) as p:
+        p.setdefault("conflicts", []).append({
+            "id": cid, "issue": issue, "claim_a": claim_a, "claim_b": claim_b,
+            "source_a": source_a, "source_b": source_b,
+            "evidence_a_id": evidence_a_id, "evidence_b_id": evidence_b_id,
+            "type": conflict_type,
+            "status": status, "note": note, "created_at": _now(), "actor": actor,
+            "history": [] if status == "unresolved" else [{
+                "at": _now(), "from": None, "to": status, "resolution": "",
+                "reviewer": actor, "reason": note, "actor": actor}],
+        })
+        p["status"] = "cross_checking"
+        _append_event(p, "project.conflict.added", actor, {"conflict_id": cid})
+    return get_project(project_id, root)
 
 
 def add_unresolved(project_id: str, text: str, actor: str = "web") -> Dict[str, Any]:
@@ -236,8 +266,12 @@ def save_report(project_id: str, *, markdown: str, structured: Dict[str, Any],
         os.makedirs(report_dir, exist_ok=True)
         md_path = os.path.join(report_dir, "v%d.md" % version)
         json_path = os.path.join(report_dir, "v%d.json" % version)
-        with open(md_path, "w", encoding="utf-8") as fh:
+        md_tmp = md_path + ".tmp." + uuid.uuid4().hex
+        with open(md_tmp, "w", encoding="utf-8") as fh:
             fh.write(markdown)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(md_tmp, md_path)
         _write_json(json_path, {"version": version, "markdown": markdown,
                                 "structured": structured, "created_at": _now(),
                                 "created_by": actor})
@@ -246,7 +280,7 @@ def save_report(project_id: str, *, markdown: str, structured: Dict[str, Any],
             "created_at": _now(), "status": "draft"})
         p["status"] = "reporting"
         _append_event(p, "project.report.saved", actor, {"version": version})
-        return save_project(p, root)
+        return _write_project(p, root)
 
 
 def get_report(project_id: str, version: int, root: Optional[str] = None) -> Dict[str, Any]:

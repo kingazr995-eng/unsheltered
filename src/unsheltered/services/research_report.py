@@ -98,11 +98,15 @@ def _finding_snapshot(conn, finding_id: str) -> Dict[str, Any]:
             "quote": e["quote"], "source_title": e["source_title"],
             "locator": e["locator"], "document_id": e["document_id"],
             "chunk_id": e["chunk_id"], "knowledge_unit_id": e["knowledge_unit_id"],
+            "source_id": e.get("source_id"), "latest_review": e.get("latest_review"),
         })
     payload = {"finding_id": f["id"], "research_id": f["research_id"],
                "finding_type": f["finding_type"], "statement": f["statement"],
                "status": f["status"], "reviewer": f["reviewer"],
-               "human_note": f["human_note"], "evidence": evidence}
+               "human_note": f["human_note"], "evidence": evidence,
+               "evidence_reviews": [{"evidence_id": e["evidence_id"],
+                                     "latest_review": e.get("latest_review")}
+                                    for e in f["evidences"]]}
     payload["snapshot_hash"] = _snapshot_hash(payload)
     return payload
 
@@ -124,8 +128,21 @@ def build_findings_report(conn, project_id: str, *, research_id: str,
             raise ReportBuildError("报告只能使用 confirmed Finding：%s" % fid)
         if snap["research_id"] != research_id:
             raise ReportBuildError("Finding 不属于该 research_id：%s" % fid)
-        if not any(e["relation"] == "supports" for e in snap["evidence"]):
+        supports = [e for e in snap["evidence"] if e["relation"] == "supports"]
+        if not supports:
             raise ReportBuildError("Finding 没有 supporting Evidence：%s" % fid)
+        for e in snap["evidence"]:
+            decision = (e.get("latest_review") or {}).get("decision")
+            if decision == "rejected":
+                raise ReportBuildError("Finding 的 Evidence 已被拒绝，报告不能使用：%s" % e["evidence_id"])
+        if not any((e.get("latest_review") or {}).get("decision") == "accepted" for e in supports):
+            raise ReportBuildError("Finding 没有 accepted supporting Evidence：%s" % fid)
+        project_sources = {str(x.get("source_id")) for x in p.get("sources", [])
+                          if x.get("source_id")}
+        if project_sources:
+            for e in snap["evidence"]:
+                if str(e.get("source_id")) not in project_sources:
+                    raise ReportBuildError("Finding Evidence 不属于项目来源：%s" % e["evidence_id"])
         snapshots.append(snap)
     conflicts = [dict(c) for c in p.get("conflicts", [])]
     unresolved = [c for c in conflicts if c.get("status") == "unresolved"]
@@ -138,14 +155,42 @@ def build_findings_report(conn, project_id: str, *, research_id: str,
                   "- status: confirmed",
                   "- reviewer: %s" % (s["reviewer"] or ""),
                   "- human_note: %s" % (s["human_note"] or "")]
-        for e in s["evidence"]:
-            lines += ["", "> %s" % e["quote"], "",
-                      "— %s · %s · evidence_id=%s" % (
-                          e["source_title"], e["locator"], e["evidence_id"])]
-    lines += ["", "## 未解决冲突", ""]
-    lines += ["- [%s] %s：%s ↔ %s（%s）" % (
-        c.get("id"), c.get("issue"), c.get("claim_a"), c.get("claim_b"), c.get("status"))
-        for c in unresolved] or ["- 无"]
+        for relation, label in (("supports", "支持证据"),
+                                ("refutes", "反驳证据"),
+                                ("context", "背景证据")):
+            subset = [e for e in s["evidence"] if e.get("relation") == relation]
+            if relation == "supports" and not subset:
+                raise ReportBuildError("Finding 没有 accepted supporting Evidence：%s" % s["finding_id"])
+            if not subset:
+                continue
+            lines += ["", "**%s**" % label]
+            for e in subset:
+                review = (e.get("latest_review") or {}).get("decision")
+                lines += ["", "> %s" % e["quote"], "",
+                          "— %s · %s · evidence_id=%s · review=%s" % (
+                              e["source_title"], e["locator"], e["evidence_id"], review or "pending")]
+        if any(e.get("relation") == "refutes" for e in s["evidence"]):
+            lines += ["", "**该 Finding 存在反证，结论不是单边支持。**"]
+    lines += ["", "## 冲突与裁决", ""]
+    if not conflicts:
+        lines += ["- 无"]
+    for c in conflicts:
+        lines += ["", "### [%s] %s" % (c.get("id"), c.get("issue")),
+                  "- claim_a: %s" % c.get("claim_a"),
+                  "- claim_b: %s" % c.get("claim_b"),
+                  "- type: %s" % c.get("type"),
+                  "- status: %s" % c.get("status"),
+                  "- source_a: %s" % (c.get("source_a") or ""),
+                  "- source_b: %s" % (c.get("source_b") or ""),
+                  "- evidence_a: %s" % (c.get("evidence_a_id") or ""),
+                  "- evidence_b: %s" % (c.get("evidence_b_id") or ""),
+                  "- resolution: %s" % (c.get("resolution") or ""),
+                  "- reviewer: %s" % (c.get("resolved_by") or ""),
+                  "- reason: %s" % (c.get("resolution_reason") or c.get("note") or "")]
+        for h in c.get("history", []):
+            lines.append("- history: %s → %s · %s · %s · %s" % (
+                h.get("from"), h.get("to"), h.get("resolution"),
+                h.get("reviewer"), h.get("reason")))
     lines += ["", "## 限制", "- 报告只使用 confirmed Finding；未审核/拒绝内容不合并。",
               "- 引用由程序从 Evidence 快照生成；无 Evidence 的 Finding 不得进入报告。",
               "- 未解决冲突保留在报告中，不静默消除。"]
@@ -197,6 +242,12 @@ def impact_analysis(conn, project_id: str, version: int, *,
             reasons.append("evidence_or_metadata_changed")
         if successor:
             reasons.append("superseded_by_new_revision")
+        old_reviews = {x.get("evidence_id"): (x.get("latest_review") or {}).get("decision")
+                       for x in old.get("evidence_reviews", [])}
+        current_reviews = {x["evidence_id"]: (x.get("latest_review") or {}).get("decision")
+                           for x in current.get("evidence_reviews", [])}
+        if old_reviews != current_reviews:
+            reasons.append("evidence_review_changed")
         if reasons:
             affected.append({"finding_id": fid, "reasons": reasons,
                              "section": old.get("statement"),
@@ -206,7 +257,7 @@ def impact_analysis(conn, project_id: str, version: int, *,
                              "successor_finding_id": str(successor[0]) if successor else None})
     return {"project_id": project_id, "version": version,
             "finding_count": len(snapshot), "affected": affected,
-            "affected_count": len(affected),
+            "affected_count": len(affected), "stale": bool(affected),
             "report_snapshot_sha256": structured.get("snapshot_sha256")}
 
 
@@ -247,20 +298,20 @@ def resolve_conflict(project_id: str, conflict_id: str, *, status: str,
         raise ReportBuildError("非法 conflict status")
     if not reviewer.strip() or not reason.strip():
         raise ReportBuildError("reviewer 与 reason 不能为空")
-    p = proj.get_project(project_id, root)
-    target = next((c for c in p.get("conflicts", []) if c.get("id") == conflict_id), None)
-    if not target:
-        raise ReportBuildError("冲突不存在：%s" % conflict_id)
-    history = target.setdefault("history", [])
-    history.append({"at": __import__("datetime").datetime.now(
-        __import__("datetime").timezone.utc).isoformat(),
-        "from": target.get("status"), "to": status, "resolution": resolution,
-        "reviewer": reviewer, "reason": reason, "actor": actor})
-    target["status"] = status
-    target["resolution"] = resolution
-    target["resolved_by"] = reviewer
-    target["resolved_at"] = history[-1]["at"]
-    proj.save_project(p, root)
+    with proj.mutate_project(project_id, root) as p:
+        target = next((c for c in p.get("conflicts", []) if c.get("id") == conflict_id), None)
+        if not target:
+            raise ReportBuildError("冲突不存在：%s" % conflict_id)
+        history = target.setdefault("history", [])
+        history.append({"at": __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc).isoformat(),
+            "from": target.get("status"), "to": status, "resolution": resolution,
+            "reviewer": reviewer, "reason": reason, "actor": actor})
+        target["status"] = status
+        target["resolution"] = resolution
+        target["resolution_reason"] = reason
+        target["resolved_by"] = reviewer
+        target["resolved_at"] = history[-1]["at"]
     return target
 
 
@@ -273,29 +324,33 @@ def add_argument(project_id: str, *, claim: str, finding_ids: List[str],
         raise ReportBuildError("claim 不能为空")
     if relation not in ("supports", "refutes", "premise", "condition", "inference"):
         raise ReportBuildError("非法 argument relation")
-    p = proj.get_project(project_id, root)
-    args = p.setdefault("arguments", [])
-    if parent_id and not any(a.get("id") == parent_id for a in args):
-        raise ReportBuildError("parent argument 不存在")
-    if conn is not None:
-        for fid in finding_ids:
-            row = conn.execute("SELECT research_id FROM research_findings WHERE id=%s", (fid,)).fetchone()
-            if not row or row[0] != project_id:
-                raise ReportBuildError("Argument 关联了跨项目/不存在的 Finding：%s" % fid)
-        sids = {str(x.get("source_id")) for x in p.get("sources", []) if x.get("source_id")}
-        for eid in evidence_ids:
-            row = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
-                                  JOIN knowledge_units u ON u.id=e.knowledge_unit_id
-                                  WHERE e.id=%s""", (eid,)).fetchone()
-            if not row or str(row[0]) not in sids:
-                raise ReportBuildError("Argument 关联了跨项目/不存在的 Evidence：%s" % eid)
-    aid = "A-" + hashlib.sha256((claim + str(len(args))).encode()).hexdigest()[:10]
-    p.setdefault("arguments", []).append({
-        "id": aid, "claim": claim, "parent_id": parent_id, "relation": relation,
-        "finding_ids": sorted(set(str(x) for x in finding_ids)),
-        "evidence_ids": sorted(set(str(x) for x in evidence_ids)),
-        "uncertainty": uncertainty, "created_at": __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc).isoformat(), "actor": actor,
-    })
-    proj.save_project(p, root)
-    return p["arguments"][-1]
+    with proj.mutate_project(project_id, root) as p:
+        args = p.setdefault("arguments", [])
+        if parent_id and not any(a.get("id") == parent_id for a in args):
+            raise ReportBuildError("parent argument 不存在")
+        _validate_argument(conn, p, project_id, finding_ids, evidence_ids)
+        aid = "A-" + hashlib.sha256((claim + str(len(args))).encode()).hexdigest()[:10]
+        args.append({
+            "id": aid, "claim": claim, "parent_id": parent_id, "relation": relation,
+            "finding_ids": sorted(set(str(x) for x in finding_ids)),
+            "evidence_ids": sorted(set(str(x) for x in evidence_ids)),
+            "uncertainty": uncertainty, "created_at": __import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc).isoformat(), "actor": actor,
+        })
+        return args[-1]
+
+
+def _validate_argument(conn, p, project_id, finding_ids, evidence_ids):
+    if conn is None:
+        return
+    for fid in finding_ids:
+        row = conn.execute("SELECT research_id FROM research_findings WHERE id=%s", (fid,)).fetchone()
+        if not row or row[0] != project_id:
+            raise ReportBuildError("Argument 关联了跨项目/不存在的 Finding：%s" % fid)
+    sids = {str(x.get("source_id")) for x in p.get("sources", []) if x.get("source_id")}
+    for eid in evidence_ids:
+        row = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
+                              JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                              WHERE e.id=%s""", (eid,)).fetchone()
+        if not row or str(row[0]) not in sids:
+            raise ReportBuildError("Argument 关联了跨项目/不存在的 Evidence：%s" % eid)

@@ -592,9 +592,19 @@ def report_impact_page(conn, p, version):
 
 def report_view(conn, p, version):
     r = proj.get_report(p["project_id"], version, PROJECTS_ROOT)
+    stale_notice = ""
+    if (r.get("structured") or {}).get("kind") == "findings_report":
+        try:
+            from .services.research_report import impact_analysis
+            imp = impact_analysis(conn, p["project_id"], version, root=PROJECTS_ROOT)
+            if imp.get("stale"):
+                stale_notice = "<div class='notice warn'><strong>STALE REPORT</strong> · %d Finding affected by later Evidence/Finding changes. This snapshot is not current.</div>" % imp["affected_count"]
+        except Exception:
+            stale_notice = ""
     status = r.get("structured", {}).get("status", "draft")
     body = ui.page_head("Report Studio", "%s / v%s" % (p["name"], version), "系统汇总版本；不是正式审批成果。")
     body += "<div class='notice warn'><strong>%s</strong> · This is not an approved report. Only accepted Evidence appears as findings; pending/rejected/needs_revision are listed separately.</div>" % ui.status_tag(status)
+    body += stale_notice
     structured = r.get("structured", {})
     body += "<div class='toolbar'><a class='button alt' href='/p/%s/report/%s/download'>Download Markdown</a><a class='button ghost' href='/p/%s/report/%s/impact'>Impact analysis</a><a class='button ghost' href='/p/%s/report'>← Reports</a></div>" % (
         p["project_id"], version, p["project_id"], version, p["project_id"])
