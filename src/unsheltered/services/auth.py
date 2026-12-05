@@ -144,6 +144,12 @@ def can(username: str, project_id: str, action: str, path=None) -> bool:
         action == "read" or ROLES.get(role, 0) >= ROLES["researcher"])
 
 
+def is_admin(username: str, path=None) -> bool:
+    data = _read(path)
+    u = data["users"].get(username)
+    return bool(u and u.get("active") and u.get("role") == "admin")
+
+
 def enabled(path=None) -> bool:
     p = path or default_path()
     if not os.path.exists(p):

@@ -1402,6 +1402,11 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return user
 
+    def _admin_only(self, user):
+        if user is None:
+            return True
+        return local_auth.is_admin(user["username"])
+
     def _projects(self, user):
         projects = proj.list_projects(PROJECTS_ROOT)
         if user is None:
@@ -1472,6 +1477,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(settings_page(conn, self._projects(user)))
             finally:
                 conn.close()
+        admin_only = {"inbox", "sources", "documents", "reader", "search", "evidence",
+                      "knowledge", "research", "findings", "conflicts", "reports",
+                      "tasks", "ai", "settings", "monitoring"}
+        if len(parts) == 1 and parts[0] in admin_only and not self._admin_only(user):
+            return self._error("Forbidden", 403)
+        if parts == ["operations"] and not self._admin_only(user):
+            return self._error("Forbidden", 403)
+        if parts == ["api", "diagnostics"] and not self._admin_only(user):
+            return self._error("Forbidden", 403)
         global_pages = {
             "inbox": lambda c, ps: inbox_page(c, ps),
             "sources": lambda c, ps: global_sources(c, ps),
@@ -1508,6 +1522,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 2 and parts[0] == "findings":
             conn = conn_ctx()
             try:
+                from .services.findings import finding_detail
+                f = finding_detail(conn, parts[1])
+                if user is not None and not local_auth.can(user["username"], f["project_id"], "read"):
+                    return self._error("Forbidden", 403)
                 return self._send(finding_detail_page(conn, parts[1]))
             finally:
                 conn.close()
@@ -1663,6 +1681,9 @@ class Handler(BaseHTTPRequestHandler):
                 from .services.findings import create_finding
                 conn = conn_ctx()
                 try:
+                    target_project = fget(form, "project_id", "")
+                    if user is not None and not local_auth.can(user["username"], target_project, "write"):
+                        return self._error("Forbidden", 403)
                     f = create_finding(
                         conn, research_id=fget(form, "research_id", ""),
                         statement=fget(form, "statement", ""),
@@ -1691,6 +1712,8 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     conn.close()
             if parts == ["tasks"]:
+                if not self._admin_only(user):
+                    return self._error("Forbidden", 403)
                 from .services.parse import parse_document
                 conn = conn_ctx()
                 try:
@@ -1716,6 +1739,8 @@ class Handler(BaseHTTPRequestHandler):
                     conn.close()
             if parts == ["inbox"]:
                 pid = fget(form, "project_id", "")
+                if user is not None and not local_auth.can(user["username"], pid, "write"):
+                    return self._error("Forbidden", 403)
                 p = proj.get_project(pid, PROJECTS_ROOT)
                 conn = conn_ctx()
                 try:
