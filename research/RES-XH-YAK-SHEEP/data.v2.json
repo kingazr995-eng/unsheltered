@@ -1,0 +1,204 @@
+{
+  "research_id": "RES-XH-YAK-SHEEP",
+  "data": [
+    {
+      "id": "D1",
+      "indicator": "牛存栏/出栏（政策文件称牦牛）",
+      "value": "19.22万头 / 7.59万头与7.95万头并存（冲突）",
+      "period": "2024年",
+      "source": "X7",
+      "status": "official_conflict",
+      "note": "政策文件牦牛章节给出19.22/7.59，另一处写7.95；官方统计表只有“牛”，不强行选择或换算。"
+    },
+    {
+      "id": "D2",
+      "indicator": "政策文件称牦牛肉/牦牛奶",
+      "value": "0.88万吨 / 1.21万吨",
+      "period": "2024年",
+      "source": "X7",
+      "status": "official",
+      "note": "来源为省级政策文件牦牛章节；不是独立品种拆分统计。"
+    },
+    {
+      "id": "D3",
+      "indicator": "牦牛合作社/家庭农场",
+      "value": "324个 / 260个",
+      "period": "2024年",
+      "source": "X7",
+      "status": "official",
+      "note": "2024年政策文件口径；X3的235个“五有”合作社/296个家庭农场是2025年不同口径，不能直接混用。"
+    },
+    {
+      "id": "D4",
+      "indicator": "羊存栏/出栏（品种未拆分）",
+      "value": "30.84万只 / 27.83万只",
+      "period": "2024年前三季度",
+      "source": "X1",
+      "status": "official_Q3",
+      "note": "官方Q3只给“羊”，不得写成藏羊。"
+    },
+    {
+      "id": "D5",
+      "indicator": "羊存栏/出栏（品种未拆分）",
+      "value": "39.31万只 / 21.2万只",
+      "period": "2025年上半年",
+      "source": "X2",
+      "status": "official_H1",
+      "note": "官方H1只给“羊”，不得写成藏羊。"
+    },
+    {
+      "id": "D6",
+      "indicator": "冷鲜肉产量",
+      "value": "198吨",
+      "period": "2024年前三季度",
+      "source": "X1",
+      "status": "official_actual",
+      "note": "2024Q3全县规上冷鲜肉；不是安多单体产量，不能用于计算安多利用率。"
+    },
+    {
+      "id": "D7",
+      "indicator": "畜产品加工业/规上工业利润",
+      "value": "畜产品加工业-67.3%；规上工业利润-892万元",
+      "period": "2024年前三季度",
+      "source": "X1",
+      "status": "official_actual",
+      "note": "规上工业含水泥等；不能全部归因于畜产品加工。"
+    },
+    {
+      "id": "D8",
+      "indicator": "安多基地设计产能（分基地）",
+      "value": "甘南王格尔塘：冷链肉品1万吨；临夏：熟食2000吨",
+      "period": "2024",
+      "source": "X18",
+      "status": "company_capacity",
+      "note": "设计能力；不是实际产量。"
+    },
+    {
+      "id": "D9",
+      "indicator": "安多2024计划加工/产值",
+      "value": "1000吨以上；1.2亿元以上",
+      "period": "2024计划",
+      "source": "X5",
+      "status": "company_plan",
+      "note": "计划，不是实际。"
+    },
+    {
+      "id": "D10",
+      "indicator": "全县牦牛加工企业/年屠宰",
+      "value": "20多家；3.2万头",
+      "period": "2024/2025",
+      "source": "X7",
+      "status": "policy_document_ambiguous",
+      "note": "“年屠宰3.2万头”未说明实际/产能/合同量；不得用于计算原料供应或利用率。"
+    },
+    {
+      "id": "D11",
+      "indicator": "加尕滩饲草基地",
+      "value": "4800余亩；2500余吨；保障5万羊单位",
+      "period": "2026",
+      "source": "X4",
+      "status": "official_media_actual",
+      "note": "报道数据，非审计。"
+    },
+    {
+      "id": "D12",
+      "indicator": "万只甘加羊基地",
+      "value": "投资2435万元；5万只繁育体系；订单4000只以上；种羊1000只/年；效益500万元",
+      "period": "2025",
+      "source": "X3",
+      "status": "government_promotional",
+      "note": "计划/成效混合，未独立核验。"
+    },
+    {
+      "id": "D13",
+      "indicator": "甘肃零售牛肉/羊肉",
+      "value": "牛腿肉63.61元/kg；羊腿肉62.41元/kg",
+      "period": "2024-12",
+      "source": "X8",
+      "status": "official_retail",
+      "note": "零售价，不是出栏价。"
+    },
+    {
+      "id": "D14",
+      "indicator": "甘肃零售牛肉/羊肉",
+      "value": "牛肉68.10元/kg；羊肉64.44元/kg",
+      "period": "2024H1",
+      "source": "X9",
+      "status": "official_retail",
+      "note": "由500g价换算。"
+    },
+    {
+      "id": "D15",
+      "indicator": "甘南活畜/胴体价",
+      "value": "牦牛毛重19元/kg；胴体36元/kg；藏羊胴体50元/kg",
+      "period": "日期不明确（2025?）",
+      "source": "X15",
+      "status": "unverified_media",
+      "note": "不得作为定价依据；需现场核价。"
+    },
+    {
+      "id": "D16",
+      "indicator": "藏羊补饲试验",
+      "value": "18kg精料77.85元；增重3.9kg；盈利58.65元/只",
+      "period": "2023价格/卓尼",
+      "source": "X13",
+      "status": "single_trial",
+      "note": "单点试验，非夏河全县，不含全部成本。"
+    },
+    {
+      "id": "D17",
+      "indicator": "牦牛屠宰类比",
+      "value": "出肉率约40%；下水约700元/头；上半年宰一头亏约500元",
+      "period": "2024H1/四川",
+      "source": "X14",
+      "status": "external_analog",
+      "note": "四川案例，不可直接套夏河。"
+    },
+    {
+      "id": "D18",
+      "indicator": "合作社样本",
+      "value": "2024营业总收入0万元；利润-5.47万元；从业1人",
+      "period": "2024",
+      "source": "X12",
+      "status": "third_party_registry",
+      "note": "单个样本，不代表全部324家。"
+    },
+    {
+      "id": "D19",
+      "indicator": "电商证据",
+      "value": "京东牦牛肉干页面约5000条评价；园区报道60%订单来自内地、冷链72小时",
+      "period": "2024-2025",
+      "source": "X10/X11",
+      "status": "platform_and_media",
+      "note": "评价≠订单≠复购≠盈利。"
+    },
+    {
+      "id": "D20",
+      "indicator": "2024全年肉类总产量",
+      "value": "预计约1.95万吨",
+      "period": "2024（预计）",
+      "source": "X16",
+      "status": "media_projection",
+      "note": "预计数，含全部肉类；不得当作牦牛肉+藏羊肉实际。"
+    },
+    {
+      "id": "D21",
+      "indicator": "安多基地归属",
+      "value": "甘南王格尔塘：冷链肉品1万吨；临夏：熟食2000吨",
+      "period": "2024",
+      "source": "X18",
+      "status": "company_self_report_split",
+      "note": "不得把集团整体产能全部归于夏河。"
+    }
+  ],
+  "notes": [
+    "官方牛/羊合计不等于牦牛/藏羊品种拆分",
+    "设计产能≠实际产量",
+    "全县规上冷鲜肉≠安多单体产量",
+    "出栏冲突不推导出栏率/原料量",
+    "预计≠实际"
+  ],
+  "version": 2,
+  "supersedes_version": 1,
+  "status": "corrected"
+}

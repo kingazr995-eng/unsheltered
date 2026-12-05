@@ -1,0 +1,44 @@
+{
+  "research_id": "RES-XH-YAK-SHEEP",
+  "version": 2,
+  "supersedes_version": 1,
+  "created_at": "2026-12-05T03:43:36.790594+00:00",
+  "status": "corrected_pending_field_validation",
+  "files": {
+    "sources.v2": {
+      "path": "research/RES-XH-YAK-SHEEP/sources.v2.json",
+      "sha256": "7038c1f80df6275ee80f3a374e70eb221b1e5a182b1db599df6704f6c7381af3"
+    },
+    "data.v2": {
+      "path": "research/RES-XH-YAK-SHEEP/data.v2.json",
+      "sha256": "ee4e36bd676b412ed43c4185218b1b1bb1f2cf8c5e089b7bce87d7967775f8a9"
+    },
+    "structure.v2": {
+      "path": "research/RES-XH-YAK-SHEEP/structure.v2.json",
+      "sha256": "391e6d0be5d21dedd68f689772c90680bb3e9b3fd00651701eafff4c9ca00997"
+    },
+    "opportunities.v2": {
+      "path": "research/RES-XH-YAK-SHEEP/opportunities.v2.json",
+      "sha256": "e1ce0a5d0dbf7c3e01df12bae0348f8b7e5f5c23fff67b42fbe47e1d6b5e67ae"
+    },
+    "interview_plan.v2": {
+      "path": "research/RES-XH-YAK-SHEEP/interview_plan.v2.json",
+      "sha256": "d7912bc3e13a288b812c1bd38cb918c9cdb9175e3492a42cee4d55f8eec114b0"
+    },
+    "report.v2": {
+      "path": "research/RES-XH-YAK-SHEEP/report.v2.json",
+      "sha256": "2cc503867a671c38611c442bdae00f7c968cb0c51c363a3a0b7073f3a7a5ec56"
+    },
+    "revision.v2": {
+      "path": "research/RES-XH-YAK-SHEEP/revision.v2.json",
+      "sha256": "0d0a749fd92f0f4a611acbea5c0ed5cce56368ff5e85ca8d527943728799bea7"
+    }
+  },
+  "invariants": [
+    "v1 retained",
+    "no fabricated utilization",
+    "no species rewrite",
+    "conflict preserved",
+    "no ranking"
+  ]
+}

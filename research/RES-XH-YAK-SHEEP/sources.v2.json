@@ -1,0 +1,261 @@
+{
+  "research_id": "RES-XH-YAK-SHEEP",
+  "accessed_at": "2026-12-05",
+  "sources": [
+    {
+      "id": "X1",
+      "type": "official_statistics",
+      "title": "2024年前三季度夏河县经济运行情况",
+      "publisher": "夏河县统计局",
+      "date": "2024-10-29",
+      "url": "http://www.xiahe.gov.cn/info/1608/29171.htm",
+      "quality": "官方统计；Q3数据，不是全年",
+      "used_for": [
+        "2024 Q3牛/羊存栏出栏",
+        "冷鲜肉产量198吨",
+        "畜产品加工业-67.3%",
+        "规上工业利润-892万元"
+      ]
+    },
+    {
+      "id": "X2",
+      "type": "official_statistics",
+      "title": "2025年上半年夏河县经济运行情况",
+      "publisher": "夏河县统计局",
+      "date": "2025-08-01",
+      "url": "http://www.xiahe.gov.cn/info/1040/36480.htm",
+      "quality": "官方统计；2025H1",
+      "used_for": [
+        "2025H1牛存栏16.6万头/出栏2.39万头",
+        "羊存栏39.31万只/出栏21.2万只",
+        "畜产品加工业+44.6%"
+      ]
+    },
+    {
+      "id": "X3",
+      "type": "government_promotional",
+      "title": "夏河县“五个万”融合发力",
+      "publisher": "甘南州三抓三促办/夏河政务",
+      "date": "2025-11-27",
+      "url": "https://zwfw.gansu.gov.cn/xiahe/tsfw/szsc/ywjj/art/2025/art_dda04359561e4713bd5b348808c9f9ba.html",
+      "quality": "政府宣传稿；计划/成效混合，需与统计区分",
+      "used_for": [
+        "万头牦牛/万只藏羊体系",
+        "4000只订单/1000只种羊/500万元效益",
+        "235合作社/296家庭农场/6龙头企业"
+      ]
+    },
+    {
+      "id": "X4",
+      "type": "official_media",
+      "title": "甘南夏河：培优种源强链条 草畜转型提质效",
+      "publisher": "中国农业农村信息网/甘南融媒",
+      "date": "2026-10-26",
+      "url": "http://www.agri.cn/zx/xxlb/gs/202610/t20261026_8878803.htm",
+      "quality": "官方媒体；现场报道；仍非审计数据",
+      "used_for": [
+        "桑科园区2026产犊500头以上",
+        "加尕滩4800亩/2500吨/5万羊单位",
+        "联农带农模式"
+      ]
+    },
+    {
+      "id": "X5",
+      "type": "official_media",
+      "title": "甘肃省夏河县：产业发展向“新”而行",
+      "publisher": "甘肃日报/中国藏族网通",
+      "date": "2024-08-30",
+      "url": "https://www.tibet3.com/news/zangqu/gs/2024-08/30/content_500105758.html",
+      "quality": "官方媒体；企业计划数据",
+      "used_for": [
+        "安多2024计划加工1000吨/产值1.2亿元",
+        "园区规划/安多入驻"
+      ]
+    },
+    {
+      "id": "X6",
+      "type": "company_self_report",
+      "title": "安多集团介绍",
+      "publisher": "甘肃安多清真绿色食品有限公司",
+      "date": "2024-06-13",
+      "url": "https://www.adpasture.com.cn/cms/list/cat-121.html",
+      "quality": "企业集团页；1万吨/2000吨为集团层面表述，不能全部归属夏河；基地归属见X17/X18",
+      "used_for": [
+        "年加工仓储冷链1万吨",
+        "熟食2000吨",
+        "全产业链/餐饮/电商"
+      ]
+    },
+    {
+      "id": "X7",
+      "type": "government_document",
+      "title": "甘肃省打造全国现代寒旱特色农业先行基地行动方案（牦牛产业附件）",
+      "publisher": "甘肃省农业农村厅",
+      "date": "2025-06",
+      "url": "http://nync.gansu.gov.cn/nync/c107992/202506/174156115/files/11e7bade2d9a450a9e090138211116a7.docx",
+      "quality": "省级政策文件附件；含县区数据；屠宰口径有7.59/7.95差异",
+      "used_for": [
+        "2024夏河牦牛存栏19.22万头",
+        "出栏7.59/7.95万头",
+        "牛肉0.88万吨/奶1.21万吨",
+        "324合作社/260家庭农场",
+        "20+加工企业/年屠宰3.2万头"
+      ]
+    },
+    {
+      "id": "X8",
+      "type": "official_price",
+      "title": "2024年12月甘肃省生活必需品零售价格",
+      "publisher": "甘肃省商务厅/商务部生活必需品监测",
+      "date": "2025-01-23",
+      "url": "https://cif.mofcom.gov.cn/newsite/html/gansu/html/1502561/2025/1/23/1737596693245.html",
+      "quality": "官方零售监测；零售价非出栏价",
+      "used_for": [
+        "牛腿肉63.61元/kg",
+        "羊腿肉62.41元/kg"
+      ]
+    },
+    {
+      "id": "X9",
+      "type": "official_price",
+      "title": "2024年上半年全省主要商品价格变动情况",
+      "publisher": "甘肃省发展和改革委员会",
+      "date": "2024-07",
+      "url": "https://fzgg.gansu.gov.cn/fzgg/zfdj/202407/173949739.shtml",
+      "quality": "官方零售价",
+      "used_for": [
+        "牛肉34.05元/500g",
+        "羊肉32.22元/500g"
+      ]
+    },
+    {
+      "id": "X10",
+      "type": "ecommerce_platform",
+      "title": "京东安多牧场产品/评价页",
+      "publisher": "京东",
+      "date": "动态",
+      "url": "https://so.m.jd.com/chanpin/2033136.html?sort=6",
+      "quality": "平台展示；评价数不是销量/营收/利润",
+      "used_for": [
+        "牦牛肉干产品存在5000条评价",
+        "线上销售存在但盈利未验证"
+      ]
+    },
+    {
+      "id": "X11",
+      "type": "official_media",
+      "title": "夏河县现代畜牧产业园：探索“合作社+电商”助农新模式",
+      "publisher": "夏河县人民政府/甘南融媒",
+      "date": "2025-03-18",
+      "url": "http://www.xiahe.gov.cn/info/1621/34170.htm",
+      "quality": "官方媒体；经营者引述，未审计",
+      "used_for": [
+        "60%订单来自内地",
+        "顺丰/京东冷链72小时",
+        "直播/电商孵化"
+      ]
+    },
+    {
+      "id": "X12",
+      "type": "third_party_registry",
+      "title": "夏河县科才镇德尔龙良种牦牛养殖农民专业合作社2024年报",
+      "publisher": "天眼查（企业年报公示）",
+      "date": "2024",
+      "url": "https://www.tianyancha.com/annualReport/3430506508/2024",
+      "quality": "工商年报；不是审计报表；样本不代表全部",
+      "used_for": [
+        "2024营业总收入0万元",
+        "利润总额-5.47万元",
+        "从业1人"
+      ]
+    },
+    {
+      "id": "X13",
+      "type": "academic_trial",
+      "title": "藏羊补饲效益试验（甘南卓尼）",
+      "publisher": "《畜牧兽医杂志》2025,44(1):28-31",
+      "date": "2025",
+      "url": "http://xmsyzz.ijournals.cn/xmsyzz/article/pdf/202501007",
+      "quality": "单点试验；2023价格；不能外推夏河全县",
+      "used_for": [
+        "18kg精料77.85元/只",
+        "增重3.9kg/只",
+        "活重35元/kg下盈利58.65元/只"
+      ]
+    },
+    {
+      "id": "X14",
+      "type": "industry_media",
+      "title": "探访西南最大牦牛屠宰场，四川加快完善牦牛全产业链成本调查",
+      "publisher": "四川农村日报",
+      "date": "2024-07-20",
+      "url": "https://cbgc.scol.com.cn/home/5209288",
+      "quality": "外地案例；不是夏河数据",
+      "used_for": [
+        "牦牛出肉率约四成",
+        "下水约700元/头",
+        "上半年宰一头亏约500元"
+      ]
+    },
+    {
+      "id": "X15",
+      "type": "unverified_media",
+      "title": "甘南牦牛/藏羊价格回升报道",
+      "publisher": "微信公众平台（人民号转载）",
+      "date": "日期不明确",
+      "url": "http://mp.weixin.qq.com/s?__biz=MzIyOTc4MDUzNQ==&mid=2247536403&idx=5&sn=74dde4333fda22d937df1806b5015318",
+      "quality": "未核验日期/口径；仅作线索",
+      "used_for": [
+        "牦牛毛重19元/kg",
+        "胴体36元/kg",
+        "藏羊胴体50元/kg"
+      ]
+    },
+    {
+      "id": "X16",
+      "type": "official_media",
+      "title": "夏河：聚焦“三农”促进产业发展",
+      "publisher": "中国甘肃网",
+      "date": "2024-08-12",
+      "url": "http://finance.gscn.com.cn/system/2024/08/12/013183899.shtml",
+      "quality": "官方媒体；含“预计”数据",
+      "used_for": [
+        "2024预计肉类总产量约1.95万吨",
+        "牛奶2.71万吨"
+      ]
+    },
+    {
+      "id": "X17",
+      "type": "company_self_report",
+      "title": "临夏安多清真绿色食品有限公司介绍",
+      "publisher": "安多集团官网",
+      "date": "2024-06-05",
+      "url": "https://www.adpasture.com.cn/cms/list/cat-140.html",
+      "quality": "企业自报；明确临夏基地熟食2000吨",
+      "used_for": [
+        "临夏基地熟食2000吨",
+        "临夏基地产品/渠道"
+      ]
+    },
+    {
+      "id": "X18",
+      "type": "company_self_report",
+      "title": "安多牧场系列产品全国招商公告",
+      "publisher": "安多集团官网",
+      "date": "2024-05-30",
+      "url": "https://adpasture.com.cn/cms/view/437.html",
+      "quality": "企业招商公告；明确甘南/临夏两基地产能归属",
+      "used_for": [
+        "甘南王格尔塘基地冷链肉品1万吨",
+        "临夏基地熟食2000吨",
+        "两基地分工"
+      ]
+    }
+  ],
+  "version": 2,
+  "supersedes_version": 1,
+  "changes": [
+    "拆分安多甘南/临夏基地产能归属",
+    "增加X17/X18来源"
+  ]
+}
