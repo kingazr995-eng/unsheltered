@@ -30,3 +30,5 @@
 031_project_sources.sql
 032_project_boundary_guards.sql
 033_conflicts.sql
+034_unified_reports.sql
+035_fix_finding_uuid_guard.sql

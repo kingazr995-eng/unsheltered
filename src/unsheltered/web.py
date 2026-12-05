@@ -569,6 +569,7 @@ def reports_page(conn, p):
     body = ui.page_head("Report Studio", "Research report", "报告从已接受 Evidence 生成；版本保留，未解决争议不合并。")
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div><div class='item'><div class='n'>%s</div><div class='l'>versions</div></div></div>" % (
         len(accepted), len(pending), len(_list_conflicts(conn, p["project_id"])), len(p.get("report_versions", [])))
+    body += "<div class='toolbar'><a class='button' href='/p/%s/reports'>Formal Report models</a></div>" % p["project_id"]
     body += "<div class='grid'><section class='panel col-8'><h2>Report structure</h2><ol><li>研究问题与方法</li><li>来源目录</li><li>已接受证据与引用</li><li>待审核与拒绝证据</li><li>跨来源争议</li><li>未解决问题</li><li>限制与适用范围</li></ol><p class='meta'>The generated report contains only accepted Evidence as findings; pending/rejected remain visibly separate.</p><form method='post' action='/p/%s/report'><button>Generate report version</button></form></section>" % p["project_id"]
     finding_rows = []
     try:
@@ -650,6 +651,55 @@ def report_edit_page(conn, p, version):
     body += "<form method='post' action='/p/%s/report/%s/edit'><label>Markdown<textarea name='markdown' rows='28' style='width:100%%;font-family:ui-monospace,monospace'>%s</textarea></label><button>Save as new version</button></form><p><a href='/p/%s/report/%s'>← Back</a></p>" % (
         p["project_id"], version, ui.esc(r.get("markdown", "")), p["project_id"], version)
     return page("Edit report", body, project=p, project_active="reports")
+
+
+def report_models_page(conn, p):
+    from .services.reports import list_reports
+    rows = list_reports(conn, p["project_id"])
+    body = ui.page_head("Report Studio", "Report models", "正式 Report → ReportVersion → Section → Paragraph；版本不可覆盖。")
+    body += "<div class='grid'><section class='panel col-7'><h2>Reports</h2><table><thead><tr><th>Title</th><th>Type</th><th>Status</th><th>Version</th><th>Open</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><a href='/p/%s/reports/%s'>open</a></td></tr>" % (
+            ui.esc(r["title"]), ui.esc(r["report_type"]), ui.status_tag(r["status"]),
+            r["current_version"], ui.esc(p["project_id"]), ui.esc(r["id"])) for r in rows)
+        or "<tr><td colspan='5'>No formal reports.</td></tr>")
+    body += "<aside class='panel col-5'><h2>Create report</h2><form method='post' action='/p/%s/reports'><label>Title<input name='title' required></label><label>Type<select name='report_type'><option>research</option><option>evidence</option><option>findings</option><option>other</option></select></label><button>Create report</button></form><p class='meta'>Legacy JSON reports are migrated separately; they are not the primary model.</p></aside></div>" % p["project_id"]
+    return page("Report models", body, project=p, project_active="reports")
+
+
+def report_model_detail(conn, p, report_id):
+    from .services.reports import get_report, get_version, impact_analysis, list_versions
+    try:
+        r = get_report(conn, report_id, project_id=p["project_id"])
+        versions = list_versions(conn, report_id)
+        current = get_version(conn, versions[-1]["id"]) if versions else None
+        impact = impact_analysis(conn, current["id"]) if current else {"affected_count": 0, "stale": False}
+    except Exception as exc:
+        return page("Report", "<h1>Report</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 404
+    body = ui.page_head("Report Studio", r["title"], "版本 %s · 状态 %s" % (r["current_version"], r["status"]))
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>versions</div></div><div class='item'><div class='n'>%s</div><div class='l'>affected paragraphs</div></div><div class='item'><div class='n'>%s</div><div class='l'>stale</div></div></div>" % (len(versions), impact.get("affected_count"), impact.get("stale"))
+    if current:
+        secs = "".join("<section class='panel'><h2>%s</h2>%s</section>" % (
+            ui.esc(s["title"]), "".join("<p class='serif'>%s</p><p class='meta'>finding=%s · evidence=%s · locator=%s</p>" % (
+                ui.esc(par["body"]), ui.esc(par["finding_id"] or "—"), ui.esc(par["evidence_id"] or "—"), ui.esc(par["locator"] or "—")) for par in s["paragraphs"])) for s in current["sections"])
+        body += secs
+    body += "<div class='grid'><section class='panel col-7'><h2>Versions</h2><table><thead><tr><th>Version</th><th>Status</th><th>Summary</th><th>Open</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td>v%s</td><td>%s</td><td>%s</td><td><a href='/p/%s/reports/%s/version/%s'>open</a> · <a href='/p/%s/reports/%s/restore/%s'>restore</a></td></tr>" % (
+            x["version"], ui.status_tag(x["status"]), ui.esc(x["change_summary"]), ui.esc(p["project_id"]), ui.esc(report_id), ui.esc(x["id"]), ui.esc(p["project_id"]), ui.esc(report_id), ui.esc(x["id"])) for x in versions)
+        or "<tr><td colspan='4'>No versions.</td></tr>")
+    body += "<aside class='panel col-5'><h2>Create version</h2><form method='post' action='/p/%s/reports/%s/versions'><label>Section title<input name='section_title' required></label><label>Paragraph<body><textarea name='body' rows='4' required></textarea></label><label>Finding ID<input name='finding_id'></label><label>Evidence ID<input name='evidence_id'></label><label>Relation<select name='relation'><option>claim</option><option>supports</option><option>refutes</option><option>context</option><option>inference</option></select></label><label>Change summary<input name='change_summary'></label><button>Save new version</button></form><p class='meta'>Editing creates a new immutable version; old versions are never overwritten.</p></aside></div>" % (p["project_id"], report_id)
+    return page("Report", body, project=p, project_active="reports")
+
+
+def report_version_page(conn, p, report_id, version_id):
+    from .services.reports import get_version
+    try:
+        v = get_version(conn, version_id)
+    except Exception as exc:
+        return page("Report version", "<h1>Report version</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 404
+    body = ui.page_head("Report version", "v%s" % v["version"], v["change_summary"] or "")
+    body += "".join("<section class='panel'><h2>%s</h2><p class='serif'>%s</p></section>" % (
+        ui.esc(s["title"]), "".join(ui.esc(par["body"]) + "<br>" for par in s["paragraphs"])) for s in v["sections"])
+    return page("Report version", body, project=p, project_active="reports")
 
 
 def compose_report(conn, p):
@@ -1511,6 +1561,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(candidates_page(conn, p))
                     if parts[2] == "operations":
                         return self._send(operations_page(conn, p))
+                    if parts[2] == "reports" and len(parts) == 3:
+                        return self._send(report_models_page(conn, p))
+                    if parts[2] == "reports" and len(parts) == 4:
+                        return self._send(report_model_detail(conn, p, parts[3]))
+                    if parts[2] == "reports" and len(parts) == 6 and parts[4] == "version":
+                        return self._send(report_version_page(conn, p, parts[3], parts[5]))
                     if parts[2] in ("report", "reports") and len(parts) == 3:
                         return self._send(reports_page(conn, p))
                     if parts[2] == "report" and len(parts) == 4 and parts[3] == "findings":
@@ -1738,6 +1794,29 @@ class Handler(BaseHTTPRequestHandler):
                                         actor="web", evidence=evidence)
                         proj.update_status(pid, "cross_checking", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/analysis" % pid)
+                    if len(parts) == 3 and parts[2] == "reports":
+                        from .services.reports import create_report
+                        r = create_report(conn, project_id=pid, title=fget(form, "title", ""),
+                                          report_type=fget(form, "report_type", "research"),
+                                          actor="web")
+                        return self._redirect("/p/%s/reports/%s" % (pid, r["id"]))
+                    if len(parts) == 4 and parts[2] == "reports" and parts[3] != "versions":
+                        return self._redirect("/p/%s/reports/%s" % (pid, parts[3]))
+                    if len(parts) == 5 and parts[2] == "reports" and parts[4] == "versions":
+                        from .services.reports import create_version
+                        body = fget(form, "body", "")
+                        sections = [{"title": fget(form, "section_title", "Section"),
+                                     "paragraphs": [{"body": body,
+                                                     "finding_id": fget(form, "finding_id", "") or None,
+                                                     "evidence_id": fget(form, "evidence_id", "") or None,
+                                                     "relation": fget(form, "relation", "claim") or None}]}]
+                        create_version(conn, parts[3], sections=sections, actor="web",
+                                       change_summary=fget(form, "change_summary", ""))
+                        return self._redirect("/p/%s/reports/%s" % (pid, parts[3]))
+                    if len(parts) == 6 and parts[2] == "reports" and parts[4] == "restore":
+                        from .services.reports import restore_version
+                        restore_version(conn, parts[5], actor="web")
+                        return self._redirect("/p/%s/reports/%s" % (pid, parts[3]))
                     if len(parts) == 5 and parts[2] == "report" and parts[4] == "edit":
                         from .services.research_report import edit_report_markdown
                         edit_report_markdown(pid, int(parts[3]), markdown=fget(form, "markdown", ""),

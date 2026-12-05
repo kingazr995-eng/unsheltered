@@ -88,7 +88,7 @@ def test_normal_migrate_skips_rollback_and_applies_017(pg_env):
         applied = migrations.apply_all(settings, verbose=False)
         assert "016_rollback_015.sql" not in applied
         # 020/023 之后：023 先于 020；024/025 是审核状态扩展；026 是 Evidence DB 闭环
-        assert applied[-10:] == [
+        assert applied[-12:] == [
             "024_review_needs_evidence_enum.sql",
             "025_knowledge_review_guard_needs_evidence.sql",
             "026_evidence_management.sql",
@@ -99,6 +99,8 @@ def test_normal_migrate_skips_rollback_and_applies_017(pg_env):
             "031_project_sources.sql",
             "032_project_boundary_guards.sql",
             "033_conflicts.sql",
+            "034_unified_reports.sql",
+            "035_fix_finding_uuid_guard.sql",
         ]
         assert "023_task_model.sql" in applied
         assert applied.index("023_task_model.sql") < applied.index("020_source_structure.sql")
@@ -115,7 +117,7 @@ def test_normal_migrate_skips_rollback_and_applies_017(pg_env):
             assert conn.execute("SELECT to_regclass('public.documents')").fetchone()[0] is not None
             # 017 的守卫也已生效
             assert conn.execute("""SELECT count(*) FROM pg_trigger
-                                   WHERE tgname LIKE '%no_truncate'""").fetchone()[0] == 27
+                                   WHERE tgname LIKE '%no_truncate'""").fetchone()[0] == 28
         finally:
             conn.close()
     finally:
