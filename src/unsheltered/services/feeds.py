@@ -12,6 +12,7 @@ import json
 import os
 import socket
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -54,15 +55,49 @@ def validate_url(url: str) -> str:
     return url
 
 
-def _fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: int = TIMEOUT) -> bytes:
-    validate_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        ctype = resp.headers.get("Content-Type", "")
-        data = resp.read(max_bytes + 1)
-        if len(data) > max_bytes:
-            raise FeedError("响应超过 %d bytes 上限" % max_bytes)
-        return data
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _peer_public(resp) -> None:
+    """Reject a connection whose actual peer is private, even after DNS lookup."""
+    try:
+        sock = resp.fp.raw._sock
+        peer = sock.getpeername()[0]
+        ip = ipaddress.ip_address(peer)
+        if os.environ.get("UNSHELTERED_ALLOW_LOOPBACK_FETCH") == "1" and (ip.is_loopback or peer == "::1"):
+            return
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise FeedError("SSRF 拒绝：实际连接地址为私有/本机")
+    except FeedError:
+        raise
+    except Exception:
+        # Socket introspection is not available on every Python/SSL build;
+        # initial URL validation and per-redirect validation still apply.
+        return
+
+
+def _fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: int = TIMEOUT,
+           max_redirects: int = 5) -> bytes:
+    current = validate_url(url)
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _ in range(max_redirects + 1):
+        req = urllib.request.Request(current, headers={"User-Agent": UA, "Accept": "*/*"})
+        try:
+            resp = opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
+                current = validate_url(urllib.parse.urljoin(current, exc.headers["Location"]))
+                continue
+            raise
+        with resp:
+            _peer_public(resp)
+            data = resp.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise FeedError("响应超过 %d bytes 上限" % max_bytes)
+            return data
+    raise FeedError("重定向次数超过上限")
 
 
 def normalize_url(url: str) -> str:
@@ -251,7 +286,11 @@ def add_feed(root: str, url: str, *, project_id: str, title: str = "") -> Dict[s
     for f in data["feeds"]:
         if f["url"] == url:
             return f
-    item = {"url": url, "project_id": project_id, "title": title, "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    item = {"url": url, "project_id": project_id, "title": title,
+            "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "interval_seconds": 3600, "enabled": True, "next_due": 0,
+            "last_polled": None, "last_status": "never", "last_error": None,
+            "failure_count": 0}
     data["feeds"].append(item)
     tmp = path + ".tmp." + uuid.uuid4().hex
     with open(tmp, "w", encoding="utf-8") as fh:

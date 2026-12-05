@@ -90,3 +90,63 @@ def test_collected_article_enters_source_document_chunk(conn, local_site, tmp_pa
     assert "research" in chunk.lower()
     assert conn.execute("SELECT count(*) FROM project_sources WHERE project_id=%s AND source_id=%s",
                         (p["project_id"], out["source_id"])).fetchone()[0] == 1
+
+
+def test_scheduler_due_retry_backoff_and_lock(local_site, tmp_path, monkeypatch):
+    from unsheltered.services.feed_scheduler import feed_status, tick
+    from unsheltered.services.feeds import add_feed
+    monkeypatch.setenv("UNSHELTERED_ALLOW_LOOPBACK_FETCH", "1")
+    root = tmp_path / "feeds"; inbox = tmp_path / "inbox"
+    add_feed(str(root), local_site + "/feed.xml", project_id="P1", title="local")
+    first = tick(str(root), str(inbox), now=1000.0)
+    assert first["ran"] and not first["failed"]
+    rows = feed_status(str(root), "P1")
+    assert rows[0]["last_status"] == "ok" and rows[0]["next_due"] > 1000
+    second = tick(str(root), str(inbox), now=1001.0)
+    assert second["skipped"] and not second["ran"]
+    # failed feed gets backoff rather than immediate retry
+    add_feed(str(root), local_site + "/missing.xml", project_id="P1", title="bad")
+    third = tick(str(root), str(inbox), now=2000.0)
+    assert third["failed"]
+    bad = [x for x in feed_status(str(root), "P1") if x["url"].endswith("missing.xml")][0]
+    assert bad["last_status"] == "failed" and bad["next_due"] > 2000
+
+
+def test_redirect_to_private_address_rejected(local_site, tmp_path, monkeypatch):
+    import http.server
+    from unsheltered.services.feeds import FeedError, _fetch
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/redir":
+                self.send_response(302); self.send_header("Location", "http://10.0.0.1/x")
+                self.end_headers()
+            else:
+                self.send_response(404); self.end_headers()
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    import threading
+    t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+    try:
+        monkeypatch.setenv("UNSHELTERED_ALLOW_LOOPBACK_FETCH", "1")
+        with pytest.raises(FeedError):
+            _fetch("http://127.0.0.1:%d/redir" % srv.server_port)
+    finally:
+        srv.shutdown(); srv.server_close(); t.join(timeout=3)
+
+
+def test_scheduler_concurrent_tick_does_not_duplicate(local_site, tmp_path, monkeypatch):
+    import threading
+    from unsheltered.services.feed_scheduler import tick
+    from unsheltered.services.feeds import add_feed
+    monkeypatch.setenv("UNSHELTERED_ALLOW_LOOPBACK_FETCH", "1")
+    root = tmp_path / "feeds"; inbox = tmp_path / "inbox"
+    add_feed(str(root), local_site + "/feed.xml", project_id="P1", title="local")
+    results = []
+    def run():
+        results.append(tick(str(root), str(inbox), now=1000.0))
+    ts = [threading.Thread(target=run) for _ in range(2)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    created = sum(int(x.get("created", 0)) for r in results for x in r["ran"])
+    assert created <= 2
+    assert len(list((inbox).glob("feed-*.md"))) == created

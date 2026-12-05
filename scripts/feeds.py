@@ -10,11 +10,21 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("add"); a.add_argument("url"); a.add_argument("--project", required=True); a.add_argument("--title", default="")
     sub.add_parser("list"); sub.add_parser("poll")
+    run = sub.add_parser("run"); run.add_argument("--interval", type=int, default=60)
     args = ap.parse_args()
     if args.cmd == "add":
         print(json.dumps(add_feed(args.root, args.url, project_id=args.project, title=args.title), ensure_ascii=False))
     elif args.cmd == "list":
         print(json.dumps(list_feeds(args.root), ensure_ascii=False, indent=2))
+    elif args.cmd == "run":
+        from unsheltered.services.feed_scheduler import FeedScheduler
+        sched = FeedScheduler(args.root, args.inbox, interval=args.interval)
+        sched.start()
+        try:
+            while True:
+                import time; time.sleep(1)
+        except KeyboardInterrupt:
+            sched.stop()
     else:
         print(json.dumps(poll_all(args.root, args.inbox), ensure_ascii=False, indent=2))
 

@@ -663,9 +663,10 @@ def feeds_page(conn, p):
     rows = list_feeds(FEEDS_ROOT)
     rows = [f for f in rows if f.get("project_id") == p["project_id"]]
     body = ui.page_head("Feeds", "RSS / Atom collection", "手动抓取到 INBOX；不执行网页脚本，不绕过访问控制。")
-    body += "<div class='grid'><section class='panel col-7'><h2>Subscriptions</h2><table><thead><tr><th>Title</th><th>URL</th><th>Added</th></tr></thead><tbody>%s</tbody></table><p class='meta'>Files land in the INBOX; register them through Sources to create Document/Chunk.</p></section>" % (
-        "".join("<tr><td>%s</td><td class='mono'>%s</td><td class='meta'>%s</td></tr>" % (
-            ui.esc(f.get("title") or "—"), ui.esc(f["url"]), ui.esc(f.get("added_at"))) for f in rows)
+    body += "<div class='grid'><section class='panel col-7'><h2>Subscriptions</h2><table><thead><tr><th>Title</th><th>URL</th><th>Last poll</th><th>Status</th><th>Last error</th></tr></thead><tbody>%s</tbody></table><p class='meta'>Files land in the INBOX; register them through Sources to create Document/Chunk.</p></section>" % (
+        "".join("<tr><td>%s</td><td class='mono'>%s</td><td class='meta'>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
+            ui.esc(f.get("title") or "—"), ui.esc(f["url"]), ui.esc(f.get("last_polled") or "never"),
+            ui.status_tag(f.get("last_status") or "never"), ui.esc(f.get("last_error") or "")) for f in rows)
         or "<tr><td colspan='3'>No feeds.</td></tr>")
     body += "<aside class='panel col-5'><h2>Add feed</h2><form method='post' action='/p/%s/feeds'><label>Feed URL<input name='url' required placeholder='https://example.org/feed.xml'></label><label>Title<input name='title'></label><button>Add subscription</button></form><form method='post' action='/p/%s/feeds/poll'><button class='ghost'>Poll all project feeds</button></form><p class='meta'>Only public http(s); loopback allowed only in test mode. Feed content is untrusted.</p></aside></div>" % (p["project_id"], p["project_id"])
     return page("Feeds", body, project=p, project_active="overview")
@@ -695,6 +696,32 @@ def embeddings_page(conn, p, q=""):
         or ("<p class='meta'>No vector hit.</p>" if q else ""))
     return page("Embeddings", body, project=p, project_active="overview")
 
+
+
+
+def retrieval_page(conn, p, q=""):
+    from .services.embeddings import MODEL_NAME, MODEL_REVISION, hybrid_search
+    from .services.retrieval_candidates import list_retrieval_candidates
+    hits = []
+    if q:
+        hits = hybrid_search(conn, p["project_id"], q, top_k=10)
+    rows = list_retrieval_candidates(conn, p["project_id"])
+    body = ui.page_head("Retrieval", "Retrieval → Evidence Review", "模型：%s · revision %s" % (MODEL_NAME, MODEL_REVISION[:12]))
+    body += "<form class='toolbar' method='get' action='/p/%s/retrieval'><input name='q' value='%s' placeholder='语义/混合检索'><button>Search</button></form>" % (p["project_id"], ui.esc(q))
+    body += "<section class='panel'><h2>Current candidates</h2><table><thead><tr><th>Query</th><th>Source</th><th>Locator</th><th>Quote</th><th>Model</th><th>Score</th><th>Status</th><th>Review</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td class='serif'>%s</td><td class='mono'>%s/%s</td><td>%.4f</td><td>%s</td><td><a href='/p/%s/candidates'>candidate queue</a></td></tr>" % (
+            ui.esc(r["query"]), ui.esc(r["source_title"]), ui.esc(r["locator"]),
+            ui.esc((r["quote"] or "")[:160]), ui.esc(r["model"]), ui.esc(r["model_revision"][:8]),
+            r["score"], ui.status_tag(r["status"]), ui.esc(p["project_id"])) for r in rows)
+        or "<tr><td colspan='8'>No retrieval candidates.</td></tr>")
+    body += "<section class='panel'><h2>Create candidate from hits</h2>%s</section>" % (
+        "".join("<form method='post' action='/p/%s/retrieval' style='margin:8px 0'><input type='hidden' name='chunk_id' value='%s'><input type='hidden' name='source_id' value='%s'><input type='hidden' name='document_id' value='%s'><input type='hidden' name='score' value='%s'><input type='hidden' name='rank' value='%s'><input type='hidden' name='q' value='%s'><div class='meta'>%s · %s · %.4f</div><button class='small'>Create pending Evidence candidate</button></form>" % (
+            p["project_id"], ui.esc(h["chunk_id"]), ui.esc(h["source_id"]),
+            ui.esc(h["document_id"]), h.get("distance", h.get("rrf", 0)), i + 1,
+            ui.esc(q), ui.esc(h.get("source_title") or ""), ui.esc(h.get("locator") or ""),
+            h.get("distance", h.get("rrf", 0))) for i, h in enumerate(hits))
+        or "<p class='meta'>Search first; only hits from project-bound sources are shown.</p>")
+    return page("Retrieval", body, project=p, project_active="overview")
 
 def report_models_page(conn, p):
     from .services.reports import list_reports
@@ -1612,6 +1639,9 @@ class Handler(BaseHTTPRequestHandler):
                     if parts[2] == "embeddings":
                         qv = (q.get("q") or [""])[0]
                         return self._send(embeddings_page(conn, p, qv))
+                    if parts[2] == "retrieval":
+                        qv = (q.get("q") or [""])[0]
+                        return self._send(retrieval_page(conn, p, qv))
                     if parts[2] == "graph":
                         from .services.argument_graph import build_graph, to_dot, to_mermaid
                         g = build_graph(p)
@@ -1820,6 +1850,19 @@ class Handler(BaseHTTPRequestHandler):
                         from .services.feeds import poll_all
                         poll_all(FEEDS_ROOT, INBOX_DIR, project_id=pid)
                         return self._redirect("/p/%s/feeds" % pid)
+                    if parts[2] == "retrieval":
+                        from .services.retrieval_candidates import create_retrieval_candidate
+                        hit = {"chunk_id": fget(form, "chunk_id", ""),
+                               "source_id": fget(form, "source_id", ""),
+                               "document_id": fget(form, "document_id", ""),
+                               "source_title": fget(form, "source_title", ""),
+                               "locator": fget(form, "locator", ""),
+                               "distance": float(fget(form, "score", "0") or 0)}
+                        create_retrieval_candidate(conn, project_id=pid,
+                                                   query=fget(form, "q", ""),
+                                                   hit=hit, rank=int(fget(form, "rank", "1") or 1),
+                                                   method="hybrid", actor="web")
+                        return self._redirect("/p/%s/retrieval?q=%s" % (pid, __import__("urllib.parse").parse.quote(fget(form, "q", ""))))
                     if len(parts) == 4 and parts[2] == "embeddings" and parts[3] == "sync":
                         from .services.embeddings import sync_project_embeddings
                         sync_project_embeddings(conn, pid)
@@ -1929,9 +1972,14 @@ class Handler(BaseHTTPRequestHandler):
                         return self._extract(conn, p, form)
                     if len(parts) == 4 and parts[2] == "candidate" and parts[3] == "promote":
                         _assert_candidate_project(conn, p, fget(form, "candidate_key"))
-                        promote_candidate(conn, fget(form, "candidate_key"), unit_code=fget(form, "unit_code"),
-                                          reviewer=current_reviewer()["reviewer"],
-                                          reason=fget(form, "reason", ""))
+                        promoted = promote_candidate(conn, fget(form, "candidate_key"), unit_code=fget(form, "unit_code"),
+                                                     reviewer=current_reviewer()["reviewer"],
+                                                     reason=fget(form, "reason", ""))
+                        from .services.retrieval_candidates import set_candidate_status
+                        try:
+                            set_candidate_status(conn, pid, fget(form, "candidate_key"), "accepted")
+                        except Exception:
+                            pass
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/review" % pid)
                 finally:

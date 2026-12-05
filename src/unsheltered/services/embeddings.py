@@ -11,6 +11,10 @@ MODEL_REVISION = "ac6781cd1cf88b8306a536d7c9d18a5bd57cc14b"
 MODEL_ONNX_SHA256 = "0cf1883fee81c63819a44e2ba0efa51d4043d9759685a4ebebbde97e0623d15c"
 CACHE_DIR = os.environ.get("UNSHELTERED_EMBEDDING_CACHE", ".models/fastembed")
 DIM = 1024
+# Retrieval is pinned to exactly this model + revision. Vectors with another
+# model/revision are never mixed into the default result set.
+CURRENT_MODEL = MODEL_NAME
+CURRENT_REVISION = MODEL_REVISION
 # The model is pre-downloaded; do not contact HuggingFace on every load.
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
@@ -78,8 +82,8 @@ def sync_project_embeddings(conn, project_id: str, *, limit: int = 100,
         for r in batch:
             sha = hashlib.sha256((r[1] or "").encode("utf-8")).hexdigest()
             exists = conn.execute("""SELECT 1 FROM chunk_embeddings
-                WHERE chunk_id=%s AND model=%s AND content_sha256=%s""",
-                (r[0], MODEL_NAME, sha)).fetchone()
+                WHERE chunk_id=%s AND project_id=%s AND model=%s AND content_sha256=%s""",
+                (r[0], project_id, MODEL_NAME, sha)).fetchone()
             if exists:
                 skipped += 1
             else:
@@ -91,10 +95,10 @@ def sync_project_embeddings(conn, project_id: str, *, limit: int = 100,
             with conn.transaction():
                 for (r, sha), vec in zip(pending, vecs):
                     conn.execute("""INSERT INTO chunk_embeddings
-                        (chunk_id,model,model_revision,dim,content_sha256,embedding,status)
-                        VALUES (%s,%s,%s,%s,%s,%s::vector,'current')
+                        (chunk_id,project_id,model,model_revision,dim,content_sha256,embedding,status)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s::vector,'current')
                         ON CONFLICT DO NOTHING""",
-                        (r[0], MODEL_NAME, MODEL_REVISION, DIM, sha,
+                        (r[0], project_id, MODEL_NAME, MODEL_REVISION, DIM, sha,
                          json.dumps(vec)))
                     created += 1
         except Exception as exc:  # noqa: BLE001
@@ -121,8 +125,11 @@ def vector_search(conn, project_id: str, query: str, *, top_k: int = 10) -> List
                            JOIN documents d ON d.id=c.document_id
                            JOIN sources s ON s.id=d.source_id
                            WHERE d.is_current AND d.source_id=ANY(%s)
+                             AND ce.project_id=%s AND ce.model=%s
+                             AND ce.model_revision=%s AND ce.status='current'
                            ORDER BY distance ASC LIMIT %s""",
-                        (json.dumps(vec), sids, top_k)).fetchall()
+                        (json.dumps(vec), sids, project_id, CURRENT_MODEL,
+                         CURRENT_REVISION, top_k)).fetchall()
     return [{"chunk_id": str(r[0]), "text": r[1], "locator": r[2],
              "document_id": str(r[3]), "source_id": str(r[4]), "source_title": r[5],
              "distance": float(r[6]), "model": r[7], "model_revision": r[8]} for r in rows]

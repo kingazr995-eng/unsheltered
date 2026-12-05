@@ -43,3 +43,47 @@ def test_cross_project_vector_access_is_empty(conn, tmp_path):
     sync_project_embeddings(conn, p1["project_id"], limit=3)
     assert vector_search(conn, p2["project_id"], "研究", top_k=3) == []
     assert hybrid_search(conn, p2["project_id"], "研究", top_k=3) == []
+
+
+def test_model_revision_status_isolation(conn, tmp_path):
+    seed = _seed(conn)
+    p = _project(tmp_path)
+    bind_source(conn, p["project_id"], str(seed["sid"]), actor="test")
+    sync_project_embeddings(conn, p["project_id"], limit=3)
+    row = conn.execute("SELECT chunk_id,embedding FROM chunk_embeddings WHERE project_id=%s LIMIT 1",
+                       (p["project_id"],)).fetchone()
+    # Inject a vector from another model and a stale vector; neither may surface.
+    conn.execute("""INSERT INTO chunk_embeddings
+        (chunk_id,project_id,model,model_revision,dim,content_sha256,embedding,status)
+        VALUES (%s,%s,'other/model','rev-other',1024,%s,%s::vector,'current')""",
+        (row[0], p["project_id"], "a" * 64, row[1]))
+    conn.execute("""UPDATE chunk_embeddings SET status='stale'
+                    WHERE model=%s AND project_id=%s""",
+                 (MODEL_NAME, p["project_id"]))
+    assert vector_search(conn, p["project_id"], "研究", top_k=5) == []
+
+
+def test_shared_source_two_projects_are_both_legal(conn, tmp_path):
+    seed = _seed(conn)
+    p1 = _project(tmp_path / "a"); p2 = _project(tmp_path / "b")
+    bind_source(conn, p1["project_id"], str(seed["sid"]), actor="test")
+    bind_source(conn, p2["project_id"], str(seed["sid"]), actor="test")
+    assert sync_project_embeddings(conn, p1["project_id"], limit=2)["created"] >= 1
+    assert sync_project_embeddings(conn, p2["project_id"], limit=2)["created"] >= 1
+    assert vector_search(conn, p1["project_id"], "研究", top_k=2)
+    assert vector_search(conn, p2["project_id"], "研究", top_k=2)
+
+
+def test_db_rejects_embedding_for_unbound_project(conn, tmp_path):
+    import psycopg
+    seed = _seed(conn)
+    p = _project(tmp_path / "unbound")
+    # no bind_source
+    chunk = conn.execute("SELECT id FROM chunks WHERE document_id=%s LIMIT 1", (seed["did"],)).fetchone()[0]
+    with pytest.raises(psycopg.Error):
+        with conn.transaction():
+            conn.execute("""INSERT INTO chunk_embeddings
+                (chunk_id,project_id,model,model_revision,dim,content_sha256,embedding,status)
+                VALUES (%s,%s,%s,%s,1024,%s,%s::vector,'current')""",
+                (chunk, p["project_id"], MODEL_NAME, MODEL_REVISION,
+                 "b" * 64, "[" + ",".join(["0"] * 1024) + "]"))
