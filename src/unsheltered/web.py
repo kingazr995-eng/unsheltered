@@ -1723,6 +1723,8 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     conn.close()
             if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "retry":
+                if not self._admin_only(user):
+                    return self._error("Forbidden", 403)
                 from .services.parse import parse_document
                 conn = conn_ctx()
                 try:
