@@ -16,11 +16,19 @@ class RuntimeBusy(RuntimeError):
     pass
 
 
-def acquire_runtime_lock(path: Optional[str] = None) -> None:
+def _default_lock_path() -> str:
+    # 绝对路径：CLI/Web 从不同 cwd 启动也必须锁同一个文件。
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(root, ".runtime", "ai_execution.lock")
+
+
+def acquire_runtime_lock(path: Optional[str] = None) -> bool:
     global _lock_file
     if _lock_file is not None:
-        return
-    target = path or os.environ.get("UNSHELTERED_AI_RUNTIME_LOCK", ".runtime/ai_execution.lock")
+        return False
+    target = path or os.environ.get("UNSHELTERED_AI_RUNTIME_LOCK") or _default_lock_path()
+    if not os.path.isabs(target):
+        target = os.path.join(os.path.dirname(_default_lock_path()), target)
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
     fh = open(target, "a+", encoding="utf-8")
     try:
@@ -34,3 +42,19 @@ def acquire_runtime_lock(path: Optional[str] = None) -> None:
     fh.write(str(os.getpid()) + "\n")
     fh.flush()
     _lock_file = fh
+    return True
+
+
+def release_runtime_lock() -> None:
+    global _lock_file
+    if _lock_file is None:
+        return
+    try:
+        fcntl.flock(_lock_file.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        _lock_file.close()
+    except OSError:
+        pass
+    _lock_file = None

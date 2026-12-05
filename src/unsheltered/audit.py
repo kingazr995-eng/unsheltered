@@ -23,8 +23,10 @@ class AuditError(RuntimeError):
 
 
 class AuditStore:
-    def __init__(self, root: str):
+    def __init__(self, root: str, create: bool = True):
         self.root = os.path.abspath(root)
+        if not create:
+            return
         os.makedirs(self.root, exist_ok=True)
         try:
             os.chmod(self.root, 0o700)

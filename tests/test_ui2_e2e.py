@@ -281,3 +281,32 @@ def test_backup_includes_ai_audit_directory(e2e):
             admin.execute('DROP DATABASE IF EXISTS "%s"' % target_db)
         finally:
             admin.close()
+
+
+def test_web_real_gateway_construction_path(e2e, monkeypatch, tmp_path):
+    from unsheltered.runtime_lock import release_runtime_lock
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    create = c.post_form("/projects", {"name": "Web real construct",
+                                       "research_question": "Web 真实构造路径？"})
+    pid = create["location"].split("/p/")[1]
+    title = "Web construct PDF " + uuid.uuid4().hex[:8]
+    unique_pdf = tmp_path / "web-construct.pdf"
+    unique_pdf.write_bytes(open(PDF, "rb").read() + b"\n% " + uuid.uuid4().hex.encode())
+    up = c.upload("/p/%s/sources" % pid, str(unique_pdf), title)
+    assert up["status"] == 303
+    conn = _db(e2e)
+    try:
+        doc = conn.execute("""SELECT d.id FROM documents d JOIN sources s ON s.id=d.source_id
+                              WHERE s.title=%s ORDER BY d.created_at DESC LIMIT 1""", (title,)).fetchone()[0]
+    finally:
+        conn.close()
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fake-key-for-web-construct")
+    monkeypatch.setenv("UNSHELTERED_AI_AUDIT_DIR", str(tmp_path / "audit-web"))
+    monkeypatch.setenv("UNSHELTERED_AI_RUNTIME_LOCK", str(tmp_path / "web.lock"))
+    try:
+        resp = c.post_form("/p/%s/extract" % pid, {"document_id": doc, "max_chunks": "1"})
+        # 构造成功；真实 Transport 在测试模式被阻断，不得是配置 AttributeError 的 500。
+        assert resp["status"] == 303, resp["body"].decode()[:500]
+    finally:
+        release_runtime_lock()

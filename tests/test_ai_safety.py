@@ -194,9 +194,10 @@ def test_candidate_persistence_failure_can_recover_from_audit(mock_env, tmp_path
             extraction_run_id=rec.get("trace_id"))
         assert recovered["status"] == "recovered"
         assert len(recovered["candidate_db_ids"]) == 1
-        assert len(recovered["existing_candidate_db_ids"]) == 1
+        assert len(recovered["existing_candidate_db_ids"]) == 0
         assert len(transport.requests) == 1
-        # 重复恢复必须幂等：不再新增候选，也不重新调用模型
+        # 重复恢复必须幂等：不再新增候选/run，也不重新调用模型
+        runs_after_first = conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0]
         again = recover_candidates_from_audit(
             conn, audit_dir=audit_dir, request_id=files[0][:-5],
             document_id=mock_env["document_id"], chunk_id=str(chunk[0]),
@@ -205,6 +206,7 @@ def test_candidate_persistence_failure_can_recover_from_audit(mock_env, tmp_path
         assert again["candidate_db_ids"] == []
         assert len(again["existing_candidate_db_ids"]) == 1
         assert len(transport.requests) == 1
+        assert conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0] == runs_after_first
         row = conn.execute("SELECT id,status FROM task_runs WHERE idempotency_key=%s",
                            (task_key,)).fetchone()
         assert row and row[1] == "succeeded"
@@ -584,5 +586,267 @@ def test_unknown_task_is_not_auto_retried(mock_env):
         row = conn.execute("SELECT status FROM task_runs WHERE idempotency_key=%s",
                            (key,)).fetchone()
         assert row[0] == "needs_review"
+    finally:
+        conn.close()
+
+
+def test_real_build_gateway_uses_appconfig_limits_and_audit(db, tmp_path, monkeypatch):
+    from unsheltered.runtime_lock import release_runtime_lock
+    lock = str(tmp_path / "real.lock")
+    monkeypatch.setenv("UNSHELTERED_AI_RUNTIME_LOCK", lock)
+    gw = build_gateway(db, env=KEY, project_id="real-construct",
+                       transport=None, audit_dir=str(tmp_path / "audit-real"))
+    try:
+        assert gw._limiter is not None
+        assert gw._audit is not None
+        assert gw.audit_dir.endswith("audit-real")
+    finally:
+        release_runtime_lock()
+
+
+def test_real_build_gateway_failure_releases_runtime_lock(db, tmp_path, monkeypatch):
+    from unsheltered.modelconfig import ModelConfigError
+    from unsheltered.runtime_lock import acquire_runtime_lock, release_runtime_lock
+    lock = str(tmp_path / "fail.lock")
+    monkeypatch.setenv("UNSHELTERED_AI_RUNTIME_LOCK", lock)
+    with pytest.raises(ModelConfigError):
+        build_gateway(db, env={"DEEPSEEK_API_KEY": ""}, transport=None,
+                      audit_dir=str(tmp_path / "audit-fail"))
+    assert acquire_runtime_lock(lock) is True
+    release_runtime_lock()
+
+
+def test_appconfig_missing_or_invalid_limits_fail_closed(db, tmp_path):
+    import yaml
+    from unsheltered.modelconfig import ModelConfigError, load_models_config
+    base = yaml.safe_load(Path("config/models.yaml").read_text(encoding="utf-8"))
+    for label, mutate in (
+        ("missing", lambda cfg: cfg["providers"]["deepseek"].pop("limits")),
+        ("badtype", lambda cfg: cfg["providers"]["deepseek"].__setitem__(
+            "limits", {"max_concurrency": "not-int", "qps": 2})),
+    ):
+        cfg = yaml.safe_load(yaml.safe_dump(base))
+        mutate(cfg)
+        p = tmp_path / (label + ".yaml")
+        p.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+        with pytest.raises(ModelConfigError):
+            load_models_config(str(p))
+
+
+def test_recovery_transaction_rolls_back_candidate_failure(mock_env, tmp_path, monkeypatch):
+    import unsheltered.services.evidence_store as store
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        quote = chunk[1][:80].strip()
+        audit_dir = str(tmp_path / "audit-rollback")
+        transport = FakeTransport([FakeTransport.json(200, valid_payload(quote))])
+        gw = build_gateway(conn, transport=transport, env=KEY,
+                           project_id="txn-rollback", audit_dir=audit_dir)
+        task_key = "txn-rollback-" + os.urandom(4).hex()
+        first = extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                                 chunk_ids=[str(chunk[0])],
+                                 options=ExtractOptions(max_chunks=1,
+                                                        persist_candidates=False),
+                                 task_key=task_key)
+        request_id = first["calls"][0]["request_id"]
+        task_id = first["task_id"]
+        runs_before = conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0]
+        recover_log_before = conn.execute(
+            "SELECT count(*) FROM audit_log WHERE action='ai.extract.recover'").fetchone()[0]
+        conn.execute("UPDATE task_runs SET status='failed', output=NULL, "
+                     "error_class='Simulated', finished_at=now() WHERE id=%s", (task_id,))
+        real = store.persist_candidates
+        def boom(*a, **k): raise RuntimeError("injected candidate failure")
+        monkeypatch.setattr(store, "persist_candidates", boom)
+        with pytest.raises(RuntimeError):
+            recover_candidates_from_audit(
+                conn, audit_dir=audit_dir, request_id=request_id,
+                document_id=mock_env["document_id"], chunk_id=str(chunk[0]),
+                task_id=task_id)
+        assert conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0] == runs_before
+        assert conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()[0] == "failed"
+        assert conn.execute("SELECT count(*) FROM audit_log WHERE action='ai.extract.recover'").fetchone()[0] == recover_log_before
+        monkeypatch.setattr(store, "persist_candidates", real)
+        ok = recover_candidates_from_audit(
+            conn, audit_dir=audit_dir, request_id=request_id,
+            document_id=mock_env["document_id"], chunk_id=str(chunk[0]), task_id=task_id)
+        assert ok["status"] == "recovered" and ok["task_status"] == "succeeded"
+    finally:
+        conn.close()
+
+
+def test_recovery_refuses_model_identity_mismatch(mock_env, tmp_path):
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        body = valid_payload(chunk[1][:80].strip())
+        body["model"] = "other-model"
+        audit_dir = str(tmp_path / "audit-identity")
+        gw = build_gateway(conn, transport=FakeTransport([FakeTransport.json(200, body)]),
+                           env=KEY, project_id="recover-identity", audit_dir=audit_dir)
+        result = extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                                  chunk_ids=[str(chunk[0])],
+                                  options=ExtractOptions(max_chunks=1,
+                                                         persist_candidates=False),
+                                  task_key="recover-identity-" + os.urandom(4).hex())
+        request_id = result["calls"][0]["request_id"]
+        before = conn.execute("SELECT count(*) FROM extraction_candidates").fetchone()[0]
+        out = recover_candidates_from_audit(
+            conn, audit_dir=audit_dir, request_id=request_id,
+            document_id=mock_env["document_id"], chunk_id=str(chunk[0]))
+        assert out["status"] == "refused"
+        assert out["reason"] == "MODEL_IDENTITY_MISMATCH"
+        assert conn.execute("SELECT count(*) FROM extraction_candidates").fetchone()[0] == before
+    finally:
+        conn.close()
+
+
+def test_completed_audit_can_reconcile_stale_task(mock_env, tmp_path):
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        quote = chunk[1][:80].strip()
+        audit_dir = str(tmp_path / "audit-complete")
+        gw = build_gateway(conn, transport=FakeTransport([FakeTransport.json(200, valid_payload(quote))]),
+                           env=KEY, project_id="recover-complete", audit_dir=audit_dir)
+        key = "recover-complete-" + os.urandom(4).hex()
+        result = extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                                  chunk_ids=[str(chunk[0])],
+                                  options=ExtractOptions(max_chunks=1, persist_candidates=True),
+                                  task_key=key)
+        request_id = result["calls"][0]["request_id"]
+        task_id = result["task_id"]
+        conn.execute("UPDATE task_runs SET status='needs_review', error_class='StaleTask', "
+                     "finished_at=now() WHERE id=%s", (task_id,))
+        out = recover_candidates_from_audit(
+            conn, audit_dir=audit_dir, request_id=request_id,
+            document_id=mock_env["document_id"], chunk_id=str(chunk[0]), task_id=task_id)
+        assert out["status"] in ("recovered", "db_committed_audit_mark_failed")
+        assert conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()[0] == "succeeded"
+    finally:
+        conn.close()
+
+
+def test_audit_inspect_read_only_does_not_create_dir(tmp_path):
+    from unsheltered.audit import AuditError
+    target = tmp_path / "does-not-exist"
+    store = AuditStore(str(target), create=False)
+    with pytest.raises(AuditError):
+        store.load("00000000-0000-0000-0000-000000000001")
+    assert not target.exists()
+
+
+def test_cli_real_gateway_construction_does_not_crash(mock_env, tmp_path, monkeypatch):
+    import argparse
+    import unsheltered.cli as cli
+    from unsheltered.runtime_lock import release_runtime_lock
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "fake-key-for-test")
+        monkeypatch.setenv("UNSHELTERED_AI_AUDIT_DIR", str(tmp_path / "audit-cli-real"))
+        monkeypatch.setenv("UNSHELTERED_AI_RUNTIME_LOCK", str(tmp_path / "cli-real.lock"))
+        class NoClose:
+            def __getattr__(self, name): return getattr(conn, name)
+            def close(self): pass
+        monkeypatch.setattr(cli, "_g2a_conn", lambda: (None, NoClose()))
+        args = argparse.Namespace(
+            evidence_action="extract", document_id=mock_env["document_id"],
+            project_id="cli-real", task_key="cli-real-" + os.urandom(4).hex(),
+            chunk_ids=[str(chunk[0])], prompt_version_id=None,
+            batch_size=1, max_chunks=1, actor="cli-real-test", reviewer=None)
+        code = cli.cmd_evidence(args)
+        assert code != 0  # 构造成功；测试 Transport 阻断，必须非零且不是 AttributeError
+        assert conn.execute("SELECT count(*) FROM model_calls").fetchone()[0] >= 1
+    finally:
+        release_runtime_lock()
+        conn.close()
+
+
+
+def test_runtime_lock_default_path_is_absolute_across_cwds():
+    from unsheltered.runtime_lock import _default_lock_path
+    p1 = _default_lock_path()
+    assert os.path.isabs(p1)
+    old = os.getcwd()
+    try:
+        os.chdir("/tmp")
+        p2 = _default_lock_path()
+    finally:
+        os.chdir(old)
+    assert p1 == p2
+
+
+def test_recovery_audit_log_failure_rolls_back_task_and_run(mock_env, tmp_path):
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        quote = chunk[1][:80].strip()
+        audit_dir = str(tmp_path / "audit-log-fail")
+        gw = build_gateway(conn, transport=FakeTransport([FakeTransport.json(200, valid_payload(quote))]),
+                           env=KEY, project_id="log-fail", audit_dir=audit_dir)
+        key = "log-fail-" + os.urandom(4).hex()
+        first = extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                                 chunk_ids=[str(chunk[0])],
+                                 options=ExtractOptions(max_chunks=1, persist_candidates=False),
+                                 task_key=key)
+        request_id = first["calls"][0]["request_id"]
+        task_id = first["task_id"]
+        conn.execute("UPDATE task_runs SET status='failed', output=NULL, "
+                     "error_class='Simulated', finished_at=now() WHERE id=%s", (task_id,))
+        runs_before = conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0]
+        logs_before = conn.execute("SELECT count(*) FROM audit_log WHERE action='ai.extract.recover'").fetchone()[0]
+        class FailLog:
+            def __getattr__(self, name): return getattr(conn, name)
+            def transaction(self): return conn.transaction()
+            def execute(self, sql, params=None, **kw):
+                if "INSERT INTO audit_log" in sql and "ai.extract.recover" in sql:
+                    raise RuntimeError("injected audit_log failure")
+                return conn.execute(sql, params, **kw)
+        with pytest.raises(RuntimeError):
+            recover_candidates_from_audit(
+                FailLog(), audit_dir=audit_dir, request_id=request_id,
+                document_id=mock_env["document_id"], chunk_id=str(chunk[0]),
+                task_id=task_id)
+        assert conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0] == runs_before
+        assert conn.execute("SELECT count(*) FROM audit_log WHERE action='ai.extract.recover'").fetchone()[0] == logs_before
+        assert conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()[0] == "failed"
+    finally:
+        conn.close()
+
+
+def test_recovery_db_commit_survives_audit_mark_failure(mock_env, tmp_path, monkeypatch):
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        quote = chunk[1][:80].strip()
+        audit_dir = str(tmp_path / "audit-mark-fail")
+        gw = build_gateway(conn, transport=FakeTransport([FakeTransport.json(200, valid_payload(quote))]),
+                           env=KEY, project_id="mark-fail", audit_dir=audit_dir)
+        key = "mark-fail-" + os.urandom(4).hex()
+        first = extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                                 chunk_ids=[str(chunk[0])],
+                                 options=ExtractOptions(max_chunks=1, persist_candidates=False),
+                                 task_key=key)
+        request_id = first["calls"][0]["request_id"]
+        task_id = first["task_id"]
+        conn.execute("UPDATE task_runs SET status='failed', output=NULL, "
+                     "error_class='Simulated', finished_at=now() WHERE id=%s", (task_id,))
+        runs_before = conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0]
+        real_mark = AuditStore.mark
+        def fail_mark(self, *a, **k): raise __import__("unsheltered.audit", fromlist=["AuditError"]).AuditError("disk full")
+        monkeypatch.setattr(AuditStore, "mark", fail_mark)
+        out = recover_candidates_from_audit(
+            conn, audit_dir=audit_dir, request_id=request_id,
+            document_id=mock_env["document_id"], chunk_id=str(chunk[0]), task_id=task_id)
+        assert out["status"] == "db_committed_audit_mark_failed"
+        assert conn.execute("SELECT count(*) FROM extraction_runs").fetchone()[0] == runs_before + 1
+        assert conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()[0] == "succeeded"
+        monkeypatch.setattr(AuditStore, "mark", real_mark)
+        again = recover_candidates_from_audit(
+            conn, audit_dir=audit_dir, request_id=request_id,
+            document_id=mock_env["document_id"], chunk_id=str(chunk[0]), task_id=task_id)
+        assert again["status"] == "recovered"
     finally:
         conn.close()

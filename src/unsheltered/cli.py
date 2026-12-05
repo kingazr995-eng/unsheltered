@@ -205,6 +205,8 @@ def cmd_knowledge_import(args) -> int:
     finally:
         conn.close()
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if action == "extract" and result.get("status") not in ("succeeded", "partial"):
+        return 1
     return 0
 
 
@@ -364,7 +366,7 @@ def cmd_evidence(args) -> int:
             result = extracted
         elif action == "audit-inspect":
             from .audit import AuditStore
-            rec = AuditStore(args.audit_dir or "data/ai_audit").load(args.request_id)
+            rec = AuditStore(args.audit_dir or "data/ai_audit", create=False).load(args.request_id)
             result = {"status": "ok", "audit": rec}
         elif action == "audit-recover":
             from .services.evidence_extract import recover_candidates_from_audit
@@ -457,6 +459,8 @@ def cmd_evidence(args) -> int:
     finally:
         conn.close()
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if action == "extract" and result.get("status") not in ("succeeded", "partial"):
+        return 1
     return 0
 
 

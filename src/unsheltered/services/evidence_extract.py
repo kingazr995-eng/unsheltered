@@ -22,7 +22,7 @@ from ..limits import get_limiter
 from ..modelconfig import ModelConfigError, load_holidays, load_models_config
 from ..pricing import PriceTable
 from ..providers import build_provider
-from ..runtime_lock import RuntimeBusy, acquire_runtime_lock
+from ..runtime_lock import RuntimeBusy, acquire_runtime_lock, release_runtime_lock
 from ..transport import StdlibTransport
 from .evidence_validate import validate_output, validation_summary
 
@@ -71,38 +71,46 @@ def build_gateway(conn, *, actor: str = "evidence-extractor",
     transport 仅供隔离测试注入 FakeTransport；生产默认 StdlibTransport。
     """
     cfg = load_models_config(config_path)
+    active = cfg.resolve_active(env)
+    provider_cfg = cfg.providers[active.provider]
+    acquired_lock = False
     if transport is None:
         try:
-            acquire_runtime_lock()
+            acquired_lock = acquire_runtime_lock()
         except RuntimeBusy as exc:
             raise ModelConfigError(str(exc)) from None
-    provider = build_provider(cfg, transport or StdlibTransport(), env=env)
-    active = cfg.resolve_active(env)
-    model_spec = cfg.model(active.provider, active.model)
-    prices = PriceTable.load(conn, provider.name, provider.model_name)
-    budget = (BudgetGuard(conn, budget=cfg.budget, model=model_spec,
-                          prices=prices, project_id=project_id, actor=actor)
-              if enable_budget else None)
-    audit_path = audit_dir or os.environ.get("UNSHELTERED_AI_AUDIT_DIR")
-    # 真实 Transport 默认必须落审计；测试注入 FakeTransport 时不隐式创建目录。
-    if audit_path is None and transport is None:
-        audit_path = "data/ai_audit"
-    audit = AuditStore(audit_path) if audit_path else None
-    limiter = (get_limiter("%s:%s" % (provider.name, provider.model_name),
-                           cfg.limits.max_concurrency, cfg.limits.qps)
-               if transport is None else None)
-    gateway = Gateway(
-        provider=provider,
-        ledger=Ledger(conn),
-        prices=prices,
-        pricing=cfg.pricing,
-        holidays=load_holidays(cfg.pricing.holidays_file),
-        actor=actor,
-        conn=conn,
-        budget_guard=budget,
-        audit=audit,
-        limiter=limiter,
-    )
+    try:
+        provider = build_provider(cfg, transport or StdlibTransport(), env=env)
+        model_spec = cfg.model(active.provider, active.model)
+        prices = PriceTable.load(conn, provider.name, provider.model_name)
+        budget = (BudgetGuard(conn, budget=cfg.budget, model=model_spec,
+                              prices=prices, project_id=project_id, actor=actor)
+                  if enable_budget else None)
+        audit_path = audit_dir or os.environ.get("UNSHELTERED_AI_AUDIT_DIR")
+        # 真实 Transport 默认必须落审计；测试注入 FakeTransport 时不隐式创建目录。
+        if audit_path is None and transport is None:
+            audit_path = "data/ai_audit"
+        audit = AuditStore(audit_path) if audit_path else None
+        limiter = (get_limiter("%s:%s" % (provider.name, provider.model_name),
+                               provider_cfg.limits.max_concurrency,
+                               provider_cfg.limits.qps)
+                   if transport is None else None)
+        gateway = Gateway(
+            provider=provider,
+            ledger=Ledger(conn),
+            prices=prices,
+            pricing=cfg.pricing,
+            holidays=load_holidays(cfg.pricing.holidays_file),
+            actor=actor,
+            conn=conn,
+            budget_guard=budget,
+            audit=audit,
+            limiter=limiter,
+        )
+    except Exception:
+        if acquired_lock:
+            release_runtime_lock()
+        raise
     gateway.model_display_name = model_spec.display_name
     gateway.audit_dir = audit_path
     return gateway
@@ -613,9 +621,39 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
         return result
     except Exception as exc:
         if task_id:
-            _task_finish(conn, task_id, "failed", None,
+            # 异常可能发生在请求已发出/候选已部分写入之后：不得自动重跑，交人工审计。
+            _task_finish(conn, task_id, "needs_review", None,
                          "ExtractionError", "%s: %s" % (type(exc).__name__, str(exc)[:400]))
         raise
+
+
+def _existing_recovery(conn, request_id: str):
+    return conn.execute(
+        """SELECT entity_id, detail FROM audit_log
+           WHERE action='ai.extract.recover'
+             AND detail->>'request_id'=%s
+           ORDER BY at DESC LIMIT 1""", (request_id,)).fetchone()
+
+
+def _recovery_result(conn, request_id, recovery_run_id, task_id,
+                     candidates=None, inserted=None, existing=None):
+    from ..audit import AuditStore  # noqa: F401
+    task_status = None
+    if task_id:
+        row = conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()
+        task_status = row[0] if row else None
+    run_status = conn.execute("SELECT status FROM extraction_runs WHERE id=%s",
+                              (recovery_run_id,)).fetchone()
+    budget_rows = conn.execute(
+        """SELECT state, count(*) FROM budget_reservations
+           WHERE request_id=%s GROUP BY state""", (request_id,)).fetchall()
+    return {"status": "recovered", "extraction_run_id": str(recovery_run_id),
+            "source_extraction_run_id": None, "candidates": candidates or [],
+            "candidate_db_ids": inserted or [], "existing_candidate_db_ids": existing or [],
+            "inserted_count": len(inserted or []), "existing_count": len(existing or []),
+            "run_status": run_status[0] if run_status else None,
+            "task_status": task_status,
+            "budget_states": {r[0]: r[1] for r in budget_rows}}
 
 
 def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
@@ -628,34 +666,42 @@ def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
                                   dry_run: bool = False) -> Dict[str, Any]:
     """从审计恢复候选并联动 recovery run/task；绝不调用模型。
 
-    extraction_run_calls 是 append-only：恢复不修改旧 call，而是创建新的
-    audit-recovery extraction_run，任务输出指向新 run；旧 run 保留原失败/unknown 事实。
+    DB 写入（run/candidate/task/audit_log）在同一事务；审计文件 mark 在提交后，
+    这是跨文件/DB 的最终一致设计，不声称跨存储原子事务。
     """
     from types import SimpleNamespace
-    from ..audit import AuditStore
+    from ..audit import AuditError, AuditStore
     from .evidence_store import persist_candidates
 
     audit = AuditStore(audit_dir)
     record = audit.load(request_id)
-    if record.get("status") not in ("response_persisted", "response_validated", "processed"):
-        raise ValueError("审计状态不可恢复（需要 response_persisted/response_validated/processed）")
-    raw = record.get("raw_response")
-    if not isinstance(raw, str):
-        raise ValueError("审计缺少原始响应文本")
+    recoverable = ("response_persisted", "response_validated", "processed", "completed")
+    if record.get("status") not in recoverable:
+        raise ValueError("审计状态不可恢复")
     document_id = document_id or record.get("document_id")
     chunk_id = chunk_id or record.get("chunk_id")
     task_id = task_id or record.get("task_id")
-    if not document_id or not chunk_id:
-        raise ValueError("审计/参数缺少 document_id 或 chunk_id")
-    chunk = _load_chunks(conn, document_id, [chunk_id])[0]
-    validation = validate_output(raw, chunk["body"])
-    if validation["status"] != "valid":
-        return {"status": "invalid", "validation": validation, "candidates": []}
     source_run_id = extraction_run_id or record.get("extraction_run_id") or record.get("trace_id")
     if not source_run_id:
         raise ValueError("审计缺少 extraction_run_id/trace_id")
+    # 已有恢复记录：直接幂等返回，不再创建 run/candidate。
+    prior = _existing_recovery(conn, request_id)
+    if prior:
+        rid = str(prior[0])
+        existing = [str(r[0]) for r in conn.execute(
+            "SELECT id FROM extraction_candidates WHERE extraction_run_id=%s",
+            (rid,)).fetchall()]
+        return _recovery_result(conn, request_id, rid, task_id, existing=existing)
+    # 恢复不得绕过模型身份/计量校验。
+    request_model = record.get("model")
+    response_model = record.get("response_model")
+    if response_model and request_model and response_model != request_model:
+        return {"status": "refused", "reason": "MODEL_IDENTITY_MISMATCH",
+                "request_model": request_model, "response_model": response_model}
+    if record.get("usage") is None:
+        return {"status": "refused", "reason": "USAGE_UNAVAILABLE"}
     source = conn.execute(
-        """SELECT calls_total, calls_succeeded FROM extraction_runs WHERE id=%s""",
+        """SELECT calls_total FROM extraction_runs WHERE id=%s""",
         (source_run_id,)).fetchone()
     source_call_count = int(source[0]) if source else 0
     unknown_calls = 0
@@ -665,95 +711,164 @@ def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
                JOIN extraction_run_calls erc ON erc.model_call_request_id=mc.request_id
                WHERE erc.extraction_run_id=%s AND mc.status='outcome_unknown'""",
             (source_run_id,)).fetchone()[0]
+    # completed 审计可能已有候选：只做任务/状态结案，不创建新 run。
+    if record.get("status") == "completed" and document_id and chunk_id:
+        existing = [str(r[0]) for r in conn.execute(
+            """SELECT id FROM extraction_candidates
+               WHERE document_id=%s AND chunk_id=%s""",
+            (document_id, chunk_id)).fetchall()]
+        if existing:
+            safe = source_call_count <= 1 and unknown_calls == 0
+            if dry_run:
+                return {"status": "would_reconcile", "task_id": task_id,
+                        "existing_candidate_db_ids": existing,
+                        "safe_success": safe, "dry_run": True}
+            with conn.transaction():
+                if safe:
+                    conn.execute(
+                        """UPDATE extraction_runs SET status='succeeded',
+                               candidates_kept=greatest(candidates_kept,1),
+                               candidates_emitted=greatest(candidates_emitted,1),
+                               finished_at=coalesce(finished_at,now()), error_class=NULL
+                           WHERE id=%s AND status IN ('running','failed','partial')""",
+                        (source_run_id,))
+                    if task_id:
+                        conn.execute(
+                            """UPDATE task_runs SET status='succeeded', error_class=NULL,
+                                   error_message_redacted=NULL, output=%s::jsonb,
+                                   finished_at=now(), heartbeat_at=now()
+                               WHERE id=%s AND status IN ('running','failed','needs_review')""",
+                            (json.dumps({"status": "succeeded", "reconciled": True,
+                                         "extraction_run_id": source_run_id,
+                                         "request_id": request_id,
+                                         "candidate_db_ids": existing}, ensure_ascii=False),
+                             task_id))
+                else:
+                    if task_id:
+                        conn.execute(
+                            """UPDATE task_runs SET status='needs_review',
+                                   error_class='RecoveryIncomplete',
+                                   error_message_redacted='completed audit requires review',
+                                   finished_at=now() WHERE id=%s""", (task_id,))
+                conn.execute(
+                    """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
+                       VALUES (%s,'ai.extract.recover','model_calls',%s,%s)""",
+                    (actor, request_id, json.dumps({
+                        "request_id": request_id, "task_id": task_id,
+                        "mode": "completed_reconcile", "candidate_count": len(existing),
+                        "safe_success": safe}, ensure_ascii=False)))
+            try:
+                audit.mark(request_id, "processed", recovered_run_id=source_run_id,
+                           recovered_task_status=("succeeded" if safe else "needs_review"))
+            except AuditError as exc:
+                return {"status": "db_committed_audit_mark_failed",
+                        "extraction_run_id": source_run_id, "task_status":
+                        ("succeeded" if safe else "needs_review"),
+                        "audit_mark_error": str(exc)}
+            return _recovery_result(conn, request_id, source_run_id, task_id,
+                                    inserted=existing)
+    raw = record.get("raw_response")
+    if not isinstance(raw, str):
+        return {"status": "refused", "reason": "RAW_RESPONSE_UNAVAILABLE"}
+    document_id = document_id or record.get("document_id")
+    chunk_id = chunk_id or record.get("chunk_id")
+    if not document_id or not chunk_id:
+        raise ValueError("审计/参数缺少 document_id 或 chunk_id")
+    chunk = _load_chunks(conn, document_id, [chunk_id])[0]
+    validation = validate_output(raw, chunk["body"])
+    if validation["status"] != "valid":
+        return {"status": "invalid", "validation": validation, "candidates": []}
     prompt = {"version": record.get("prompt_version_id") or "audit-recovered",
               "prompt_version_id": record.get("prompt_version_id"),
               "sha256": record.get("prompt_sha256"), "body": ""}
     fake = SimpleNamespace(model_name=record.get("model"),
                            model_display_name=record.get("model"))
-    candidates = [_candidate("DRY", chunk, item, fake, prompt)
-                  for item in validation["candidates"]]
+    # 先查已有候选，再插入；existing 不包含本次新插入。
+    candidate_keys = [_candidate("DRY", chunk, item, fake, prompt)["candidate_id"]
+                      for item in validation["candidates"]]
+    existing = [str(r[0]) for r in conn.execute(
+        "SELECT id FROM extraction_candidates WHERE candidate_key = ANY(%s)",
+        (candidate_keys,)).fetchall()]
     if dry_run:
         return {"status": "would_recover", "source_run_id": source_run_id,
-                "candidate_keys": [c["candidate_id"] for c in candidates],
-                "task_id": task_id, "source_call_count": source_call_count,
-                "unknown_calls": unknown_calls, "dry_run": True}
-    recovery_run_id = str(conn.execute(
-        """INSERT INTO extraction_runs (document_id, prompt_version_id, status, created_by)
-           VALUES (%s,%s,'running','audit-recovery') RETURNING id""",
-        (document_id, prompt_version_id or record.get("prompt_version_id"))).fetchone()[0])
-    candidates = [_candidate(recovery_run_id, chunk, item, fake, prompt)
-                  for item in validation["candidates"]]
-    ids = persist_candidates(conn, {"candidates": candidates}, actor=actor)
-    existing = []
-    for cand in candidates:
-        row = conn.execute(
-            "SELECT id FROM extraction_candidates WHERE candidate_key=%s",
-            (cand["candidate_id"],)).fetchone()
-        if row:
-            existing.append(str(row[0]))
-    # 只有单次调用、无 unknown、候选有效时才允许联动任务成功。
-    safe_success = (source_call_count <= 1 and unknown_calls == 0
-                    and len(candidates) >= 1)
-    run_status = "succeeded" if safe_success else "partial"
-    conn.execute(
-        """UPDATE extraction_runs
-           SET status=%s, candidates_emitted=%s, candidates_kept=%s,
-               calls_total=1, calls_succeeded=1, finished_at=now(),
-               error_class=%s
-           WHERE id=%s""",
-        (run_status, len(candidates), len(candidates),
-         None if run_status == "succeeded" else "RecoveryIncomplete",
-         recovery_run_id))
-    task_status = None
-    if task_id:
-        task_row = conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()
-        if task_row:
-            current = task_row[0]
-            if current not in ("succeeded", "partial", "canceled"):
-                task_status = "succeeded" if safe_success else "needs_review"
-                output = json_safe({
-                    "status": task_status, "recovered": True,
-                    "extraction_run_id": recovery_run_id,
-                    "source_extraction_run_id": source_run_id,
-                    "request_id": request_id,
-                    "candidate_db_ids": ids,
-                    "existing_candidate_db_ids": existing,
-                    "audit_dir": audit_dir,
-                })
-                conn.execute(
-                    """UPDATE task_runs SET status=%s, output=%s::jsonb,
-                           error_class=%s, error_message_redacted=%s,
-                           finished_at=now(), heartbeat_at=now()
-                       WHERE id=%s""",
-                    (task_status, json.dumps(output, ensure_ascii=False),
-                     None if task_status == "succeeded" else "RecoveryIncomplete",
-                     None if task_status == "succeeded" else "recovery did not validate task safely",
-                     task_id))
-            else:
-                task_status = current
-    conn.execute(
-        """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
-           VALUES (%s,'ai.extract.recover','extraction_runs',%s,%s)""",
-        (actor, recovery_run_id, json.dumps({
-            "request_id": request_id, "task_id": task_id,
-            "document_id": document_id, "chunk_id": chunk_id,
-            "source_run_id": source_run_id, "recovery_run_id": recovery_run_id,
-            "candidate_count": len(candidates), "inserted": len(ids),
-            "existing": len(existing), "run_status": run_status,
-            "task_status": task_status, "unknown_calls": unknown_calls,
-        }, ensure_ascii=False)))
-    audit.mark(request_id, "processed", recovered_run_id=recovery_run_id,
-               recovered_source_run_id=source_run_id,
-               recovered_candidate_count=len(candidates),
-               recovered_inserted=len(ids), recovered_existing=len(existing),
-               recovered_task_status=task_status)
-    budget_rows = conn.execute(
-        """SELECT state, count(*) FROM budget_reservations
-           WHERE request_id=%s GROUP BY state""", (request_id,)).fetchall()
+                "candidate_keys": candidate_keys,
+                "existing_candidate_db_ids": existing,
+                "task_id": task_id, "dry_run": True}
+    recovery_run_id = None
+    try:
+        with conn.transaction():
+            recovery_run_id = str(conn.execute(
+                """INSERT INTO extraction_runs
+                   (document_id, prompt_version_id, status, created_by)
+                   VALUES (%s,%s,'running','audit-recovery') RETURNING id""",
+                (document_id, prompt_version_id or record.get("prompt_version_id"))).fetchone()[0])
+            candidates = [_candidate(recovery_run_id, chunk, item, fake, prompt)
+                          for item in validation["candidates"]]
+            ids = persist_candidates(conn, {"candidates": candidates}, actor=actor)
+            safe_success = (source_call_count <= 1 and unknown_calls == 0
+                            and len(candidates) >= 1)
+            run_status = "succeeded" if safe_success else "partial"
+            conn.execute(
+                """UPDATE extraction_runs
+                   SET status=%s, candidates_emitted=%s, candidates_kept=%s,
+                       calls_total=1, calls_succeeded=1, finished_at=now(),
+                       error_class=%s WHERE id=%s""",
+                (run_status, len(candidates), len(candidates),
+                 None if run_status == "succeeded" else "RecoveryIncomplete",
+                 recovery_run_id))
+            task_status = None
+            if task_id:
+                task_row = conn.execute("SELECT status FROM task_runs WHERE id=%s",
+                                        (task_id,)).fetchone()
+                if task_row and task_row[0] not in ("succeeded", "partial", "canceled"):
+                    task_status = "succeeded" if safe_success else "needs_review"
+                    conn.execute(
+                        """UPDATE task_runs SET status=%s, output=%s::jsonb,
+                               error_class=%s, error_message_redacted=%s,
+                               finished_at=now(), heartbeat_at=now() WHERE id=%s""",
+                        (task_status, json.dumps(json_safe({
+                            "status": task_status, "recovered": True,
+                            "extraction_run_id": recovery_run_id,
+                            "source_extraction_run_id": source_run_id,
+                            "request_id": request_id,
+                            "candidate_db_ids": ids,
+                            "existing_candidate_db_ids": existing,
+                            "audit_dir": audit_dir}), ensure_ascii=False),
+                         None if task_status == "succeeded" else "RecoveryIncomplete",
+                         None if task_status == "succeeded" else "recovery did not validate all calls",
+                         task_id))
+                elif task_row:
+                    task_status = task_row[0]
+            conn.execute(
+                """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
+                   VALUES (%s,'ai.extract.recover','extraction_runs',%s,%s)""",
+                (actor, recovery_run_id, json.dumps({
+                    "request_id": request_id, "task_id": task_id,
+                    "source_run_id": source_run_id,
+                    "recovery_run_id": recovery_run_id,
+                    "candidate_count": len(candidates), "inserted": len(ids),
+                    "existing": len(existing), "run_status": run_status,
+                    "task_status": task_status, "unknown_calls": unknown_calls,
+                }, ensure_ascii=False)))
+    except Exception:
+        # transaction 已回滚；不得留下 recovery run/candidate/task/audit_log 半提交。
+        raise
+    try:
+        audit.mark(request_id, "processed", recovered_run_id=recovery_run_id,
+                   recovered_source_run_id=source_run_id,
+                   recovered_candidate_count=len(candidates),
+                   recovered_inserted=len(ids), recovered_existing=len(existing),
+                   recovered_task_status=task_status)
+    except AuditError as exc:
+        return {"status": "db_committed_audit_mark_failed",
+                "extraction_run_id": recovery_run_id,
+                "task_status": task_status, "audit_mark_error": str(exc)}
     return {"status": "recovered", "extraction_run_id": recovery_run_id,
             "source_extraction_run_id": source_run_id,
             "candidates": candidates, "candidate_db_ids": ids,
             "existing_candidate_db_ids": existing,
             "inserted_count": len(ids), "existing_count": len(existing),
             "run_status": run_status, "task_status": task_status,
-            "budget_states": {r[0]: r[1] for r in budget_rows}}
+            "budget_states": {r[0]: r[1] for r in conn.execute(
+                """SELECT state, count(*) FROM budget_reservations
+                   WHERE request_id=%s GROUP BY state""", (request_id,)).fetchall()}}
