@@ -555,6 +555,12 @@ def reports_page(conn, p):
     body += "<div class='panel'><h2>Findings → Report</h2><form method='post' action='/p/%s/report/findings'>%s<label>Report title<input name='title' value='%s'></label><button>Generate findings snapshot</button></form><p class='meta'>Only confirmed Findings with supporting Evidence are accepted. The snapshot freezes finding statements and evidence quotes.</p></div>" % (
         p["project_id"], checkboxes or "<p class='meta'>No confirmed Findings for this research ID.</p>",
         ui.esc(p["name"]))
+    args = p.get("arguments", [])
+    argrows = "".join("<li><strong>%s</strong> <span class='meta'>%s · findings=%s · evidence=%s</span></li>" % (
+        ui.esc(a.get("claim")), ui.esc(a.get("relation")),
+        ui.esc(", ".join(a.get("finding_ids") or [])), ui.esc(", ".join(a.get("evidence_ids") or []))) for a in args)
+    body += "<div class='panel'><h2>Argument Structure</h2><ul>%s</ul><form method='post' action='/p/%s/arguments'><label>Claim<input name='claim' required></label><label>Relation<select name='relation'><option>supports</option><option>refutes</option><option>premise</option><option>condition</option><option>inference</option></select></label><label>Finding IDs (comma)<input name='finding_ids'></label><label>Evidence IDs (comma)<input name='evidence_ids'></label><button class='small'>Add argument node</button></form></div>" % (
+        argrows or "<li class='meta'>No argument nodes.</li>", p["project_id"])
     body += "<aside class='panel col-4'><h2>Versions</h2>%s</aside></div>" % (
         "".join("<p><a href='/p/%s/report/%s'>v%s</a> %s <span class='meta'>%s</span> · <a href='/p/%s/report/%s/download'>download</a></p>" % (
             p["project_id"], x.get("version"), x.get("version"), ui.status_tag(x.get("status") or "draft"), ui.esc(str(x.get("created_at") or "")[:19].replace("T", " ")), p["project_id"], x.get("version")) for x in p.get("report_versions", [])) or "<p class='meta'>No report versions.</p>")
@@ -596,6 +602,14 @@ def report_view(conn, p, version):
             len(structured.get("finding_snapshot", [])), ui.esc(structured.get("snapshot_sha256", ""))[:16])
     body += "<article class='panel serif' style='font-size:16px;line-height:1.7'>%s</article>" % md_html(r.get("markdown", ""))
     return page("Report v%s" % version, body, project=p, project_active="reports")
+
+
+def report_edit_page(conn, p, version):
+    r = proj.get_report(p["project_id"], version, PROJECTS_ROOT)
+    body = ui.page_head("Report Studio", "Edit report v%s" % version, "编辑会创建新版本；旧版本保持不可变。")
+    body += "<form method='post' action='/p/%s/report/%s/edit'><label>Markdown<textarea name='markdown' rows='28' style='width:100%%;font-family:ui-monospace,monospace'>%s</textarea></label><button>Save as new version</button></form><p><a href='/p/%s/report/%s'>← Back</a></p>" % (
+        p["project_id"], version, ui.esc(r.get("markdown", "")), p["project_id"], version)
+    return page("Edit report", body, project=p, project_active="reports")
 
 
 def compose_report(conn, p):
@@ -1355,6 +1369,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(reports_page(conn, p))
                     if parts[2] == "report" and len(parts) == 5 and parts[4] == "impact":
                         return self._send(report_impact_page(conn, p, int(parts[3])))
+                    if parts[2] == "report" and len(parts) == 5 and parts[4] == "edit":
+                        return self._send(report_edit_page(conn, p, int(parts[3])))
                     if parts[2] == "report" and len(parts) == 4:
                         if parts[3] == "compare":
                             return self._send(report_compare(conn, p,
@@ -1476,6 +1492,14 @@ class Handler(BaseHTTPRequestHandler):
                 p = proj.get_project(pid, PROJECTS_ROOT)
                 conn = conn_ctx()
                 try:
+                    if parts[2] == "arguments":
+                        from .services.research_report import add_argument
+                        add_argument(pid, claim=fget(form, "claim", ""),
+                                     finding_ids=[x.strip() for x in fget(form, "finding_ids", "").split(",") if x.strip()],
+                                     evidence_ids=[x.strip() for x in fget(form, "evidence_ids", "").split(",") if x.strip()],
+                                     relation=fget(form, "relation", "supports"),
+                                     root=PROJECTS_ROOT, actor="web")
+                        return self._redirect("/p/%s/report" % pid)
                     if parts[2] == "sources":
                         return self._upload(conn, p, form)
                     if parts[2] == "manual":
@@ -1506,6 +1530,10 @@ class Handler(BaseHTTPRequestHandler):
                                           status=fget(form, "status", "unresolved"),
                                           note=fget(form, "note", ""), root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/analysis" % pid)
+                    if len(parts) == 5 and parts[2] == "report" and parts[4] == "edit":
+                        proj.edit_report(pid, int(parts[3]), markdown=fget(form, "markdown", ""),
+                                         actor="web", root=PROJECTS_ROOT)
+                        return self._redirect("/p/%s/report" % pid)
                     if len(parts) == 4 and parts[2] == "report" and parts[3] == "findings":
                         from .services.research_report import build_findings_report
                         ids = form.getlist("finding_id") if hasattr(form, "getlist") else [fget(form, "finding_id")]

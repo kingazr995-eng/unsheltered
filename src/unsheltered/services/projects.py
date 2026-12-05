@@ -223,3 +223,17 @@ def get_report(project_id: str, version: int, root: Optional[str] = None) -> Dic
         if int(item.get("version")) == int(version):
             return _read_json(item["json_path"]) or {}
     raise ProjectError("报告版本不存在：v%s" % version)
+
+
+def edit_report(project_id: str, version: int, *, markdown: str, actor: str = "human",
+                root: Optional[str] = None) -> Dict[str, Any]:
+    """人工编辑报告：创建新版本，绝不原地修改已保存版本。"""
+    old = get_report(project_id, version, root)
+    if not markdown.strip():
+        raise ProjectError("报告正文不能为空")
+    structured = dict(old.get("structured") or {})
+    structured["edited_from"] = int(version)
+    structured["manual_edit"] = True
+    structured["status"] = "draft"
+    return save_report(project_id, markdown=markdown, structured=structured,
+                       actor=actor, root=root)
