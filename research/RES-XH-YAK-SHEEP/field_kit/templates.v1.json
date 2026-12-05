@@ -1,0 +1,91 @@
+{
+  "research_id": "RES-XH-YAK-SHEEP",
+  "source_version": "v2",
+  "field_kit_version": 1,
+  "status": "ready_for_field_interviews",
+  "actual_interviews": 0,
+  "templates": {
+    "common_header": {
+      "object_code": "C01/B01/F01",
+      "type": "合作社/家庭牧场|经纪人/收购商|饲草料经营者",
+      "interview_date": "",
+      "interviewer_code": "",
+      "location_level": "仅乡镇/村，不写门牌",
+      "consent_given": "Y/N",
+      "recording": "Y/N",
+      "duration_min": "",
+      "language": "",
+      "follow_up_allowed": "Y/N",
+      "data_redaction": "Y/N"
+    },
+    "sections": [
+      "A 基本信息（不含姓名/身份证/银行卡）",
+      "B 经营模式与交易关系",
+      "C 数量与价格",
+      "D 成本与资金占用",
+      "E 结算/赊销/合同",
+      "F 服务需求与付费意愿",
+      "G 凭证查看记录",
+      "H 交叉核验与矛盾",
+      "I 研究结论/置信度",
+      "J 后续核实"
+    ],
+    "record_fields": [
+      "fact_or_quote",
+      "unit",
+      "period",
+      "source_type（口述/凭证/推断）",
+      "verified",
+      "contradiction",
+      "confidence"
+    ],
+    "privacy_fields": [
+      "do_not_record_name",
+      "do_not_record_phone",
+      "do_not_record_id",
+      "do_not_record_bank_card",
+      "do_not_record_full_bank_statement_first",
+      "redact_account_numbers"
+    ],
+    "C": {
+      "header": "common_header",
+      "sections": [
+        "养殖结构",
+        "存栏/出栏",
+        "销售与价格",
+        "成本",
+        "结算/赊销",
+        "服务需求/付费",
+        "凭证",
+        "矛盾/置信"
+      ]
+    },
+    "B": {
+      "header": "common_header",
+      "sections": [
+        "收购规模/来源",
+        "等级/称重/价格",
+        "运输/损耗/检疫",
+        "下游/结算/赊销",
+        "毛利/资金",
+        "服务付费",
+        "凭证",
+        "矛盾/置信"
+      ]
+    },
+    "F": {
+      "header": "common_header",
+      "sections": [
+        "产品/来源",
+        "销量/客户",
+        "到场价/运费/仓储",
+        "损耗/库存",
+        "账期/赊销",
+        "冬季缺口/替代",
+        "小批量服务",
+        "凭证",
+        "矛盾/置信"
+      ]
+    }
+  }
+}

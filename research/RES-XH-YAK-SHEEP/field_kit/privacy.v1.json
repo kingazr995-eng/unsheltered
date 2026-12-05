@@ -1,0 +1,15 @@
+{
+  "research_id": "RES-XH-YAK-SHEEP",
+  "source_version": "v2",
+  "field_kit_version": 1,
+  "status": "ready_for_field_interviews",
+  "actual_interviews": 0,
+  "privacy": {
+    "core": "研究对象使用统一代码 C01—C03、B01—B02、F01—F02；不记录姓名、身份证、银行卡、完整银行流水、家庭住址、手机号。",
+    "first_interview": "首次访谈不要求完整银行流水；不查看身份证/银行卡；不拍摄人像；不录音除非单独同意。",
+    "documents": "凭证仅在受访者自愿授权后查看；可现场脱敏（遮住账号/姓名/身份证）；只记录汇总数字和凭证类型。",
+    "storage": "访谈记录与同意书分开存放；研究材料只保留代码；联系方式如必要，单独放在受控文件，不进入研究数据。",
+    "reporting": "报告只引用代码和汇总值；不引用可识别个人的原话；不把单人口述写成行业事实。",
+    "withdrawal": "受访者可随时退出并要求删除其记录。"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "research_id": "RES-XH-YAK-SHEEP",
+  "source_version": "v2",
+  "field_kit_version": 1,
+  "status": "ready_for_field_interviews",
+  "actual_interviews": 0,
+  "created_at": "2026-12-05T03:47:48.288880+00:00",
+  "files": {
+    "outlines": {
+      "path": "research/RES-XH-YAK-SHEEP/field_kit/outlines.v1.json",
+      "sha256": "294c009b78263a8348b5888d1b9986c61f2465cafce225510059cbb4748f7250"
+    },
+    "templates": {
+      "path": "research/RES-XH-YAK-SHEEP/field_kit/templates.v1.json",
+      "sha256": "093b86ab98cebf47747a05e6d5f46ae699e5c005fd6488ea9e511850d49704e8"
+    },
+    "cost_models": {
+      "path": "research/RES-XH-YAK-SHEEP/field_kit/cost_models.v1.json",
+      "sha256": "b8747716c9a8640bd1d0c2e0de6a0b4b13c673b689f5a6eb8794c9fcf900395e"
+    },
+    "matrix": {
+      "path": "research/RES-XH-YAK-SHEEP/field_kit/object_matrix.v1.json",
+      "sha256": "eb15bbe60a557fae77b0ccf48217bb4e70c46ad8b557e21971922f58432319d6"
+    },
+    "rules": {
+      "path": "research/RES-XH-YAK-SHEEP/field_kit/decision_rules.v1.json",
+      "sha256": "3b6f566cc88e3cc2a180a1ab5b84a5d4e8811cc3329febd02e7ab4e30521dd76"
+    },
+    "privacy": {
+      "path": "research/RES-XH-YAK-SHEEP/field_kit/privacy.v1.json",
+      "sha256": "4addc6756bad16bf345157ce173f0e3fe40c4fc2312dd5ef8806fdf33b45bf6e"
+    }
+  },
+  "invariants": [
+    "no real interviews yet",
+    "no personal identifiers",
+    "no fabricated local values",
+    "thresholds are hypotheses",
+    "v1/v2 untouched"
+  ]
+}
