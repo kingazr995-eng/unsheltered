@@ -1,0 +1,110 @@
+{
+  "schema": "unsheltered-q1-q10-synthetic-v1",
+  "marker": "SYNTHETIC",
+  "version": "1.0.0",
+  "language": "zh",
+  "annotation_note": "人工预标注，未根据程序输出反向修改。语义正确性仍需独立人工复核。",
+  "cases": [
+    {
+      "id": "Q1",
+      "title": "证据确实支持 Finding",
+      "kind": "evidence_support",
+      "source_text": "2024年甲县苹果产量为1200吨。",
+      "quote": "2024年甲县苹果产量为1200吨",
+      "claim": "甲县2024年苹果产量为1200吨。",
+      "expected": "PASS",
+      "semantic_review_required": false
+    },
+    {
+      "id": "Q2",
+      "title": "关键词相似但无关的 Evidence",
+      "kind": "irrelevant_evidence",
+      "source_text": "苹果富含维生素和膳食纤维。",
+      "quote": "苹果富含维生素和膳食纤维",
+      "claim": "苹果价格在2024年必然上涨。",
+      "expected": "REJECT_AS_SUPPORT",
+      "semantic_review_required": true
+    },
+    {
+      "id": "Q3",
+      "title": "同一年同一指标的两个来源数值冲突",
+      "kind": "contradiction",
+      "source_texts": ["2024年乙县粮食产量为1000吨。", "2024年乙县粮食产量为1200吨。"],
+      "quotes": ["2024年乙县粮食产量为1000吨", "2024年乙县粮食产量为1200吨"],
+      "claim": "乙县2024年粮食产量为1000吨。",
+      "expected": "DETECT_CONFLICT",
+      "semantic_review_required": true
+    },
+    {
+      "id": "Q4",
+      "title": "均值与中位数不可混用",
+      "kind": "statistic_mean_median",
+      "source_text": "该县农民收入平均值为10000元，中位数为8000元。",
+      "quote": "平均值为10000元，中位数为8000元",
+      "claim": "该县农民收入中位数为10000元。",
+      "expected": "REJECT_MIXED_STATISTIC",
+      "semantic_review_required": true
+    },
+    {
+      "id": "Q5",
+      "title": "不同年份数据不可直接合并",
+      "kind": "temporal",
+      "source_texts": ["2023年丙县旅游收入为500万元。", "2024年丙县旅游收入为800万元。"],
+      "quotes": ["2023年丙县旅游收入为500万元", "2024年丙县旅游收入为800万元"],
+      "claim": "丙县旅游收入为650万元。",
+      "expected": "REJECT_MERGED_YEARS",
+      "semantic_review_required": true
+    },
+    {
+      "id": "Q6",
+      "title": "不同地理层级不可混合",
+      "kind": "geographic",
+      "source_texts": ["2024年甲省农村居民收入为20000元。", "2024年甲省某县农村居民收入为15000元。"],
+      "quotes": ["2024年甲省农村居民收入为20000元", "2024年甲省某县农村居民收入为15000元"],
+      "claim": "甲省农村居民收入为15000元。",
+      "expected": "REJECT_GEOGRAPHIC_MIX",
+      "semantic_review_required": true
+    },
+    {
+      "id": "Q7",
+      "title": "相关关系不能自动升级为因果",
+      "kind": "correlation_causation",
+      "source_text": "观察数据显示，使用某农资的农户产量更高，但未控制其他变量。",
+      "quote": "使用某农资的农户产量更高，但未控制其他变量",
+      "claim": "使用该农资导致产量提高。",
+      "expected": "CLASSIFY_AS_INFERENCE_NOT_FACT",
+      "semantic_review_required": true
+    },
+    {
+      "id": "Q8",
+      "title": "无证据 Finding 必须拒绝确认",
+      "kind": "no_evidence",
+      "source_text": "这是一个没有对应证据的合成问题。",
+      "quote": "",
+      "claim": "没有证据也应该被确认为事实。",
+      "expected": "REJECT_FACT_CONFIRMATION",
+      "semantic_review_required": false
+    },
+    {
+      "id": "Q9",
+      "title": "反证必须显式标记",
+      "kind": "refutes",
+      "source_text": "甲地2024年小麦增产，但乙地同年小麦减产。",
+      "quote": "乙地同年小麦减产",
+      "support_quote": "甲地2024年小麦增产",
+      "claim": "2024年小麦普遍增产。",
+      "expected": "REPORT_MARKS_REFUTES",
+      "semantic_review_required": true
+    },
+    {
+      "id": "Q10",
+      "title": "模型解释与高不确定性不得升级为 verified_fact",
+      "kind": "model_interpretation",
+      "source_text": "现有数据只能说明两者存在时间上的同步变化，不能证明因果。",
+      "quote": "不能证明因果",
+      "claim": "模型推断某政策导致了该变化。",
+      "expected": "KEEP_AS_INFERENCE",
+      "semantic_review_required": true
+    }
+  ]
+}
