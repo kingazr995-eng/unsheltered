@@ -81,7 +81,7 @@ def test_audit_preserves_raw_response_and_recovery_does_not_call_api(mock_env, t
         request_id = result["calls"][0]["request_id"]
         store = AuditStore(audit_dir)
         rec = store.load(request_id)
-        assert rec["status"] == "response_persisted"
+        assert rec["status"] in ("response_persisted", "response_validated")
         assert rec["raw_response"] == result["raw_text"] if "raw_text" in result else rec["raw_response"]
         assert rec["usage"] is not None
         assert isinstance(rec["cost"], dict)  # Decimal safely stringified
@@ -151,7 +151,7 @@ def test_audit_preserves_raw_response_when_validation_fails(mock_env, tmp_path):
         files = [x for x in os.listdir(audit_dir) if x.endswith(".json")]
         assert len(files) == 1
         rec = json.loads(Path(audit_dir, files[0]).read_text(encoding="utf-8"))
-        assert rec["status"] == "response_persisted"
+        assert rec["status"] in ("response_persisted", "response_validated")
         assert rec["raw_response"] == "not-json"
     finally:
         conn.close()
@@ -183,7 +183,7 @@ def test_candidate_persistence_failure_can_recover_from_audit(mock_env, tmp_path
         files = [x for x in os.listdir(audit_dir) if x.endswith(".json")]
         assert len(files) == 1
         rec = json.loads(Path(audit_dir, files[0]).read_text(encoding="utf-8"))
-        assert rec["status"] == "response_persisted"
+        assert rec["status"] in ("response_persisted", "response_validated")
         assert rec["raw_response"]
         assert len(transport.requests) == 1
         monkeypatch.setattr(store, "persist_candidates", original)
@@ -193,6 +193,304 @@ def test_candidate_persistence_failure_can_recover_from_audit(mock_env, tmp_path
             extraction_run_id=rec.get("trace_id"))
         assert recovered["status"] == "recovered"
         assert len(recovered["candidate_db_ids"]) == 1
+        assert len(recovered["existing_candidate_db_ids"]) == 1
+        assert len(transport.requests) == 1
+        # 重复恢复必须幂等：不再新增候选，也不重新调用模型
+        again = recover_candidates_from_audit(
+            conn, audit_dir=audit_dir, request_id=files[0][:-5],
+            document_id=mock_env["document_id"], chunk_id=str(chunk[0]),
+            extraction_run_id=rec.get("trace_id"))
+        assert again["status"] == "recovered"
+        assert again["candidate_db_ids"] == []
+        assert len(again["existing_candidate_db_ids"]) == 1
         assert len(transport.requests) == 1
     finally:
         conn.close()
+
+
+def test_audit_response_failure_holds_budget_and_does_not_succeed(db, tmp_path):
+    from unsheltered.audit import AuditError
+    class BadAudit(AuditStore):
+        def __init__(self, root): super().__init__(root)
+        def response(self, *a, **k):
+            raise AuditError("simulated audit write failure")
+    gateway, transport = build(db, [FakeTransport.json(200, payload())])
+    gateway._audit = BadAudit(str(tmp_path / "audit-fail"))
+    result = gateway.call([{"role": "user", "content": "x"}])
+    assert result.status == "outcome_unknown"
+    assert len(transport.requests) == 1
+    row = db.execute("SELECT status FROM model_calls WHERE request_id=%s",
+                     (result.request_id,)).fetchone()
+    assert row[0] == "outcome_unknown"
+
+
+def test_non_json_response_raw_audit_preserved(db, tmp_path):
+    transport = FakeTransport([FakeTransport.json(200, "not-json")])
+    gateway, _ = build(db, [])
+    gateway._provider = type("P", (), {
+        "name": "deepseek", "model_name": "deepseek-flash",
+        "chat": lambda self, messages, params=None: (_ for _ in ()).throw(
+            __import__("unsheltered.errors", fromlist=["ProviderError"]).ProviderError(
+                __import__("unsheltered.errors", fromlist=["ErrorCode"]).ErrorCode.RESPONSE_INVALID,
+                "bad", http_status=200, raw_response="not-json")),
+    })()
+    audit = AuditStore(str(tmp_path / "audit-raw"))
+    gateway._audit = audit
+    result = gateway.call([{"role": "user", "content": "x"}])
+    assert result.status == "failed"
+    rec = audit.load(result.request_id)
+    assert rec["raw_response"] == "not-json"
+    assert rec["status"] == "response_persisted"
+
+
+def test_request_sent_audit_failure_prevents_transport(db):
+    from unsheltered.audit import AuditError
+    class BadAudit(AuditStore):
+        def __init__(self): pass
+        def prepare(self, *a, **k): pass
+        def request_sent(self, *a, **k): raise AuditError("no space")
+    gateway, transport = build(db, [FakeTransport.json(200, payload())])
+    gateway._audit = BadAudit()
+    result = gateway.call([{"role": "user", "content": "x"}])
+    assert result.status == "failed"
+    assert transport.requests == []
+
+
+def test_canary_runner_mock_lifecycle(mock_env, tmp_path):
+    from unsheltered.canary import CanaryRunner, CanarySpec
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        quote = chunk[1][:80].strip()
+        transport = FakeTransport([FakeTransport.json(200, valid_payload(quote))])
+        gw = build_gateway(conn, transport=transport, env=KEY,
+                           project_id="runner-project")
+        spec = CanarySpec(model="deepseek-flash", provider="deepseek")
+        runner = CanaryRunner(spec, str(tmp_path / "canary-ws"), env={
+            "UNSHELTERED_CANARY_APPROVED": "yes",
+            "UNSHELTERED_ALLOW_REAL_PROVIDER": "1",
+        })
+        runner.prepare()
+        task_key = "canary-runner-" + os.urandom(4).hex()
+        out = runner.run(conn, gw, document_id=mock_env["document_id"],
+                         chunk_id=str(chunk[0]), task_key=task_key)
+        assert out["result"]["status"] == "succeeded"
+        assert out["audit_verified"] is True
+        assert len(transport.requests) == 1
+        assert Path(out["workspace"], "workspace.json").exists()
+        assert not out["cleaned"]
+    finally:
+        conn.close()
+
+
+def test_provider_limiter_concurrency_and_qps():
+    import threading
+    import time
+    from unsheltered.limits import ProviderLimiter
+    limiter = ProviderLimiter(max_concurrency=2, qps=1000)
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+    def work():
+        nonlocal active, peak
+        with limiter:
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.03)
+            with lock:
+                active -= 1
+    threads = [threading.Thread(target=work) for _ in range(6)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    assert peak <= 2
+    slow = ProviderLimiter(max_concurrency=1, qps=10)
+    started = time.monotonic()
+    with slow: pass
+    with slow: pass
+    assert time.monotonic() - started >= 0.08
+
+
+def test_workspace_empty_and_integrity_fail_closed(tmp_path):
+    import hashlib
+    root = tmp_path / "ws2"
+    ws = AuditWorkspace.create(str(root))
+    assert not ws.verify_audit([])
+    (root / "a.json").write_text('{"request_id":"r","status":"completed"}', encoding="utf-8")
+    ws.mark_audit(["a.json"], complete=True)
+    h = hashlib.sha256((root / "a.json").read_bytes()).hexdigest()
+    assert ws.verify_audit(["a.json"], expected_hashes={"a.json": h},
+                           required_fields={"a.json": ["request_id", "status"]})
+    assert not ws.verify_audit(["a.json"], expected_hashes={"a.json": "0" * 64})
+    ws.mark_audit(["a.json"], complete=True)
+    assert not ws.verify_audit(["a.json"], required_fields={"a.json": ["missing"]})
+    ws.mark_audit(["a.json"], complete=True)
+    assert not ws.verify_audit(["b.json"])
+    ws.mark_audit(["a.json"], complete=True)
+    (root / "extra.json").write_text("{}", encoding="utf-8")
+    assert not ws.verify_audit(["a.json"])
+
+
+def test_cli_extraction_is_idempotent_and_nonzero_on_error(mock_env, tmp_path, monkeypatch):
+    import argparse
+    import unsheltered.cli as cli
+    import unsheltered.services.evidence_extract as ext
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        quote = chunk[1][:80].strip()
+        transport = FakeTransport([FakeTransport.json(200, valid_payload(quote))])
+        gw = build_gateway(conn, transport=transport, env=KEY,
+                           project_id="cli-project", audit_dir=str(tmp_path / "audit-cli"))
+        class NoClose:
+            def __getattr__(self, name): return getattr(conn, name)
+            def close(self): pass
+        monkeypatch.setattr(cli, "_g2a_conn", lambda: (None, NoClose()))
+        monkeypatch.setattr(ext, "build_gateway", lambda *a, **k: gw)
+        args = argparse.Namespace(
+            evidence_action="extract", document_id=mock_env["document_id"],
+            project_id="cli-project", task_key="cli-task-1",
+            chunk_ids=[str(chunk[0])], prompt_version_id=None,
+            batch_size=1, max_chunks=1, actor="cli-test", reviewer=None)
+        assert cli.cmd_evidence(args) == 0
+        assert cli.cmd_evidence(args) == 0
+        assert len(transport.requests) == 1
+        bad = argparse.Namespace(
+            evidence_action="extract", document_id="00000000-0000-0000-0000-000000000000",
+            project_id="cli-project", task_key="cli-bad",
+            chunk_ids=[], prompt_version_id=None, batch_size=1, max_chunks=1,
+            actor="cli-test", reviewer=None)
+        assert cli.cmd_evidence(bad) != 0
+    finally:
+        conn.close()
+
+
+def test_legacy_smoke_refuses_to_run():
+    import subprocess, sys
+    proc = subprocess.run([sys.executable, "scripts/smoke_deepseek.py"],
+                          capture_output=True, text=True, timeout=10,
+                          env={**os.environ, "UNSHELTERED_SMOKE_APPROVED": "yes"})
+    assert proc.returncode == 2
+    assert "DEPRECATED" in proc.stdout
+
+
+def test_model_identity_mismatch_and_missing_usage_preserve_raw(db, tmp_path):
+    from test_gateway_integration import payload as _p
+    for name, mutate in (
+        ("identity", lambda p: p.update({"model": "other-model"})),
+        ("usage", lambda p: p.pop("usage")),
+    ):
+        body = _p("内容")
+        mutate(body)
+        gateway, transport = build(db, [FakeTransport.json(200, body)])
+        audit = AuditStore(str(tmp_path / name))
+        gateway._audit = audit
+        result = gateway.call([{"role": "user", "content": "x"}])
+        assert result.status == "failed"
+        rec = audit.load(result.request_id)
+        assert rec["status"] == "response_persisted"
+        assert rec["raw_response"]
+        assert len(transport.requests) == 1
+
+
+def test_http_error_raw_response_preserved(db, tmp_path):
+    gateway, transport = build(db, [FakeTransport.json(500, {"error": {"message": "boom"}})])
+    audit = AuditStore(str(tmp_path / "http500"))
+    gateway._audit = audit
+    result = gateway.call([{"role": "user", "content": "x"}])
+    assert result.status == "failed"
+    rec = audit.load(result.request_id)
+    assert rec["status"] == "response_persisted"
+    assert "boom" in rec["raw_response"]
+    assert len(transport.requests) == 1
+
+
+def test_budget_settle_failure_marked_held_not_settled(db):
+    gateway, transport = build(db, [FakeTransport.json(200, payload())])
+    class FakeBudget:
+        def reserve(self, messages, max_output, request_id=None):
+            from types import SimpleNamespace
+            return SimpleNamespace(global_ids=(), project_ids=(),
+                                   estimated_usd=Decimal("0.01"),
+                                   scope="test", price_version="p")
+        def settle(self, reservation, actual):
+            raise RuntimeError("settle failed")
+    gateway._budget = FakeBudget()
+    result = gateway.call([{"role": "user", "content": "x"}])
+    assert result.status == "success"
+    assert result.budget_status == "held_unconfirmed"
+    assert len(transport.requests) == 1
+
+
+def test_non_json_provider_response_preserved_by_audit(db, tmp_path):
+    gateway, transport = build(db, [FakeTransport.json(200, "not-json")])
+    audit = AuditStore(str(tmp_path / "nonjson"))
+    gateway._audit = audit
+    result = gateway.call([{"role": "user", "content": "x"}])
+    assert result.status == "failed"
+    rec = audit.load(result.request_id)
+    assert rec["status"] == "response_persisted"
+    assert rec["raw_response"] == '"not-json"'
+
+
+def test_audit_incomplete_states_are_visible(tmp_path):
+    root = str(tmp_path / "audit-states")
+    store = AuditStore(root)
+    store.prepare("00000000-0000-0000-0000-000000000001",
+                  provider="deepseek", model="m", trace_id="t")
+    assert store.load("00000000-0000-0000-0000-000000000001")["status"] == "prepared"
+    store.request_sent("00000000-0000-0000-0000-000000000001")
+    assert store.load("00000000-0000-0000-0000-000000000001")["status"] == "request_sent"
+    assert any(x["request_id"] == "00000000-0000-0000-0000-000000000001"
+               for x in store.list_incomplete())
+
+
+def test_canary_spec_rejects_budget_output_and_retry():
+    from unsheltered.canary import CanaryAuthorizationError, CanarySpec
+    base = {"UNSHELTERED_CANARY_APPROVED": "yes",
+            "UNSHELTERED_ALLOW_REAL_PROVIDER": "1"}
+    for spec in (
+        CanarySpec(model="deepseek-flash", provider="deepseek", global_budget_usd=0.051),
+        CanarySpec(model="deepseek-flash", provider="deepseek", max_output_tokens=513),
+        CanarySpec(model="deepseek-flash", provider="deepseek", allow_retry=True),
+        CanarySpec(model="deepseek-flash", provider="deepseek", max_calls=2),
+    ):
+        with pytest.raises(CanaryAuthorizationError):
+            spec.validate(base)
+
+
+def test_manifest_has_unique_data_hashes():
+    import hashlib
+    import json as _json
+    p = Path("research/RES-GD-CROSS-SCHOOL/manifest.json")
+    m = _json.loads(p.read_text(encoding="utf-8"))
+    assert "data.json" not in m["files"]
+    for name, entry in m["files"].items():
+        actual = hashlib.sha256(Path(entry["path"]).read_bytes()).hexdigest()
+        assert actual == entry["sha256"], name
+
+
+def test_audit_response_failure_holds_budget_and_skips_success_ledger(db, tmp_path):
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from unsheltered.audit import AuditError
+    class BadAudit(AuditStore):
+        def __init__(self, root): super().__init__(root)
+        def response(self, *a, **k): raise AuditError("disk full")
+    class FakeBudget:
+        def reserve(self, messages, max_output, request_id=None):
+            return SimpleNamespace(global_ids=(), project_ids=(),
+                                   estimated_usd=Decimal("0.01"),
+                                   scope="test", price_version="p")
+        def settle(self, *a): raise AssertionError("must not settle")
+        def release(self, *a): raise AssertionError("must not release")
+    gateway, transport = build(db, [FakeTransport.json(200, payload())])
+    gateway._budget = FakeBudget()
+    gateway._audit = BadAudit(str(tmp_path / "audit-fail-budget"))
+    result = gateway.call([{"role": "user", "content": "x"}])
+    assert result.status == "outcome_unknown"
+    assert result.budget_status == "held_unconfirmed"
+    assert len(transport.requests) == 1
+    row = db.execute("SELECT status FROM model_calls WHERE request_id=%s",
+                     (result.request_id,)).fetchone()
+    assert row[0] == "outcome_unknown"

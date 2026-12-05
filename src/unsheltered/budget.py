@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -22,6 +23,10 @@ from zoneinfo import ZoneInfo
 from .modelconfig import BudgetConfig, ModelSpec, PricingConfig
 from .pricing import CostEstimate, PriceTable, estimate
 from .providers.base import Usage
+
+
+class BudgetReleaseError(RuntimeError):
+    pass
 
 
 class BudgetExceeded(RuntimeError):
@@ -89,12 +94,15 @@ class BudgetGuard:
                  AND (mc.request_id IS NULL OR mc.status <> 'outcome_unknown')
                LIMIT 100""", (cutoff,)).fetchall()
         released = 0
+        failed = []
         for (rid,) in rows:
             try:
                 self.conn.execute("SELECT release_budget(%s)", (rid,))
                 released += 1
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                failed.append((str(rid), type(exc).__name__))
+        if failed:
+            raise BudgetReleaseError("过期预留释放失败：%s" % failed[:5])
         return released
 
     def _estimate(self, messages, max_output: int):
@@ -157,8 +165,8 @@ class BudgetGuard:
             with self.conn.transaction():
                 for rid in reservation.global_ids + reservation.project_ids:
                     self.conn.execute("SELECT release_budget(%s)", (rid,))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            raise BudgetReleaseError("预算释放失败：%s" % type(exc).__name__) from None
 
     def unknown_holds(self) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
@@ -182,7 +190,7 @@ class BudgetGuard:
         if action not in ("consume_estimate", "release"):
             raise ValueError("action 必须是 consume_estimate 或 release")
         row = self.conn.execute(
-            """SELECT br.state, br.amount_usd, mc.status
+            """SELECT br.state, br.amount_usd, mc.status, br.request_id
                FROM budget_reservations br
                LEFT JOIN model_calls mc ON mc.request_id=br.request_id
                WHERE br.id=%s""", (reservation_id,)).fetchone()
@@ -193,6 +201,13 @@ class BudgetGuard:
                 self.conn.execute("SELECT settle_budget(%s,%s)", (reservation_id, row[1]))
             else:
                 self.conn.execute("SELECT release_budget(%s)", (reservation_id,))
+            self.conn.execute(
+                """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
+                   VALUES (%s,'budget.unknown.resolve','budget_reservations',%s,%s)""",
+                (self.actor, reservation_id,
+                 json.dumps({"action": action, "amount_usd": str(row[1]),
+                             "request_id": str(row[3]) if row[3] else None},
+                            ensure_ascii=False)))
 
     def release_expired(self) -> int:
         return self._release_expired()

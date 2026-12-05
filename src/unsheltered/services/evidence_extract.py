@@ -18,6 +18,7 @@ from ..budget import BudgetGuard
 from ..gateway import Gateway
 from ..serialization import json_safe
 from ..ledger import Ledger
+from ..limits import get_limiter
 from ..modelconfig import ModelConfigError, load_holidays, load_models_config
 from ..pricing import PriceTable
 from ..providers import build_provider
@@ -77,7 +78,13 @@ def build_gateway(conn, *, actor: str = "evidence-extractor",
                           prices=prices, project_id=project_id, actor=actor)
               if enable_budget else None)
     audit_path = audit_dir or os.environ.get("UNSHELTERED_AI_AUDIT_DIR")
+    # 真实 Transport 默认必须落审计；测试注入 FakeTransport 时不隐式创建目录。
+    if audit_path is None and transport is None:
+        audit_path = "data/ai_audit"
     audit = AuditStore(audit_path) if audit_path else None
+    limiter = (get_limiter("%s:%s" % (provider.name, provider.model_name),
+                           cfg.limits.max_concurrency, cfg.limits.qps)
+               if transport is None else None)
     gateway = Gateway(
         provider=provider,
         ledger=Ledger(conn),
@@ -88,8 +95,10 @@ def build_gateway(conn, *, actor: str = "evidence-extractor",
         conn=conn,
         budget_guard=budget,
         audit=audit,
+        limiter=limiter,
     )
     gateway.model_display_name = model_spec.display_name
+    gateway.audit_dir = audit_path
     return gateway
 
 
@@ -124,6 +133,20 @@ def extraction_task_key(conn, *, project_id: str, document_id: str, model: str,
     }
     digest = _sha256(_json.dumps(payload, sort_keys=True, ensure_ascii=False))
     return "ai_extract:%s" % digest[:48]
+
+
+def build_extraction_task_key(conn, *, project_id: str, document_id: str,
+                              gateway, prompt_version_id: Optional[str],
+                              options: ExtractOptions,
+                              chunk_ids: Optional[Sequence[str]] = None) -> str:
+    prompt = _load_prompt(conn, prompt_version_id)
+    return extraction_task_key(
+        conn, project_id=project_id, document_id=document_id,
+        model=gateway.model_name, prompt_version=prompt["version"],
+        prompt_sha256=_sha256(prompt["body"]), max_chunks=options.max_chunks,
+        max_chunk_chars=options.max_chunk_chars,
+        max_output_tokens=options.max_output_tokens,
+        chunk_ids=chunk_ids, config_version=EXTRACT_CONFIG_VERSION)
 
 
 def _load_chunks(conn, document_id: str,
@@ -184,16 +207,18 @@ def _messages(prompt: str, chunk: Dict[str, Any]) -> List[Dict[str, str]]:
 def _candidate(extraction_run_id: str, chunk: Dict[str, Any], item: Dict[str, Any],
                gateway=None, prompt=None) -> Dict[str, Any]:
     # 稳定键：同一来源/同一 chunk/同一 quote+statement 在不同任务重试时不重复写入。
+    prompt_sha = ((prompt or {}).get("sha256")
+                  or _sha256((prompt or {}).get("body", "")))
     cid = "CAND-%s" % _sha256("%s|%s|%s|%s|%s|%s|%s|%s" % (
         chunk.get("file_sha256") or "", chunk["source_id"], chunk["chunk_id"],
         item["quote"], item["statement"], getattr(gateway, "model_name", ""),
-        _sha256((prompt or {}).get("body", "")), EXTRACT_CONFIG_VERSION))[:20]
+        prompt_sha, EXTRACT_CONFIG_VERSION))[:20]
     return {
         "model": getattr(gateway, "model_name", None),
         "model_display_name": getattr(gateway, "model_display_name", None),
         "prompt_version": (prompt or {}).get("version"),
         "prompt_version_id": (prompt or {}).get("prompt_version_id"),
-        "prompt_sha256": _sha256((prompt or {}).get("body", "")),
+        "prompt_sha256": prompt_sha,
         "candidate_id": cid,
         "extraction_run_id": extraction_run_id,
         "chunk_id": chunk["chunk_id"],
@@ -342,6 +367,12 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
             _record_call(conn, extraction_run_id=run_id, call_order=call_order,
                          request_id=result.request_id, status=status,
                          result_count=result_count, error_class=error_class, chunk=chunk)
+            gateway.mark_audit(
+                result.request_id, "response_validated",
+                validation_status=validation["status"],
+                candidate_count=result_count,
+                validation_errors=validation.get("errors") or [],
+            )
             calls.append({"chunk_id": chunk["chunk_id"], "status": status,
                           "emitted": validation["emitted"],
                           "kept": len(validation["candidates"]),
@@ -408,6 +439,7 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
     return {
         "status": run_status,
         "extraction_run_id": run_id,
+        "audit_dir": getattr(gateway, "audit_dir", None),
         "cost_summary": cost_summary,
         "document_id": document_id,
         "provider": gateway.provider_name,
@@ -533,6 +565,10 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
         if opts.persist_candidates:
             from .evidence_store import persist_candidates
             result["candidate_db_ids"] = persist_candidates(conn, result, actor=opts.actor)
+            for call in result.get("calls", []):
+                if call.get("status") == "succeeded":
+                    gateway.mark_audit(call["request_id"], "completed",
+                                       candidate_db_ids=result.get("candidate_db_ids") or [])
         if task_id:
             result["task_id"] = task_id
             result["task_key"] = task_key
@@ -561,8 +597,8 @@ def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
 
     audit = AuditStore(audit_dir)
     record = audit.load(request_id)
-    if record.get("status") not in ("response_persisted", "processed"):
-        raise ValueError("审计状态不是 response_persisted/processed，不能恢复")
+    if record.get("status") not in ("response_persisted", "response_validated", "processed"):
+        raise ValueError("审计状态不可恢复（需要 response_persisted/response_validated/processed）")
     raw = record.get("raw_response")
     if not isinstance(raw, str):
         raise ValueError("审计缺少原始响应文本")
@@ -583,11 +619,30 @@ def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
                            model_display_name=record.get("model"))
     prompt = {"version": record.get("prompt_version_id") or "audit-recovered",
               "prompt_version_id": record.get("prompt_version_id"),
-              "body": record.get("prompt_sha256") or "audit-recovered-prompt"}
+              "sha256": record.get("prompt_sha256"),
+              "body": ""}
     candidates = [_candidate(run_id, chunk, item, fake, prompt)
                   for item in validation["candidates"]]
     ids = persist_candidates(conn, {"candidates": candidates}, actor=actor)
+    existing = []
+    for cand in candidates:
+        row = conn.execute(
+            "SELECT id FROM extraction_candidates WHERE candidate_key=%s",
+            (cand["candidate_id"],)).fetchone()
+        if row:
+            existing.append(str(row[0]))
+    conn.execute(
+        """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
+           VALUES (%s,'ai.extract.recover','extraction_runs',%s,%s)""",
+        (actor, run_id, json.dumps({
+            "request_id": request_id, "document_id": document_id,
+            "chunk_id": chunk_id, "candidate_count": len(candidates),
+            "inserted": len(ids), "existing": len(existing),
+        }, ensure_ascii=False)))
     audit.mark(request_id, "processed", recovered_run_id=run_id,
-               recovered_candidate_count=len(candidates))
+               recovered_candidate_count=len(candidates),
+               recovered_inserted=len(ids), recovered_existing=len(existing))
     return {"status": "recovered", "extraction_run_id": run_id,
-            "candidates": candidates, "candidate_db_ids": ids}
+            "candidates": candidates, "candidate_db_ids": ids,
+            "existing_candidate_db_ids": existing,
+            "inserted_count": len(ids), "existing_count": len(existing)}

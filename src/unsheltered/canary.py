@@ -42,3 +42,85 @@ class CanarySpec:
             raise CanaryAuthorizationError("Canary 预算不得超过 USD 0.05")
         if self.allow_retry:
             raise CanaryAuthorizationError("Canary 禁止自动重试")
+
+
+class CanaryRunError(RuntimeError):
+    pass
+
+
+class CanaryRunner:
+    """可审计 Canary 生命周期；本轮只允许注入 FakeTransport 做 Mock 验收。"""
+
+    def __init__(self, spec: CanarySpec, root: str, *, env=None,
+                 cleanup_on_success: bool = False):
+        self.spec = spec
+        self.root = root
+        self.env = env
+        self.cleanup_on_success = cleanup_on_success
+        self.workspace = None
+
+    def prepare(self) -> "CanaryRunner":
+        self.spec.validate(self.env)
+        from .audit_workspace import AuditWorkspace
+        self.workspace = AuditWorkspace.create(self.root)
+        return self
+
+    def run(self, conn, gateway, *, document_id: str, chunk_id: str,
+            task_key: str, actor: str = "canary-runner"):
+        if self.workspace is None:
+            raise CanaryRunError("CanaryRunner.prepare() 未执行")
+        if self.spec.max_calls != 1 or self.spec.allow_retry:
+            raise CanaryRunError("Canary 只允许一次调用且禁止自动重试")
+        from .audit import AuditStore
+        from .budget import BudgetGuard
+        from .modelconfig import BudgetConfig, load_models_config
+        from .services.evidence_extract import ExtractOptions, extract_evidence
+        cfg = load_models_config()
+        active = cfg.resolve_active()
+        model = cfg.model(active.provider, active.model)
+        prices = gateway._prices
+        guard = BudgetGuard(
+            conn, budget=BudgetConfig(
+                scope="canary-global-%s" % self.workspace.root,
+                daily_usd=self.spec.global_budget_usd,
+                monthly_usd=self.spec.global_budget_usd,
+                on_exceed="block", reservation_ttl_minutes=30,
+                project_daily_usd=self.spec.project_budget_usd,
+                project_monthly_usd=self.spec.project_budget_usd),
+            model=model, prices=prices, project_id="canary-project")
+        gateway._budget = guard
+        gateway._audit = AuditStore(self.workspace.root)
+        opts = ExtractOptions(actor=actor, batch_size=1, max_chunks=1,
+                              retry_failed=False,
+                              max_output_tokens=self.spec.max_output_tokens,
+                              persist_candidates=True)
+        try:
+            result = extract_evidence(conn, gateway, document_id=document_id,
+                                      chunk_ids=[chunk_id], options=opts,
+                                      task_key=task_key)
+            files = sorted(x for x in __import__("os").listdir(self.workspace.root)
+                           if x.endswith(".json") and x != "workspace.json")
+            complete = (result.get("status") in ("succeeded", "partial")
+                        and len(files) >= 1)
+            self.workspace.mark_audit(files, complete=complete,
+                                      note="canary status=%s" % result.get("status"))
+            verified = self.workspace.verify_audit(
+                files, required_fields={f: ["request_id", "status", "raw_response"]
+                                        for f in files})
+            if verified:
+                self.workspace.mark_cleanup_eligible()
+            cleanup_error = None
+            cleaned = False
+            if self.cleanup_on_success and verified:
+                try:
+                    self.workspace.cleanup()
+                    cleaned = True
+                except Exception as exc:  # noqa: BLE001
+                    cleanup_error = "%s: %s" % (type(exc).__name__, str(exc)[:300])
+            return {"result": result, "audit_files": files,
+                    "audit_verified": verified,
+                    "workspace": self.workspace.root,
+                    "cleaned": cleaned, "cleanup_error": cleanup_error}
+        except Exception:
+            self.workspace.mark_audit([], complete=False, note="runner exception")
+            raise

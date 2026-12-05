@@ -6,7 +6,7 @@ import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 class WorkspaceError(RuntimeError):
@@ -50,21 +50,65 @@ class AuditWorkspace:
     def mark_audit(self, request_ids: List[str], *, complete: bool,
                    note: str = "") -> None:
         data = self._read()
-        data["audit_files"] = list(request_ids)
+        import hashlib
+        files = []
+        hashes = {}
+        for name in request_ids:
+            base = os.path.basename(name)
+            files.append(base)
+            path = os.path.join(self.root, base)
+            if os.path.isfile(path):
+                hashes[base] = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        data["audit_files"] = files
+        data["audit_hashes"] = hashes
         data["audit_status"] = "verified" if complete else "incomplete"
         data["updated_at"] = _now()
         data["note"] = note
         self._write(data)
 
-    def verify_audit(self, required_files: List[str]) -> bool:
+    def verify_audit(self, required_files: List[str],
+                     required_fields: Optional[Dict[str, List[str]]] = None,
+                     expected_hashes: Optional[Dict[str, str]] = None) -> bool:
+        """空清单/缺文件/哈希不符/字段缺失/声明外文件均不得 verified。"""
+        import hashlib
         data = self._read()
-        present = [os.path.basename(x) for x in data.get("audit_files", [])]
-        ok = data.get("audit_status") == "verified" and all(
-            os.path.isfile(os.path.join(self.root, x)) for x in required_files)
-        if ok:
-            data["status"] = "audit_verified"
-            data["updated_at"] = _now()
-            self._write(data)
+        required = sorted(os.path.basename(x) for x in (required_files or []))
+        declared = sorted(os.path.basename(x) for x in data.get("audit_files", []))
+        actual = sorted(x for x in os.listdir(self.root)
+                        if x.endswith(".json") and x != "workspace.json")
+        manifest_hashes = expected_hashes if expected_hashes is not None else data.get("audit_hashes")
+        if not required or data.get("audit_status") != "verified":
+            ok = False
+        elif declared != required or actual != required:
+            ok = False
+        elif not manifest_hashes:
+            ok = False
+        else:
+            ok = True
+            for name in required:
+                path = os.path.join(self.root, name)
+                if not os.path.isfile(path):
+                    ok = False
+                    break
+                if manifest_hashes and name in manifest_hashes:
+                    h = hashlib.sha256(open(path, "rb").read()).hexdigest()
+                    if h != manifest_hashes[name]:
+                        ok = False
+                        break
+                if required_fields and name in required_fields:
+                    try:
+                        with open(path, encoding="utf-8") as fh:
+                            value = json.load(fh)
+                    except (OSError, ValueError):
+                        ok = False
+                        break
+                    if not isinstance(value, dict) or any(k not in value for k in required_fields[name]):
+                        ok = False
+                        break
+        data["status"] = "audit_verified" if ok else "audit_incomplete"
+        data["updated_at"] = _now()
+        data["verified_files"] = required if ok else []
+        self._write(data)
         return ok
 
     def mark_cleanup_eligible(self) -> None:

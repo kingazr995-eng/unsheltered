@@ -206,7 +206,7 @@ assert calls_of(conn_a, "job-0007-concurrent") == 1
 
 | # | 项 | 状态 |
 |---|---|---|
-| 1 | 重放**拿不回正文**（原始响应不持久化） | 已承认的局限，`completion=None` |
+| 1 | 重放仍 `completion=None`；AI-3 本地 AuditStore 保留原始响应供离线恢复 | 已被 AuditStore/恢复路径覆盖，但不是网络重放 |
 | 2 | `budget_blocked` / `invalid_output` 等其它终态的命中语义 | 代码按"返回已有结果"处理，但没有专门用例（本批不会产生这两种状态） |
 | 3 | 并发用例的第二个线程可能拿到 `idempotent_in_progress` 或重放，取决于时序 | 测试接受两种结果，只硬性断言"请求次数 = 1" |
 | 4 | 幂等键语义跨**数据库**不成立（只在本库唯一） | 已知；多库部署需上层路由 |

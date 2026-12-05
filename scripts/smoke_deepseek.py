@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""真实 API 冒烟测试：**严格一次调用**，不重试，不保存原始响应。
+"""DEPRECATED：旧真实 API 冒烟脚本，不经过统一 Gateway/BudgetGuard/AuditStore。
 
-为什么单独写脚本而不是塞进 pytest：
-- 它会产生真实费用，必须手动、显式、一次；
-- pytest 默认不应联网，这条纪律不能破。
-
-用法（需要你显式授权，防止误跑）：
-
-    # 1) 把 Key 放在项目根 .env（已在 .gitignore 中，权限建议 600）
-    #    DEEPSEEK_API_KEY=...
-    # 2) 显式确认
-    export UNSHELTERED_SMOKE_APPROVED=yes
-    # 3) 执行
-    python3 scripts/smoke_deepseek.py
-
-约束（全部在代码里强制）：
-- max_tokens 硬上限 16；
-- 只有一次 transport 调用，无重试逻辑（Batch 1 尚未实现重试）；
-- 只记录：request_id、模型、HTTP 状态、usage、耗时、估算费用；
-- 不打印 Key、认证头、完整响应正文。
+当前入口一律返回 2，禁止用于真实调用。请使用统一 AI 执行入口。
 """
 from __future__ import annotations
 
@@ -48,6 +31,10 @@ PROMPT = "请用一句话说明什么是机会成本。"
 
 
 def main() -> int:
+    # 已废弃：旧脚本不经过 Gateway/BudgetGuard/AuditStore 统一链路，禁止使用。
+    print("DEPRECATED：smoke_deepseek.py 已停用；请使用统一的 AI 执行入口。")
+    print("本脚本不会发起任何真实 API 请求。")
+    return 2
     if os.environ.get("UNSHELTERED_SMOKE_APPROVED", "").strip().lower() != "yes":
         print("未授权：请先 export UNSHELTERED_SMOKE_APPROVED=yes")
         print("注意：这会发起一次真实的付费 API 调用。")
@@ -70,7 +57,7 @@ def main() -> int:
         return 2
     print("授权已确认。模型：%s / %s" % (active.provider, active.model))
     print("thinking 模式：disabled（否则 16 token 会被思考耗尽）")
-    print("Key 已加载（长度 %d，不输出内容）" % len(key))
+    print("Key 已加载（不输出内容）")
 
     conn = connect(settings, autocommit=True)
     try:

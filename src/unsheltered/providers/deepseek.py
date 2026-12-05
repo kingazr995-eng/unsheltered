@@ -21,6 +21,14 @@ from .base import ChatCompletion, Message, Usage
 
 CHAT_PATH = "/chat/completions"
 THINKING_KEY = "thinking"
+MAX_RAW_RESPONSE_CHARS = 2_000_000
+
+
+def _raw_text(body: bytes) -> tuple[str, bool]:
+    text = body.decode("utf-8", errors="replace")
+    if len(text) > MAX_RAW_RESPONSE_CHARS:
+        return text[:MAX_RAW_RESPONSE_CHARS], True
+    return text, False
 
 
 class DeepSeekProvider:
@@ -150,30 +158,36 @@ class DeepSeekProvider:
     def _parse_success(self, status: int, body: bytes,
                        merged: Dict[str, Any]) -> ChatCompletion:
         # 结构层面的失败：没有可用的快照，但仍要保留 HTTP 状态
+        raw, raw_truncated = _raw_text(body)
         try:
             payload = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ProviderError(ErrorCode.RESPONSE_INVALID,
                                 "响应不是合法 JSON（%d 字节）" % len(body),
-                                http_status=status) from None
+                                http_status=status, raw_response=raw,
+                                raw_truncated=raw_truncated) from None
 
         if not isinstance(payload, dict):
             raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应顶层不是对象",
-                                http_status=status)
+                                http_status=status, raw_response=raw,
+                                raw_truncated=raw_truncated)
 
         choices = payload.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应缺少 choices",
-                                http_status=status)
+                                http_status=status, raw_response=raw,
+                                raw_truncated=raw_truncated)
 
         choice = choices[0]
         if not isinstance(choice, dict):
             raise ProviderError(ErrorCode.RESPONSE_INVALID, "choices[0] 不是对象",
-                                http_status=status)
+                                http_status=status, raw_response=raw,
+                                raw_truncated=raw_truncated)
         message = choice.get("message")
         if not isinstance(message, dict):
             raise ProviderError(ErrorCode.RESPONSE_INVALID, "响应缺少 message",
-                                http_status=status)
+                                http_status=status, raw_response=raw,
+                                raw_truncated=raw_truncated)
 
         content = message.get("content")
         finish_reason = choice.get("finish_reason")
@@ -185,7 +199,14 @@ class DeepSeekProvider:
         usage_raw = payload.get("usage")
         usage: Optional[Usage] = None
         if isinstance(usage_raw, dict):
-            usage = self._parse_usage(usage_raw)
+            try:
+                usage = self._parse_usage(usage_raw)
+            except ProviderError as exc:
+                if exc.raw_response is None:
+                    exc.raw_response = raw
+                    exc.response_model = response_model
+                    exc.raw_truncated = raw_truncated
+                raise
 
         snapshot = self._snapshot(usage, finish_reason, response_model, merged)
 
@@ -195,6 +216,9 @@ class DeepSeekProvider:
                 "响应内容为空（finish_reason=%r）" % (finish_reason,),
                 http_status=status,
                 usage_snapshot=snapshot,
+                raw_response=raw,
+                response_model=response_model,
+                raw_truncated=raw_truncated,
             )
 
         if usage is None:
@@ -203,6 +227,9 @@ class DeepSeekProvider:
                 "响应缺少 usage（无法计量，不做估算）",
                 http_status=status,
                 usage_snapshot=snapshot,
+                raw_response=raw,
+                response_model=response_model,
+                raw_truncated=raw_truncated,
             )
 
         return ChatCompletion(
@@ -244,6 +271,7 @@ class DeepSeekProvider:
                      output=completion, total=total)
 
     def _http_error(self, status: int, body: bytes) -> ProviderError:
+        raw, truncated = _raw_text(body)
         provider_message = ""
         try:
             data = json.loads(body.decode("utf-8"))
@@ -264,4 +292,6 @@ class DeepSeekProvider:
             "%s（HTTP %d）" % (code.value, status),
             http_status=status,
             provider_message=provider_message,
+            raw_response=raw,
+            raw_truncated=truncated,
         )

@@ -13,7 +13,7 @@
     },
     "data": {
       "path": "research/RES-GD-CROSS-SCHOOL/data.json",
-      "sha256": "700545e09e4c71bdb5efd8867414bf0f88370a5fc4a0ff12ca90c01c18dab231"
+      "sha256": "d16995dc9b8698b02c8d8d81549719f69c389767d7627e24e15f8ebc25580618"
     },
     "claims": {
       "path": "research/RES-GD-CROSS-SCHOOL/claims.json",
@@ -30,10 +30,6 @@
     "report": {
       "path": "research/RES-GD-CROSS-SCHOOL/report.json",
       "sha256": "cbca3e0604ab16a451b85f416a9fd050a91dc6b9d54abd76220641338a4e7968"
-    },
-    "data.json": {
-      "path": "research/RES-GD-CROSS-SCHOOL/data.json",
-      "sha256": "d16995dc9b8698b02c8d8d81549719f69c389767d7627e24e15f8ebc25580618"
     }
   },
   "frozen_inputs": {

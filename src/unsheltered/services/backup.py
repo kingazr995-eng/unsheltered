@@ -108,7 +108,8 @@ def _tar_dir(tar: tarfile.TarFile, path: str, arc: str) -> None:
 
 def create_backup(*, settings: Settings, out_dir: str, storage_root: str,
                   projects_root: str, artifacts_root: str,
-                  pg_bin: Optional[str] = None) -> Dict[str, Any]:
+                  pg_bin: Optional[str] = None,
+                  audit_root: str = "data/ai_audit") -> Dict[str, Any]:
     if os.path.exists(out_dir) and os.listdir(out_dir):
         raise BackupError("备份目录非空：%s" % out_dir)
     os.makedirs(out_dir, exist_ok=True)
@@ -126,6 +127,7 @@ def create_backup(*, settings: Settings, out_dir: str, storage_root: str,
         _tar_dir(tar, storage_root, "storage")
         _tar_dir(tar, projects_root, "projects")
         _tar_dir(tar, artifacts_root, "artifacts")
+        _tar_dir(tar, audit_root, "audit")
     counts = database_counts(settings)
     manifest = {
         "version": BACKUP_VERSION, "created_at": _now(),
@@ -135,7 +137,10 @@ def create_backup(*, settings: Settings, out_dir: str, storage_root: str,
         "files": {"archive": FILES_TAR, "sha256": _sha(files)},
         "roots": {"storage": os.path.abspath(storage_root),
                    "projects": os.path.abspath(projects_root),
-                   "artifacts": os.path.abspath(artifacts_root)},
+                   "artifacts": os.path.abspath(artifacts_root),
+                   "audit": os.path.abspath(audit_root)},
+        "audit_count": len([x for x in os.listdir(audit_root) if x.endswith(".json")])
+                       if os.path.isdir(audit_root) else 0,
         "project_count": len([x for x in os.listdir(projects_root)
                               if os.path.isfile(os.path.join(projects_root, x, "project.json"))]) if os.path.isdir(projects_root) else 0,
     }
@@ -182,6 +187,7 @@ def _admin_connection(settings: Settings):
 def restore_backup(*, settings: Settings, backup_dir: str, target_db: str,
                    target_storage: str, target_projects: str,
                    target_artifacts: str, pg_bin: Optional[str] = None,
+                   target_audit: Optional[str] = None,
                    target_host: Optional[str] = None,
                    target_port: Optional[int] = None,
                    target_user: Optional[str] = None,
@@ -222,15 +228,22 @@ def restore_backup(*, settings: Settings, backup_dir: str, target_db: str,
         members = tar.getmembers()
         for m in members:
             parts = m.name.split("/", 1)
-            if not parts or parts[0] not in ("storage", "projects", "artifacts"):
+            if not parts or parts[0] not in ("storage", "projects", "artifacts", "audit"):
                 continue
             if len(parts) == 1:
                 continue
             rel_parts = os.path.normpath(parts[1]).split(os.sep)
             if os.path.isabs(parts[1]) or ".." in rel_parts:
                 raise BackupError("归档包含非法路径")
-            dest_root = {"storage": target_storage, "projects": target_projects,
-                         "artifacts": target_artifacts}[parts[0]]
+            roots = {"storage": target_storage, "projects": target_projects,
+                     "artifacts": target_artifacts}
+            if target_audit:
+                roots["audit"] = target_audit
+                if parts[0] == "audit":
+                    os.makedirs(target_audit, exist_ok=True)
+            if parts[0] not in roots:
+                continue
+            dest_root = roots[parts[0]]
             dest = os.path.join(dest_root, parts[1])
             if m.isdir():
                 os.makedirs(dest, exist_ok=True)
@@ -275,7 +288,8 @@ def restore_backup(*, settings: Settings, backup_dir: str, target_db: str,
         tconn.close()
     return {"target_db": target_db, "target_storage": os.path.abspath(target_storage),
             "target_projects": os.path.abspath(target_projects),
-            "target_artifacts": os.path.abspath(target_artifacts)}
+            "target_artifacts": os.path.abspath(target_artifacts),
+            "target_audit": os.path.abspath(target_audit) if target_audit else None}
 
 
 def verify_restore(*, settings: Settings, target_db: str, target_storage: str,

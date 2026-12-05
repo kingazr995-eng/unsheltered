@@ -152,7 +152,8 @@ idempotency_scope = <actor>#<business_scope>
 | `outcome_unknown` | 返回 `replayed=True` + 未知 | ❌ 绝不重发 |
 | 键不存在 | 抢占成功，正常执行 | ✅ |
 
-重放**拿不回正文**（原始响应不持久化），`completion=None` —— 这是已承认的局限，不是缺陷。
+重放仍返回 `completion=None`；**AI-3 起原始响应写入本地 AuditStore**，
+可通过 `recover_candidates_from_audit` 离线复核/恢复，不需要重放请求。
 
 ### 2.4 并发同键
 
@@ -170,8 +171,8 @@ idempotency_scope = <actor>#<business_scope>
 
 ### 2.5 本地幂等拿不回正文（必须承认的局限）
 
-Batch 1 明确不持久化原始响应（审批项：加密存储未批准 `cryptography`）。
-因此重放只能返回**元数据**（状态、tokens、费用），`completion=None`。
+Batch 1 当时未持久化原始响应；AI-3 已增加本地 AuditStore（文件权限 600/700），
+重放仍只返回元数据，但审计文件保留原始响应，可离线恢复候选。
 
 调用方若需要正文：必须在业务层自己保存解析结果（后续 Batch 或业务表）。
 **不能声称"幂等命中会返回相同答案"——这是做不到的。**

@@ -28,6 +28,17 @@ os.environ["DEEPSEEK_API_KEY"] = ""
 os.environ["UNSHELTERED_TEST_MODE"] = "1"
 os.environ.pop("UNSHELTERED_ALLOW_REAL_PROVIDER", None)
 
+# 第二层网络哨兵：即使有人绕过 Transport 环境闸门，也不能建立真实 HTTPS。
+import http.client as _http_client
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _no_real_https(monkeypatch):
+    def _blocked(self):
+        raise AssertionError("测试环境试图建立真实 HTTPS 连接")
+    monkeypatch.setattr(_http_client.HTTPSConnection, "connect", _blocked)
+
 from unsheltered import migrations  # noqa: E402
 from unsheltered.config import load_settings  # noqa: E402
 

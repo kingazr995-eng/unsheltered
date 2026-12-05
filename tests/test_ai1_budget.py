@@ -69,3 +69,29 @@ def test_unknown_outcome_keeps_budget_held_and_manual_resolution(db):
     for hold in list(holds):
         future.resolve_unknown(hold["reservation_id"], "consume_estimate")
     assert not future.unknown_holds()
+    assert db.execute("SELECT count(*) FROM audit_log WHERE action='budget.unknown.resolve'").fetchone()[0] >= 1
+
+
+def test_release_does_not_swallow_failure():
+    from unsheltered.budget import BudgetReleaseError
+    class BadConn:
+        autocommit = True
+        def transaction(self):
+            class C:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+            return C()
+        def execute(self, *a, **k):
+            raise RuntimeError("db down")
+    guard = BudgetGuard(BadConn(), budget=type("B", (), {
+        "scope": "s", "daily_usd": 1, "monthly_usd": 1,
+        "project_daily_usd": 1, "project_monthly_usd": 1,
+        "on_exceed": "block", "reservation_ttl_minutes": 30})(),
+        model=None, prices=None)
+    r = type("R", (), {"global_ids": ("g",), "project_ids": ()})()
+    try:
+        guard.release(r)
+    except BudgetReleaseError:
+        pass
+    else:
+        raise AssertionError("release failure was swallowed")

@@ -97,6 +97,9 @@ class ProviderError(Exception):
         http_status: Optional[int] = None,
         provider_message: str = "",
         usage_snapshot: Optional[dict] = None,
+        raw_response: Optional[str] = None,
+        response_model: Optional[str] = None,
+        raw_truncated: bool = False,
     ) -> None:
         self.code = code
         self.http_status = http_status
@@ -107,6 +110,9 @@ class ProviderError(Exception):
         self.provider_message = (provider_message or "")[:MAX_MESSAGE_CHARS]
         # 供应商那一侧的观察（可能含可确认的 usage）。失败也要能记账。
         self.usage_snapshot = usage_snapshot
+        self.raw_response = raw_response
+        self.response_model = response_model
+        self.raw_truncated = raw_truncated
         super().__init__("%s: %s" % (code.value, self.safe_message))
 
     def to_ledger_fields(self):

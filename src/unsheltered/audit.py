@@ -9,8 +9,13 @@ import re
 from typing import Any, Dict, Optional
 
 from .serialization import dump_file, json_safe
+from datetime import datetime, timezone
 
 AUDIT_VERSION = 1
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class AuditError(RuntimeError):
@@ -69,10 +74,23 @@ class AuditStore:
             "status": "prepared", "provider": provider, "model": model,
             "trace_id": trace_id, "prompt_sha256": prompt_sha256,
             "prompt_version_id": prompt_version_id,
-            "created_at": __import__("datetime").datetime.now(
-                __import__("datetime").timezone.utc).isoformat(),
+            "created_at": _now(),
             "raw_response": None, "usage": None, "cost": None,
             "http_status": None, "response_model": None, "error": None,
+        })
+
+    def request_sent(self, request_id: str) -> None:
+        self._merge(request_id, {"status": "request_sent",
+                                 "request_sent_at": _now()})
+
+    def received(self, request_id: str, *, http_status: int,
+                 request_model: str, response_model: Optional[str]) -> None:
+        self._merge(request_id, {
+            "status": "response_received",
+            "http_status": http_status,
+            "request_model": request_model,
+            "response_model": response_model,
+            "response_received_at": _now(),
         })
 
     def response(self, request_id: str, *, status: int, request_model: str,
@@ -94,16 +112,43 @@ class AuditStore:
         })
 
     def error(self, request_id: str, *, error_code: str, http_status: Optional[int],
-              message: str, outcome_unknown: bool) -> None:
+              message: str, outcome_unknown: bool,
+              raw_response: Optional[str] = None,
+              response_model: Optional[str] = None,
+              usage: Any = None, cost: Any = None,
+              truncated: bool = False) -> None:
+        has_raw = isinstance(raw_response, str)
         self._merge(request_id, {
-            "status": "outcome_unknown" if outcome_unknown else "call_failed",
+            "status": ("response_persisted" if has_raw else
+                       ("outcome_unknown" if outcome_unknown else "call_failed")),
             "http_status": http_status,
+            "response_model": response_model,
+            "raw_response": raw_response,
+            "raw_truncated": truncated,
+            "usage": usage,
+            "cost": cost,
             "error": {"code": error_code, "message": message[:300],
                       "outcome_unknown": outcome_unknown},
         })
 
     def mark(self, request_id: str, status: str, **fields) -> None:
         self._merge(request_id, {"status": status, **fields})
+
+    def validated(self, request_id: str, *, validation_status: str,
+                  candidate_count: int, errors: Any = None) -> None:
+        self._merge(request_id, {
+            "status": "response_validated",
+            "validation_status": validation_status,
+            "candidate_count": int(candidate_count),
+            "validation_errors": errors,
+        })
+
+    def completed(self, request_id: str, *, candidate_db_ids: Any = None) -> None:
+        self._merge(request_id, {
+            "status": "completed",
+            "candidate_db_ids": candidate_db_ids,
+            "completed_at": _now(),
+        })
 
     def load(self, request_id: str) -> Dict[str, Any]:
         path = self._path(request_id)
@@ -124,6 +169,7 @@ class AuditStore:
                     data = json.load(fh)
             except Exception:
                 continue
-            if data.get("status") in ("prepared", "outcome_unknown", "call_failed"):
+            if data.get("status") in ("prepared", "request_sent", "response_received",
+                                      "response_persisted", "outcome_unknown", "call_failed"):
                 rows.append(data)
         return rows

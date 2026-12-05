@@ -243,3 +243,41 @@ def test_backup_and_restore_drill(e2e):
             admin.execute('DROP DATABASE IF EXISTS "%s"' % target_db)
         finally:
             admin.close()
+
+
+def test_backup_includes_ai_audit_directory(e2e):
+    import tarfile
+    backup_dir = os.path.join(os.path.dirname(e2e["projects"]), "backup-audit")
+    audit_root = os.path.join(os.path.dirname(e2e["projects"]), "audit-src")
+    os.makedirs(audit_root, exist_ok=True)
+    with open(os.path.join(audit_root, "req-1.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"request_id":"req-1","status":"completed","raw_response":"ok"}')
+    result = backup_svc.create_backup(
+        settings=e2e["settings"], out_dir=backup_dir,
+        storage_root=e2e["storage"], projects_root=e2e["projects"],
+        artifacts_root=e2e["artifacts"], pg_bin=e2e["pg_bin"],
+        audit_root=audit_root)
+    assert result["manifest"]["roots"]["audit"] == os.path.abspath(audit_root)
+    with tarfile.open(os.path.join(backup_dir, backup_svc.FILES_TAR), "r:gz") as tar:
+        assert any(m.name.startswith("audit/") for m in tar.getmembers())
+    target_db = "ui2_audit_restore_" + uuid.uuid4().hex[:8]
+    target_root = os.path.dirname(e2e["projects"]) + "-audit-restore"
+    tproj = os.path.join(target_root, "projects")
+    tstore = os.path.join(target_root, "storage")
+    tart = os.path.join(target_root, "artifacts")
+    taud = os.path.join(target_root, "audit")
+    try:
+        backup_svc.restore_backup(
+            settings=e2e["settings"], backup_dir=backup_dir,
+            target_db=target_db, target_storage=tstore,
+            target_projects=tproj, target_artifacts=tart,
+            target_audit=taud, pg_bin=e2e["pg_bin"])
+        assert os.path.isfile(os.path.join(taud, "req-1.json"))
+    finally:
+        import psycopg
+        admin_settings = dataclasses.replace(e2e["settings"], pg_db="postgres")
+        admin = psycopg.connect(admin_settings.dsn, autocommit=True)
+        try:
+            admin.execute('DROP DATABASE IF EXISTS "%s"' % target_db)
+        finally:
+            admin.close()

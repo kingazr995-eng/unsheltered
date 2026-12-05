@@ -338,23 +338,53 @@ def cmd_evidence(args) -> int:
             reviewer = require_reviewer(args.reviewer)
         if action == "extract":
             from .services.evidence_extract import (
-                ExtractOptions, build_gateway, extract_evidence,
+                ExtractOptions, build_extraction_task_key, build_gateway,
+                extract_evidence,
             )
             gateway = build_gateway(conn, actor=args.actor)
+            opts = ExtractOptions(actor=args.actor, batch_size=args.batch_size,
+                                  max_chunks=args.max_chunks,
+                                  persist_candidates=True)
+            task_key = args.task_key or build_extraction_task_key(
+                conn, project_id=args.project_id, document_id=args.document_id,
+                gateway=gateway, prompt_version_id=args.prompt_version_id,
+                options=opts, chunk_ids=args.chunk_ids)
             extracted = extract_evidence(
                 conn, gateway,
                 document_id=args.document_id,
                 prompt_version_id=args.prompt_version_id,
                 chunk_ids=args.chunk_ids,
-                options=ExtractOptions(
-                    actor=args.actor, batch_size=args.batch_size,
-                    max_chunks=args.max_chunks,
-                ),
+                options=opts,
+                task_key=task_key,
             )
-            candidate_ids = persist_candidates(conn, extracted, actor=args.actor)
-            extracted["candidate_ids"] = candidate_ids
-            extracted["persistence"]["candidates"] = "database:extraction_candidates"
+            extracted["candidate_ids"] = extracted.get("candidate_db_ids", [])
+            if "persistence" in extracted:
+                extracted["persistence"]["candidates"] = "database:extraction_candidates"
+            extracted["task_key"] = task_key
             result = extracted
+        elif action == "budget-unknown-list":
+            from .budget import BudgetGuard
+            from .modelconfig import load_models_config
+            from .pricing import PriceTable
+            cfg = load_models_config()
+            active = cfg.resolve_active()
+            model = cfg.model(active.provider, active.model)
+            guard = BudgetGuard(conn, budget=cfg.budget, model=model,
+                                prices=PriceTable.load(conn, active.provider, active.model))
+            result = {"status": "ok", "unknown_holds": guard.unknown_holds()}
+        elif action == "budget-unknown-resolve":
+            from .budget import BudgetGuard
+            from .modelconfig import load_models_config
+            from .pricing import PriceTable
+            cfg = load_models_config()
+            active = cfg.resolve_active()
+            model = cfg.model(active.provider, active.model)
+            guard = BudgetGuard(conn, budget=cfg.budget, model=model,
+                                prices=PriceTable.load(conn, active.provider, active.model),
+                                actor=args.actor)
+            guard.resolve_unknown(args.reservation_id, args.action)
+            result = {"status": "ok", "reservation_id": args.reservation_id,
+                      "action": args.action}
         elif action == "candidate-list":
             result = {"status": "ok", "candidates": list_candidates(conn, args.limit)}
         elif action == "candidate-persist":
@@ -386,6 +416,10 @@ def cmd_evidence(args) -> int:
             OSError, ValueError, json.JSONDecodeError) as exc:
         print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
         return 2
+    except Exception as exc:  # noqa: BLE001 — CLI 必须显式非零退出，不能静默/伪装成功
+        print(json.dumps({"status": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:500])},
+                         ensure_ascii=False, indent=2))
+        return 1
     finally:
         conn.close()
     print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -595,7 +629,8 @@ def cmd_backup(args) -> int:
     try:
         result = create_backup(settings=load_settings(), out_dir=args.out,
                                 storage_root=args.storage, projects_root=args.projects,
-                                artifacts_root=args.artifacts, pg_bin=args.pg_bin)
+                                artifacts_root=args.artifacts, pg_bin=args.pg_bin,
+                                audit_root=args.audit)
         verify_backup(args.out)
     except Exception as exc:  # noqa: BLE001
         print("备份失败：%s" % exc, file=sys.stderr)
@@ -626,7 +661,8 @@ def cmd_restore(args) -> int:
         result = restore_backup(settings=load_settings(), backup_dir=args.backup,
                                  target_db=args.target_db, target_storage=args.target_storage,
                                  target_projects=args.target_projects,
-                                 target_artifacts=args.target_artifacts, pg_bin=args.pg_bin)
+                                 target_artifacts=args.target_artifacts, pg_bin=args.pg_bin,
+                                 target_audit=args.target_audit)
         report = verify_restore(settings=load_settings(), target_db=args.target_db,
                                  target_storage=args.target_storage,
                                  target_projects=args.target_projects,
@@ -706,6 +742,7 @@ def main(argv=None) -> int:
     backup.add_argument("--storage", default="managed_storage")
     backup.add_argument("--projects", default="data/projects")
     backup.add_argument("--artifacts", default="artifacts")
+    backup.add_argument("--audit", default="data/ai_audit")
     backup.add_argument("--pg-bin", default=os.environ.get("PG_BIN"))
     backup.set_defaults(func=cmd_backup)
     verify = sub.add_parser("verify-backup", help="校验备份哈希与 manifest")
@@ -717,6 +754,7 @@ def main(argv=None) -> int:
     restore.add_argument("--target-storage", required=True)
     restore.add_argument("--target-projects", required=True)
     restore.add_argument("--target-artifacts", required=True)
+    restore.add_argument("--target-audit")
     restore.add_argument("--pg-bin", default=os.environ.get("PG_BIN"))
     restore.set_defaults(func=cmd_restore)
     sub.add_parser("migrate", help="执行迁移").set_defaults(func=cmd_migrate)
@@ -1024,12 +1062,22 @@ def main(argv=None) -> int:
 
     ev_extract = evidence_sub.add_parser("extract")
     ev_extract.add_argument("--document-id", required=True)
+    ev_extract.add_argument("--project-id", default="cli")
+    ev_extract.add_argument("--task-key")
     ev_extract.add_argument("--chunk-id", action="append", dest="chunk_ids")
     ev_extract.add_argument("--prompt-version-id")
     ev_extract.add_argument("--max-chunks", type=int)
     ev_extract.add_argument("--batch-size", type=int, default=8)
     ev_extract.add_argument("--actor", default="evidence-extractor")
     ev_extract.set_defaults(func=cmd_evidence)
+
+    bu_list = evidence_sub.add_parser("budget-unknown-list")
+    bu_list.set_defaults(func=cmd_evidence)
+    bu_resolve = evidence_sub.add_parser("budget-unknown-resolve")
+    bu_resolve.add_argument("--reservation-id", required=True)
+    bu_resolve.add_argument("--action", choices=["consume_estimate", "release"], required=True)
+    bu_resolve.add_argument("--actor", default="budget-operator")
+    bu_resolve.set_defaults(func=cmd_evidence)
 
     ec_list = evidence_sub.add_parser("candidate-list")
     ec_list.add_argument("--limit", type=int, default=50)

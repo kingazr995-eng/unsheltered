@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import nullcontext
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -80,6 +82,7 @@ class Gateway:
         clock: Optional[Callable[[], datetime]] = None,
         budget_guard: Optional[BudgetGuard] = None,
         audit: Optional[AuditStore] = None,
+        limiter=None,
     ) -> None:
         if not getattr(conn, "autocommit", False):
             raise ValueError(
@@ -96,6 +99,9 @@ class Gateway:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._budget = budget_guard
         self._audit = audit
+        self._limiter = limiter
+        if self._audit is None and os.environ.get("UNSHELTERED_TEST_MODE") != "1":
+            raise ValueError("真实 AI Gateway 必须配置 AuditStore；禁止无审计执行")
 
     @property
     def provider_name(self) -> str:
@@ -186,26 +192,48 @@ class Gateway:
                                     prompt_sha256=prompt_sha256,
                                     prompt_version_id=prompt_version_id)
             except AuditError as exc:
+                budget_status = "not_reserved"
                 if reservation is not None:
-                    self._budget.release(reservation)
-                self._ledger.finish_failed(
-                    request_id,
-                    ProviderError(ErrorCode.AUDIT_UNAVAILABLE, str(exc)),
-                    0, attempt_count=0)
+                    try:
+                        self._budget.release(reservation)
+                        budget_status = "released"
+                    except Exception:  # noqa: BLE001
+                        budget_status = "held_unconfirmed"
+                err = ProviderError(ErrorCode.AUDIT_UNAVAILABLE, str(exc))
+                self._ledger.finish_failed(request_id, err, 0, attempt_count=0)
                 return CallResult(request_id=request_id, status="failed",
-                                  error=ProviderError(ErrorCode.AUDIT_UNAVAILABLE, str(exc)),
-                                  budget_status="released")
+                                  error=err, budget_status=budget_status)
+            try:
+                self._audit.request_sent(request_id)
+            except AuditError as exc:
+                status = "not_reserved"
+                if reservation is not None:
+                    try:
+                        self._budget.release(reservation)
+                        status = "released"
+                    except Exception:  # noqa: BLE001
+                        status = "held_unconfirmed"
+                err = ProviderError(ErrorCode.AUDIT_UNAVAILABLE, str(exc))
+                self._ledger.finish_failed(request_id, err, 0, attempt_count=0)
+                return CallResult(request_id=request_id, status="failed",
+                                  error=err, budget_status=status)
 
         # ④ 提交之后才发请求
         started = time.monotonic()
         try:
-            completion = self._provider.chat(messages, params)
+            with (self._limiter if self._limiter is not None else nullcontext()):
+                completion = self._provider.chat(messages, params)
         except ProviderError as exc:
             if self._audit is not None:
                 try:
-                    self._audit.error(request_id, error_code=exc.code.value,
-                                      http_status=exc.http_status, message=exc.safe_message,
-                                      outcome_unknown=exc.outcome_unknown)
+                    self._audit.error(
+                        request_id, error_code=exc.code.value,
+                        http_status=exc.http_status, message=exc.safe_message,
+                        outcome_unknown=exc.outcome_unknown,
+                        raw_response=getattr(exc, "raw_response", None),
+                        response_model=getattr(exc, "response_model", None),
+                        usage=(getattr(exc, "usage_snapshot", None) or {}).get("usage"),
+                        truncated=bool(getattr(exc, "raw_truncated", False)))
                 except AuditError as audit_exc:
                     log.warning("model call %s: audit error write failed: %s", request_id,
                                 type(audit_exc).__name__)
@@ -216,7 +244,54 @@ class Gateway:
                 ErrorCode.OUTCOME_UNKNOWN,
                 "未预期异常：%s（无法确认服务端是否处理）" % type(exc).__name__,
             )
+            if self._audit is not None:
+                try:
+                    self._audit.error(request_id, error_code=wrapped.code.value,
+                                      http_status=None, message=wrapped.safe_message,
+                                      outcome_unknown=True)
+                except AuditError:
+                    pass
             return self._finalise_error(request_id, wrapped, started, reservation)
+
+        latency_ms = _elapsed_ms(started)
+        usage: Optional[Usage] = completion.usage
+
+        # 原始响应先于费用估算、身份/usage/业务成功判定持久化。
+        if self._audit is not None:
+            try:
+                self._audit.received(
+                    request_id, http_status=completion.http_status,
+                    request_model=completion.model,
+                    response_model=completion.response_model)
+                self._audit.response(
+                    request_id, status=completion.http_status,
+                    request_model=completion.model,
+                    response_model=completion.response_model,
+                    text=completion.text, usage=usage, cost=None,
+                    finish_reason=completion.finish_reason,
+                    latency_ms=latency_ms, truncated=completion.truncated)
+            except AuditError as exc:
+                # 请求已发出且响应已收到；不得继续成功账本/候选，预算保持占用。
+                unknown = ProviderError(
+                    ErrorCode.OUTCOME_UNKNOWN,
+                    "响应已收到但原始响应审计持久化失败：%s" % type(exc).__name__,
+                    http_status=completion.http_status,
+                    raw_response=completion.text,
+                    response_model=completion.response_model,
+                )
+                return self._finalise_error(request_id, unknown, started, reservation)
+
+        try:
+            cost = self._estimate(usage) if usage is not None else None
+        except Exception as exc:  # noqa: BLE001
+            err = ProviderError(ErrorCode.RESPONSE_INVALID,
+                                "费用估算失败：%s" % type(exc).__name__,
+                                http_status=completion.http_status,
+                                raw_response=completion.text,
+                                response_model=completion.response_model)
+            return self._finalise_error(request_id, err, started, reservation)
+        if self._audit is not None and cost is not None:
+            self.mark_audit(request_id, "response_persisted", cost=cost)
 
         # 模型身份失败关闭：响应回显的模型与请求不一致时，不交付内容。
         # missing（响应未回显模型）按已批准策略：保留未验证警告，允许交付。
@@ -234,30 +309,19 @@ class Gateway:
                     "truncated": completion.truncated,
                     "thinking": completion.thinking_effective,
                 },
+                raw_response=completion.text,
+                response_model=completion.response_model,
             )
             return self._finalise_error(request_id, identity_error, started, reservation)
 
-        latency_ms = _elapsed_ms(started)
-        usage: Optional[Usage] = completion.usage
         if usage is None:
             err = ProviderError(ErrorCode.RESPONSE_INVALID,
                                 "成功响应缺少 usage，无法计量",
-                                http_status=completion.http_status)
+                                http_status=completion.http_status,
+                                raw_response=completion.text,
+                                response_model=completion.response_model)
             return self._finalise_error(request_id, err, started, reservation)
 
-        cost = self._estimate(usage)
-        if self._audit is not None:
-            try:
-                self._audit.response(
-                    request_id, status=completion.http_status,
-                    request_model=completion.model,
-                    response_model=completion.response_model,
-                    text=completion.text, usage=usage, cost=cost,
-                    finish_reason=completion.finish_reason,
-                    latency_ms=latency_ms, truncated=completion.truncated)
-            except AuditError as exc:
-                log.warning("model call %s: audit response write failed: %s",
-                            request_id, type(exc).__name__)
         warnings = self._warnings(completion)
         for warning in warnings:
             log.warning("model call %s: %s", request_id, warning)
@@ -339,6 +403,15 @@ class Gateway:
         return row[0] if row else "unknown"
 
     # ---------------------------------------------------------------- 收尾
+
+    def mark_audit(self, request_id: str, status: str, **fields) -> None:
+        if self._audit is None:
+            return
+        try:
+            self._audit.mark(request_id, status, **fields)
+        except AuditError as exc:
+            log.warning("model call %s: audit mark %s failed: %s",
+                        request_id, status, type(exc).__name__)
 
     def _finalise_error(self, request_id: str, error: ProviderError,
                         started: float, reservation=None) -> CallResult:
