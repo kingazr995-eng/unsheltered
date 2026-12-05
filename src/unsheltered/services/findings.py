@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Iterable, List, Optional
 
+from .project_sources import (ProjectBindingError, assert_evidence, assert_finding,
+                              assert_project, assert_source)
+
 KINDS = {"evidence_lead", "verified_fact", "inference", "unknown", "research_hypothesis"}
 STATUSES = {"pending_review", "confirmed", "rejected", "needs_evidence"}
 
@@ -17,10 +20,14 @@ def create_finding(conn, *, research_id: str, statement: str, finding_type: str,
                    evidence_ids: Optional[Iterable[str]] = None,
                    relation: str = "supports", actor: str = "human",
                    project_source_ids: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+    # project_source_ids is deprecated and deliberately NOT trusted; DB binding is used.
     research_id = (research_id or "").strip()
     statement = (statement or "").strip()
     if not research_id:
         raise FindingError("research_id 不能为空")
+    if not (project_id or "").strip():
+        raise FindingError("project_id 不能为空；Finding 必须有项目归属")
+    project_id = project_id.strip()
     if not statement:
         raise FindingError("statement 不能为空")
     if finding_type not in KINDS:
@@ -28,14 +35,23 @@ def create_finding(conn, *, research_id: str, statement: str, finding_type: str,
     if relation not in ("supports", "refutes", "context"):
         raise FindingError("非法 evidence relation")
     with conn.transaction():
+        try:
+            assert_project(conn, project_id)
+        except ProjectBindingError as exc:
+            raise FindingError(str(exc)) from None
         fid = str(conn.execute(
             """INSERT INTO research_findings
                (research_id,project_id,finding_type,statement,status,created_by)
                VALUES (%s,%s,%s,%s,'pending_review',%s) RETURNING id""",
             (research_id, project_id, finding_type, statement, actor)).fetchone()[0])
-        allowed = {str(x) for x in project_source_ids} if project_source_ids else None
-        for eid in sorted(set(str(x) for x in (evidence_ids or []))):
-            _link_evidence(conn, fid, eid, relation, allowed_source_ids=allowed)
+        ids = sorted(set(str(x) for x in (evidence_ids or [])))
+        if ids:
+            try:
+                assert_evidence(conn, project_id, ids)
+            except ProjectBindingError as exc:
+                raise FindingError(str(exc)) from None
+        for eid in ids:
+            _link_evidence(conn, fid, eid, relation)
         conn.execute(
             """INSERT INTO finding_revisions
                (finding_id,status,statement,detail)
@@ -55,8 +71,7 @@ def latest_review(conn, evidence_id: str):
 
 
 def _link_evidence(conn, finding_id: str, evidence_id: str,
-                   relation: str = "supports",
-                   allowed_source_ids=None) -> None:
+                   relation: str = "supports") -> None:
     if relation not in ("supports", "refutes", "context"):
         raise FindingError("非法 evidence relation")
     row = conn.execute("SELECT 1 FROM knowledge_evidence WHERE id=%s", (evidence_id,)).fetchone()
@@ -65,12 +80,14 @@ def _link_evidence(conn, finding_id: str, evidence_id: str,
     review = latest_review(conn, evidence_id)
     if review and review["decision"] == "rejected":
         raise FindingError("已拒绝的 Evidence 不能关联 Finding：%s" % evidence_id)
-    if allowed_source_ids is not None:
-        source = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
-                                 JOIN knowledge_units u ON u.id=e.knowledge_unit_id
-                                 WHERE e.id=%s""", (evidence_id,)).fetchone()
-        if not source or str(source[0]) not in {str(x) for x in allowed_source_ids}:
-            raise FindingError("Evidence 不属于当前项目来源：%s" % evidence_id)
+    frow = conn.execute("SELECT project_id FROM research_findings WHERE id=%s",
+                        (finding_id,)).fetchone()
+    if not frow or not frow[0]:
+        raise FindingError("Finding 缺少项目归属")
+    try:
+        assert_evidence(conn, frow[0], [evidence_id])
+    except ProjectBindingError as exc:
+        raise FindingError(str(exc)) from None
     conn.execute(
         """INSERT INTO finding_evidence (finding_id,evidence_id,relation)
            VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
@@ -87,8 +104,7 @@ def add_evidence(conn, finding_id: str, evidence_id: str,
             raise FindingError("Finding 不存在")
         if row[0] in ("confirmed", "rejected"):
             raise FindingError("已确认/已拒绝 的 Finding 不能修改证据；请创建修订")
-        _link_evidence(conn, finding_id, evidence_id, relation,
-                       allowed_source_ids=project_source_ids)
+        _link_evidence(conn, finding_id, evidence_id, relation)
         conn.execute(
             """INSERT INTO finding_revisions
                (finding_id,status,statement,detail)
@@ -121,6 +137,11 @@ def confirm_finding(conn, finding_id: str, *, reviewer: str, human_note: str = "
             (finding_id,)).fetchall()
         if not support_rows:
             raise FindingError("Finding 确认必须有 supporting Evidence")
+        try:
+            assert_finding(conn, row[0], finding_id)
+            assert_evidence(conn, row[0], [r[0] for r in support_rows])
+        except ProjectBindingError as exc:
+            raise FindingError(str(exc)) from None
         accepted = [r[0] for r in support_rows
                     if (latest_review(conn, str(r[0])) or {}).get("decision") == "accepted"]
         if not accepted:
@@ -201,6 +222,10 @@ def relate_finding(conn, from_id: str, to_id: str, relation: str,
         raise FindingError("非法 finding relation")
     if from_id == to_id:
         raise FindingError("Finding 关系不能自引用")
+    rows = conn.execute("SELECT id,project_id FROM research_findings WHERE id=ANY(%s)",
+                        ([from_id, to_id],)).fetchall()
+    if len(rows) != 2 or rows[0][1] != rows[1][1]:
+        raise FindingError("Finding 关系必须属于同一项目")
     with conn.transaction():
         rid = conn.execute(
             """INSERT INTO finding_relations (from_finding,to_finding,relation,note)
@@ -210,9 +235,12 @@ def relate_finding(conn, from_id: str, to_id: str, relation: str,
             "to": to_id, "relation": relation}
 
 
-def list_findings(conn, *, research_id: Optional[str] = None,
+def list_findings(conn, *, project_id: Optional[str] = None,
+                  research_id: Optional[str] = None,
                   status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
     clauses, params = [], []
+    if project_id:
+        clauses.append("f.project_id=%s"); params.append(project_id)
     if research_id:
         clauses.append("f.research_id=%s"); params.append(research_id)
     if status:
@@ -238,7 +266,7 @@ def list_findings(conn, *, research_id: Optional[str] = None,
             for r in rows]
 
 
-def finding_detail(conn, finding_id: str) -> Dict[str, Any]:
+def finding_detail(conn, finding_id: str, project_id: Optional[str] = None) -> Dict[str, Any]:
     r = conn.execute(
         """SELECT id,research_id,project_id,finding_type,statement,status,reviewer,
                   human_note,reasoning,uncertainty,alternative_explanation,
@@ -246,6 +274,8 @@ def finding_detail(conn, finding_id: str) -> Dict[str, Any]:
            FROM research_findings WHERE id=%s""", (finding_id,)).fetchone()
     if not r:
         raise FindingError("Finding 不存在")
+    if project_id is not None and r[2] != project_id:
+        raise FindingError("Finding 不属于项目")
     evidences = conn.execute(
         """SELECT fe.evidence_id,fe.relation,e.quote,e.locator,e.chunk_id,e.knowledge_unit_id,
                   s.title,c.document_id,u.source_id

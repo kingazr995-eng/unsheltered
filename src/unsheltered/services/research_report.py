@@ -7,6 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from . import projects as proj
 from .findings import FindingError, finding_detail
+from .project_sources import ProjectBindingError, assert_evidence, assert_finding, source_ids
 
 
 class ReportBuildError(RuntimeError):
@@ -137,12 +138,12 @@ def build_findings_report(conn, project_id: str, *, research_id: str,
                 raise ReportBuildError("Finding 的 Evidence 已被拒绝，报告不能使用：%s" % e["evidence_id"])
         if not any((e.get("latest_review") or {}).get("decision") == "accepted" for e in supports):
             raise ReportBuildError("Finding 没有 accepted supporting Evidence：%s" % fid)
-        project_sources = {str(x.get("source_id")) for x in p.get("sources", [])
-                          if x.get("source_id")}
-        if project_sources:
-            for e in snap["evidence"]:
-                if str(e.get("source_id")) not in project_sources:
-                    raise ReportBuildError("Finding Evidence 不属于项目来源：%s" % e["evidence_id"])
+        try:
+            assert_finding(conn, project_id, fid)
+            assert_evidence(conn, project_id,
+                            [e["evidence_id"] for e in snap["evidence"]])
+        except ProjectBindingError as exc:
+            raise ReportBuildError(str(exc)) from None
         snapshots.append(snap)
     conflicts = [dict(c) for c in p.get("conflicts", [])]
     unresolved = [c for c in conflicts if c.get("status") == "unresolved"]

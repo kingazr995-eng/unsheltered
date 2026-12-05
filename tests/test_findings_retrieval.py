@@ -11,6 +11,14 @@ from test_evidence_store import _setup_candidate
 from unsheltered.services.evidence_store import promote_candidate
 
 
+def _bind(conn, project_id, evidence_id):
+    from unsheltered.services.project_sources import bind_source
+    source = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
+                             JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                             WHERE e.id=%s""", (evidence_id,)).fetchone()[0]
+    bind_source(conn, project_id, str(source), actor="test")
+
+
 def _promoted(conn):
     seed, cid, chunk_id, body = _setup_candidate(conn)
     p = promote_candidate(conn, "CAND-TEST-1", unit_code="FINDING-UNIT",
@@ -20,11 +28,12 @@ def _promoted(conn):
 
 def test_finding_requires_evidence_and_reviewer(conn):
     ev, unit, body = _promoted(conn)
-    empty = create_finding(conn, research_id="RES-F", statement="no evidence",
+    _bind(conn, "RES-F", ev)
+    empty = create_finding(conn, research_id="RES-F", project_id="RES-F", statement="no evidence",
                            finding_type="verified_fact")
     with pytest.raises(FindingError):
         confirm_finding(conn, empty["id"], reviewer="alice", human_note="x")
-    f = create_finding(conn, research_id="RES-F", statement="lead", finding_type="evidence_lead",
+    f = create_finding(conn, research_id="RES-F", project_id="RES-F", statement="lead", finding_type="evidence_lead",
                        evidence_ids=[ev])
     assert f["status"] == "pending_review"
     with pytest.raises(FindingError):
@@ -36,7 +45,8 @@ def test_finding_requires_evidence_and_reviewer(conn):
 
 def test_verified_fact_requires_verified_support(conn):
     ev, unit, body = _promoted(conn)
-    f = create_finding(conn, research_id="RES-F2", statement="fact", finding_type="verified_fact",
+    _bind(conn, "RES-F2", ev)
+    f = create_finding(conn, research_id="RES-F2", project_id="RES-F2", statement="fact", finding_type="verified_fact",
                        evidence_ids=[ev])
     with pytest.raises(FindingError):
         confirm_finding(conn, f["id"], reviewer="alice", human_note="")
@@ -46,13 +56,14 @@ def test_verified_fact_requires_verified_support(conn):
 
 def test_finding_revision_and_relations(conn):
     ev, unit, body = _promoted(conn)
-    f = create_finding(conn, research_id="RES-R", statement="v1", finding_type="evidence_lead",
+    _bind(conn, "RES-R", ev)
+    f = create_finding(conn, research_id="RES-R", project_id="RES-R", statement="v1", finding_type="evidence_lead",
                        evidence_ids=[ev])
     revised = revise_finding(conn, f["id"], statement="v2", reviewer="alice",
                              reason="clarify", evidence_ids=[ev])
     assert revised["supersedes_finding_id"] == f["id"]
     assert revised["status"] == "pending_review"
-    g = create_finding(conn, research_id="RES-R", statement="related",
+    g = create_finding(conn, research_id="RES-R", project_id="RES-R", statement="related",
                        finding_type="unknown")
     rel = relate_finding(conn, f["id"], g["id"], "contradicts", note="test")
     assert rel["status"] == "ok"
@@ -64,7 +75,8 @@ def test_finding_revision_and_relations(conn):
 
 def test_finding_lists_and_detail(conn):
     ev, unit, body = _promoted(conn)
-    f = create_finding(conn, research_id="RES-L", statement="list me",
+    _bind(conn, "RES-L", ev)
+    f = create_finding(conn, research_id="RES-L", project_id="RES-L", statement="list me",
                        finding_type="evidence_lead", evidence_ids=[ev])
     rows = list_findings(conn, research_id="RES-L")
     assert rows and rows[0]["id"] == f["id"]

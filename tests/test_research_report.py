@@ -25,7 +25,12 @@ def _confirmed(conn, research_id):
     seed, cid, chunk_id, body = _setup_candidate(conn)
     promoted = promote_candidate(conn, "CAND-TEST-1", unit_code="R4-FINDING-UNIT",
                                  reviewer="tester", reason="ok")
-    f = create_finding(conn, research_id=research_id, statement="已确认事实",
+    from unsheltered.services.project_sources import bind_source
+    src = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
+                          JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                          WHERE e.id=%s""", (promoted["evidence_id"],)).fetchone()[0]
+    bind_source(conn, research_id, str(src), actor="test")
+    f = create_finding(conn, research_id=research_id, project_id=research_id, statement="已确认事实",
                        finding_type="evidence_lead", evidence_ids=[promoted["evidence_id"]])
     return confirm_finding(conn, f["id"], reviewer="alice", human_note="checked")
 
@@ -56,7 +61,10 @@ def test_report_snapshot_stable_and_impact_detects_revision(conn, tmp_path):
 
 def test_report_rejects_pending_finding(conn, tmp_path):
     p = _project(tmp_path)
-    f = create_finding(conn, research_id=p["project_id"], statement="pending",
+    _sid2, _did2, _ev2 = _second_source(conn)
+    from unsheltered.services.project_sources import bind_source
+    bind_source(conn, p["project_id"], _sid2, actor="test")
+    f = create_finding(conn, research_id=p["project_id"], project_id=p["project_id"], statement="pending",
                        finding_type="evidence_lead")
     with pytest.raises(ReportBuildError):
         build_findings_report(conn, p["project_id"], research_id=p["project_id"],
@@ -114,7 +122,9 @@ def test_r4_two_source_research_chain(conn, tmp_path):
     p = _project(tmp_path)
     f1 = _confirmed(conn, p["project_id"])
     sid2, did2, ev2 = _second_source(conn)
-    f2 = create_finding(conn, research_id=p["project_id"], statement="第二来源事实",
+    from unsheltered.services.project_sources import bind_source
+    bind_source(conn, p["project_id"], sid2, actor="test")
+    f2 = create_finding(conn, research_id=p["project_id"], project_id=p["project_id"], statement="第二来源事实",
                         finding_type="evidence_lead", evidence_ids=[ev2])
     f2 = confirm_finding(conn, f2["id"], reviewer="alice", human_note="second checked")
     # 真实 conflict + 裁决历史
@@ -175,7 +185,10 @@ def test_argument_rejects_cross_project_finding(conn, tmp_path):
     from unsheltered.services.research_report import ReportBuildError
     p = _project(tmp_path)
     other = "OTHER-RESEARCH"
-    f = create_finding(conn, research_id=other, statement="other", finding_type="evidence_lead")
+    _sid2, _did2, _ev2 = _second_source(conn)
+    from unsheltered.services.project_sources import bind_source
+    bind_source(conn, other, _sid2, actor="test")
+    f = create_finding(conn, research_id=other, project_id=other, statement="other", finding_type="evidence_lead")
     with pytest.raises(ReportBuildError):
         add_argument(p["project_id"], claim="bad", finding_ids=[f["id"]],
                      evidence_ids=[], root=str(tmp_path), conn=conn)
@@ -203,6 +216,8 @@ def test_r4_real_two_source_ingest_parse_report_chain(conn, tmp_path):
                           external_ids=[ExternalId("other", "r4-%d" % i)])
         result = ingest(conn, str(storage), str(path), spec, actor="test")
         source_ids.append(result["source_id"])
+        from unsheltered.services.project_sources import bind_source
+        bind_source(conn, p["project_id"], result["source_id"], actor="test")
         doc = parse_document(conn, result["source_file_id"], parser="pymupdf", actor="test")
         did = doc["document_id"]
         chunk = conn.execute("""SELECT id,body FROM chunks WHERE document_id=%s
@@ -221,7 +236,7 @@ def test_r4_real_two_source_ingest_parse_report_chain(conn, tmp_path):
     assert len(set(source_ids)) == 2
     findings = []
     for i, eid in enumerate(evidence_ids):
-        f = create_finding(conn, research_id=p["project_id"],
+        f = create_finding(conn, research_id=p["project_id"], project_id=p["project_id"],
                            statement="真实来源 %d 的研究发现" % i,
                            finding_type="evidence_lead", evidence_ids=[eid])
         findings.append(confirm_finding(conn, f["id"], reviewer="alice", human_note="两来源核对"))

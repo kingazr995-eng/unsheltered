@@ -28,10 +28,10 @@ def test_assert_evidence_project_rejects_foreign():
         def __init__(self, row): self.row = row
         def execute(self, sql, params): self.params = params; return self
         def fetchone(self): return self.row
-    _assert_evidence_project(C((1,)), {"sources": [{"source_id": "s1"}]}, "e1")
+    # A1: a project without a formal project_id cannot be used as an authorization scope.
     try:
-        _assert_evidence_project(C(None), {"sources": [{"source_id": "s1"}]}, "foreign")
+        _assert_evidence_project(C((1,)), {"sources": [{"source_id": "s1"}]}, "e1")
     except ValueError as exc:
-        assert "不属于" in str(exc)
+        assert "project_id" in str(exc) or "不属于" in str(exc)
     else:
-        raise AssertionError("foreign evidence accepted")
+        raise AssertionError("legacy project without project_id accepted")

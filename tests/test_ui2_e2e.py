@@ -312,7 +312,7 @@ def test_web_real_gateway_construction_path(e2e, monkeypatch, tmp_path):
         release_runtime_lock()
 
 
-def test_full_product_global_navigation(e2e):
+def test_full_product_global_navigation(e2e, tmp_path):
     c = Client(e2e["port"])
     paths = ["/", "/inbox", "/sources", "/documents", "/reader", "/evidence",
              "/search", "/knowledge", "/research", "/findings", "/conflicts", "/reports",
@@ -332,6 +332,15 @@ def test_full_product_global_navigation(e2e):
     assert c.get("/search?q=UNSHELTERED")["status"] == 200
     assert c.get("/api/diagnostics")["status"] == 200
     assert c.get("/p/%s/graph" % pid)["status"] == 200
+    # A1: project must have a formally bound source before a Finding can be created.
+    unique_pdf = tmp_path / "a1-ui.pdf"
+    unique_pdf.write_bytes(open(PDF, "rb").read() + b"\n% " + uuid.uuid4().hex.encode())
+    uploaded = c.upload("/p/%s/sources" % pid, str(unique_pdf), "A1 UI source")
+    if uploaded["status"] != 303:
+        import re as _re
+        text = uploaded["body"].decode("utf-8", "replace")
+        idx = text.find("Parse failed")
+        raise AssertionError("upload status=%s detail=%s" % (uploaded["status"], text[idx:idx+800] if idx >= 0 else text[-800:]))
     # Findings is a real business object; creation is pending, never auto-confirmed.
     created = c.post_form("/findings", {"research_id": "RES-UI-FIND",
                                        "project_id": pid,

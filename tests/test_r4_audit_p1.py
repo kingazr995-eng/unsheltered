@@ -20,6 +20,11 @@ def _confirmed(conn, root, tmp_path):
     seed, cid, chunk_id, body = _setup_candidate(conn)
     from unsheltered.services.evidence_store import promote_candidate
     promoted = promote_candidate(conn, "CAND-TEST-1", unit_code="P1-UNIT", reviewer="alice", reason="ok")
+    from unsheltered.services.project_sources import bind_source
+    src = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
+                          JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                          WHERE e.id=%s""", (promoted["evidence_id"],)).fetchone()[0]
+    bind_source(conn, p["project_id"], str(src), actor="test")
     f = create_finding(conn, research_id=p["project_id"], project_id=p["project_id"],
                        statement="事实", finding_type="evidence_lead",
                        evidence_ids=[promoted["evidence_id"]])
@@ -168,20 +173,22 @@ def test_p1_06_concurrent_report_and_argument_writes(tmp_path):
 
 
 def test_p1_02_cross_project_evidence_rejected(conn, tmp_path):
+    from test_research_report import _second_source
     p = proj.create_project(name="owner", research_question="归属", root=str(tmp_path))
     seed, cid, chunk_id, body = _setup_candidate(conn)
     from unsheltered.services.evidence_store import promote_candidate
+    from unsheltered.services.project_sources import bind_source
     promoted = promote_candidate(conn, "CAND-TEST-1", unit_code="P1-OWNER",
                                  reviewer="alice", reason="ok")
+    bind_source(conn, p["project_id"], str(seed["sid"]), actor="test")
+    _sid2, _did2, ev2 = _second_source(conn, title="other project source")
     with pytest.raises(FindingError):
         create_finding(conn, research_id=p["project_id"], project_id=p["project_id"],
                        statement="bad", finding_type="evidence_lead",
-                       evidence_ids=[promoted["evidence_id"]],
-                       project_source_ids=["00000000-0000-0000-0000-000000000000"])
+                       evidence_ids=[ev2])
     good = create_finding(conn, research_id=p["project_id"], project_id=p["project_id"],
                           statement="good", finding_type="evidence_lead",
-                          evidence_ids=[promoted["evidence_id"]],
-                          project_source_ids=[str(seed["sid"])])
+                          evidence_ids=[promoted["evidence_id"]])
     assert good["id"]
 
 

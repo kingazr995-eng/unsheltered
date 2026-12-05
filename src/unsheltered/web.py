@@ -214,20 +214,33 @@ def _evidence_rows(conn, project):
     return out
 
 def _assert_evidence_project(conn, project, evidence_id):
-    row = conn.execute(
-        """SELECT 1 FROM knowledge_evidence e JOIN knowledge_units u
-           ON u.id=e.knowledge_unit_id WHERE e.id=%s AND u.source_id = ANY(%s)""",
-        (evidence_id, _source_ids(project))).fetchone()
+    from .services.project_sources import ProjectBindingError, assert_source
+    row = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
+                          JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                          WHERE e.id=%s""", (evidence_id,)).fetchone()
     if not row:
-        raise ValueError("Evidence 不属于当前研究项目，拒绝审核/修订")
+        raise ValueError("Evidence 不存在")
+    try:
+        if not project.get("project_id"):
+            raise ValueError("项目缺少 project_id")
+        assert_source(conn, project["project_id"], str(row[0]))
+    except ProjectBindingError as exc:
+        raise ValueError("Evidence 不属于当前研究项目，拒绝审核/修订") from None
 
 
 def _assert_candidate_project(conn, project, candidate_key):
+    from .services.project_sources import ProjectBindingError, assert_source
     row = conn.execute(
         "SELECT source_id FROM extraction_candidates WHERE candidate_key=%s",
         (candidate_key,)).fetchone()
-    if not row or str(row[0]) not in set(_source_ids(project)):
-        raise ValueError("Candidate 不属于当前研究项目")
+    if not row:
+        raise ValueError("Candidate 不存在")
+    try:
+        if not project.get("project_id"):
+            raise ValueError("项目缺少 project_id")
+        assert_source(conn, project["project_id"], str(row[0]))
+    except ProjectBindingError as exc:
+        raise ValueError("Candidate 不属于当前研究项目") from None
 
 
 def _documents(conn, project):
@@ -1722,6 +1735,8 @@ class Handler(BaseHTTPRequestHandler):
         spec = SourceSpec(kind=kind, title=title, language=language, page_count=page_count,
                           access="internal")
         result = ingest(conn, STORAGE_ROOT, path, spec, actor="web")
+        from .services.project_sources import bind_source
+        bind_source(conn, p["project_id"], result["source_id"], actor="web")
         proj.add_source(p["project_id"], source_id=result["source_id"],
                         source_file_id=result["source_file_id"], title=title, kind=kind,
                         root=PROJECTS_ROOT)
@@ -1759,10 +1774,16 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("statement 不能为空")
         fingerprint = hashlib.sha256(("%s|%s|%s|%s" % (p["project_id"], chunk_id, quote, statement)).encode("utf-8")).hexdigest()
         code = "MAN-%s-%s" % (p["project_id"].split("-")[-1], fingerprint[:8])
+        from .services.project_sources import ProjectBindingError, assert_source
+        source_id = str(conn.execute("SELECT source_id FROM documents WHERE id=%s",
+                                     (row[1],)).fetchone()[0])
+        try:
+            assert_source(conn, p["project_id"], source_id)
+        except ProjectBindingError as exc:
+            raise ValueError("Source 不属于当前项目") from None
         item = {
             "item_id": str(uuid.uuid4()),
-            "source_id": str(conn.execute("SELECT source_id FROM documents WHERE id=%s",
-                                           (row[1],)).fetchone()[0]),
+            "source_id": source_id,
             "document_id": str(row[1]), "chunk_id": str(row[0]), "code": code,
             "kind": "fact", "provenance": "imported",
             "statement": statement, "review_state": "ai_extracted",
