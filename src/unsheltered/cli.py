@@ -322,6 +322,7 @@ def cmd_workbench(args) -> int:
 
 
 def cmd_evidence(args) -> int:
+    from .modelconfig import ModelConfigError
     from .services.reviewer_identity import ReviewerIdentityError, current_reviewer, require_reviewer
     from .services.evidence_store import (
         EvidenceStoreError, evidence_detail, latest_review, list_brief_versions,
@@ -335,7 +336,26 @@ def cmd_evidence(args) -> int:
         reviewer = current_reviewer()["reviewer"]
         if getattr(args, "reviewer", None):
             reviewer = require_reviewer(args.reviewer)
-        if action == "candidate-list":
+        if action == "extract":
+            from .services.evidence_extract import (
+                ExtractOptions, build_gateway, extract_evidence,
+            )
+            gateway = build_gateway(conn, actor=args.actor)
+            extracted = extract_evidence(
+                conn, gateway,
+                document_id=args.document_id,
+                prompt_version_id=args.prompt_version_id,
+                chunk_ids=args.chunk_ids,
+                options=ExtractOptions(
+                    actor=args.actor, batch_size=args.batch_size,
+                    max_chunks=args.max_chunks,
+                ),
+            )
+            candidate_ids = persist_candidates(conn, extracted, actor=args.actor)
+            extracted["candidate_ids"] = candidate_ids
+            extracted["persistence"]["candidates"] = "database:extraction_candidates"
+            result = extracted
+        elif action == "candidate-list":
             result = {"status": "ok", "candidates": list_candidates(conn, args.limit)}
         elif action == "candidate-persist":
             with open(args.result_file, encoding="utf-8") as fh:
@@ -362,7 +382,8 @@ def cmd_evidence(args) -> int:
                       "versions": list_brief_versions(conn, args.research_id)}
         else:
             raise EvidenceStoreError("未知 evidence action")
-    except (EvidenceStoreError, ReviewerIdentityError, OSError, ValueError, json.JSONDecodeError) as exc:
+    except (EvidenceStoreError, ReviewerIdentityError, ModelConfigError,
+            OSError, ValueError, json.JSONDecodeError) as exc:
         print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
         return 2
     finally:
@@ -922,6 +943,15 @@ def main(argv=None) -> int:
 
     evidence = sub.add_parser("evidence", help="G3：Evidence 数据库业务入口")
     evidence_sub = evidence.add_subparsers(dest="evidence_action", required=True)
+
+    ev_extract = evidence_sub.add_parser("extract")
+    ev_extract.add_argument("--document-id", required=True)
+    ev_extract.add_argument("--chunk-id", action="append", dest="chunk_ids")
+    ev_extract.add_argument("--prompt-version-id")
+    ev_extract.add_argument("--max-chunks", type=int)
+    ev_extract.add_argument("--batch-size", type=int, default=8)
+    ev_extract.add_argument("--actor", default="evidence-extractor")
+    ev_extract.set_defaults(func=cmd_evidence)
 
     ec_list = evidence_sub.add_parser("candidate-list")
     ec_list.add_argument("--limit", type=int, default=50)
