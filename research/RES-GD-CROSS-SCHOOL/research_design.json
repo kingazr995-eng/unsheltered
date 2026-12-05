@@ -1,0 +1,19 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "question": "不同经济学派如何解释1929年大萧条的形成、深化与持续？哪些分歧可由数据裁决，哪些属于理论框架？",
+  "questions": [
+    "Q1 1920s信用扩张是否不可持续",
+    "Q2 Fed责任",
+    "Q3 银行崩溃原因/结果/放大器",
+    "Q4 金本位约束",
+    "Q5 胡佛工资/干预",
+    "Q6 学派分歧原因",
+    "Q7 可检验与理论分歧"
+  ],
+  "method": "source criticism; definition-first comparison; data recheck; claim-evidence matrix; confidence grading",
+  "frozen_inputs": [
+    "research/RES-BOOK-GD-ROTHBARD/extraction.v2.revised.json",
+    "research/RES-GD-MULTISOURCE/money_recheck.v1.json"
+  ],
+  "status": "v1"
+}

@@ -1,0 +1,137 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "claims": [
+    {
+      "id": "A1",
+      "question": "Q1",
+      "claim": "1920年代存在显著货币/信贷扩张，但“是否不可持续”取决于货币定义和理论框架。",
+      "schools": [
+        "Austrian",
+        "Monetarist"
+      ],
+      "evidence": [
+        "C1",
+        "C3",
+        "C12",
+        "C11"
+      ],
+      "confidence": "moderate",
+      "causal_status": "descriptive_plus_theory",
+      "note": "NBER窄口径+42.6%; Rothbard宽口径+61.7%; 两者不能互相替代。"
+    },
+    {
+      "id": "A2",
+      "question": "Q2",
+      "claim": "美联储对危机负有责任，但责任阶段不同：奥地利学派强调1920年代制造繁荣；货币主义强调1929-33未阻止货币/银行崩溃。",
+      "schools": [
+        "Austrian",
+        "Monetarist"
+      ],
+      "evidence": [
+        "C1",
+        "C2",
+        "C10",
+        "C11",
+        "CS2",
+        "CS3"
+      ],
+      "confidence": "high_for_policy_failure, moderate_for_1920s_cause",
+      "causal_status": "historical_attribution",
+      "note": "两种责任不互斥，权重有争议。"
+    },
+    {
+      "id": "A3",
+      "question": "Q3",
+      "claim": "银行体系崩溃更像放大器/深化机制，而不是1929年初始衰退的唯一原因；它通过货币收缩和金融恐慌放大萧条。",
+      "schools": [
+        "Monetarist",
+        "Keynesian/demand",
+        "Gold standard"
+      ],
+      "evidence": [
+        "C2",
+        "C5",
+        "CS2",
+        "CS3",
+        "CS7"
+      ],
+      "confidence": "high_as_amplifier, low_as_sole_initial_cause",
+      "causal_status": "causal_mechanism",
+      "note": "Fed History/Friedman-Schwartz."
+    },
+    {
+      "id": "A4",
+      "question": "Q4",
+      "claim": "金本位是国际传导和政策约束的核心机制；坚持金本位限制了反通缩/救银行政策。",
+      "schools": [
+        "Gold standard/institutional",
+        "Keynesian/demand"
+      ],
+      "evidence": [
+        "CS7",
+        "CS9",
+        "CS11",
+        "CS3"
+      ],
+      "confidence": "high",
+      "causal_status": "institutional_constraint",
+      "note": "Eichengreen/Temin/Bernanke/Fed History."
+    },
+    {
+      "id": "A5",
+      "question": "Q5",
+      "claim": "胡佛高工资政策可能加深失业/萧条；但“干预是主要延长原因”只获部分支持，财政/RFC等综合效应仍有争议。",
+      "schools": [
+        "Austrian",
+        "Labor/institutional"
+      ],
+      "evidence": [
+        "CS1",
+        "CS10",
+        "CS3"
+      ],
+      "confidence": "partial",
+      "causal_status": "contested_causal_claim",
+      "note": "Ohanian支持高工资渠道，不是Rothbard全书验证。"
+    },
+    {
+      "id": "A6",
+      "question": "Q6",
+      "claim": "学派分歧主要来自货币定义、时间窗口、反事实和政策规范，而不是单纯事实错误。",
+      "schools": [
+        "all"
+      ],
+      "evidence": [
+        "C1",
+        "C3",
+        "C12",
+        "CS1",
+        "CS2",
+        "CS7",
+        "CS8"
+      ],
+      "confidence": "high",
+      "causal_status": "methodological",
+      "note": "先统一口径再比较。"
+    },
+    {
+      "id": "A7",
+      "question": "Q7",
+      "claim": "货币/产出/物价/银行/金本位事实可数据核验；不当投资、必要清算、责任归因主要是理论/规范问题。",
+      "schools": [
+        "all"
+      ],
+      "evidence": [
+        "C1",
+        "C2",
+        "C5",
+        "C6",
+        "C7",
+        "CS7"
+      ],
+      "confidence": "high",
+      "causal_status": "methodological",
+      "note": ""
+    }
+  ]
+}

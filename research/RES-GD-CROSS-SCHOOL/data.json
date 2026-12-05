@@ -1,0 +1,130 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "data": [
+    {
+      "id": "C1",
+      "indicator": "NBER m14144a broad commercial money",
+      "value": "1921-06 32.21B → 1929-06 45.92B (+42.56%)",
+      "unit": "billions USD",
+      "period": "1921-06—1929-06",
+      "source": "CS4",
+      "status": "verified_series",
+      "note": "定义：currency + commercial-bank demand + time deposits."
+    },
+    {
+      "id": "C2",
+      "indicator": "NBER m14144a broad commercial money",
+      "value": "1929-08 46.28B → 1933-03 29.97B (-35.24%)",
+      "unit": "billions USD",
+      "period": "1929-08—1933-03",
+      "source": "CS4",
+      "status": "verified_series",
+      "note": "与Rothbard宽口径不可直接比较。"
+    },
+    {
+      "id": "C3",
+      "indicator": "Rothbard broad liquidity",
+      "value": "1921-06 45.30B → 1929-06 73.26B (+61.72%)",
+      "unit": "billions USD",
+      "period": "1921-06—1929-06",
+      "source": "CS1",
+      "status": "author_computed_series",
+      "note": "含S&L/人寿保险/更宽银行存管；Table 1 p.92."
+    },
+    {
+      "id": "C4",
+      "indicator": "Rothbard broad liquidity",
+      "value": "1929-06 73.26B → 1933-12 61.61B (-15.90%)",
+      "unit": "billions USD",
+      "period": "1929-06—1933-12",
+      "source": "CS1",
+      "status": "author_computed_series",
+      "note": "约1/6；p.331；与NBER -35.24%不可直接比较。"
+    },
+    {
+      "id": "C5",
+      "indicator": "Industrial production",
+      "value": "1929-08 7.7622 → 1933-03 3.7482 (-51.71%)",
+      "unit": "index (2017=100)",
+      "period": "1929-08—1933-03",
+      "source": "CS6",
+      "status": "verified_series",
+      "note": "INDPRO."
+    },
+    {
+      "id": "C6",
+      "indicator": "CPI",
+      "value": "17.3 → 12.6 (-27.17%)",
+      "unit": "index (1982-84=100)",
+      "period": "1929-08—1933-03",
+      "source": "CS6",
+      "status": "verified_series",
+      "note": "CPIAUCNS."
+    },
+    {
+      "id": "C7",
+      "indicator": "General price level (NBER)",
+      "value": "182 → 123 (-32.42%)",
+      "unit": "index",
+      "period": "1929-08—1933-03",
+      "source": "CS6",
+      "status": "verified_series",
+      "note": "M04051USM324NNBR."
+    },
+    {
+      "id": "C8",
+      "indicator": "Dow Jones Industrial Average",
+      "value": "381.17 (1929-09-03) → 41.22 (1932-07-08), -89%",
+      "unit": "index",
+      "period": "1929-09—1932-07",
+      "source": "CS3",
+      "status": "verified_secondary",
+      "note": "Fed History."
+    },
+    {
+      "id": "C9",
+      "indicator": "Unemployment rate",
+      "value": "about one unemployed per three employed (≈25%)",
+      "unit": "percent",
+      "period": "1933",
+      "source": "CS2",
+      "status": "secondary_estimate",
+      "note": "Friedman & Schwartz: one person unemployed for every three employed at trough; not an independent exact unemployment series in this material."
+    },
+    {
+      "id": "C10",
+      "indicator": "NY Fed discount rate",
+      "value": "1924-06 3.68%; 1927-12 3.50%; 1928-12 5.00%; 1929-08 5.74%",
+      "unit": "percent",
+      "period": "1924—1929",
+      "source": "CS5",
+      "status": "verified_series",
+      "note": "Monthly averages."
+    },
+    {
+      "id": "C11",
+      "indicator": "Fed acceptance/treasury holdings",
+      "value": "1926 year-end: acceptances ~$381m; Treasury ~$315m; private credit ~20% of Fed assets",
+      "unit": "USD millions / percent",
+      "period": "1926",
+      "source": "CS12",
+      "status": "secondary_official",
+      "note": "FEDS Note Table 1/2; source CS4? Actually CS4 is money series; use CS3? Need source id for FEDS note missing."
+    },
+    {
+      "id": "C12",
+      "indicator": "Rothbard broad liquidity decomposition 1928-12",
+      "value": "73.00 = 55.64 bank deposits/currency + 5.76 S&L + 11.60 life insurance",
+      "unit": "billions USD",
+      "period": "1928-12-31",
+      "source": "CS1",
+      "status": "author_table",
+      "note": "Table 1; definitional difference from C1."
+    }
+  ],
+  "notes": [
+    "不同定义不可直接比较",
+    "NBER/FRED窄口径 vs Rothbard宽口径",
+    "不用相关性替代因果"
+  ]
+}

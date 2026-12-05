@@ -1,0 +1,49 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "version": 1,
+  "created_at": "2026-12-05T03:24:49.151778+00:00",
+  "files": {
+    "design": {
+      "path": "research/RES-GD-CROSS-SCHOOL/research_design.json",
+      "sha256": "57846cab376a7f34a9efd55087fa623b018f4bac9c1f5195b92d8a7123f217b6"
+    },
+    "sources": {
+      "path": "research/RES-GD-CROSS-SCHOOL/sources.json",
+      "sha256": "406e042cfbae8c9852507b07a5ce7107d4316a9206cb76a974d53046547aa8d6"
+    },
+    "data": {
+      "path": "research/RES-GD-CROSS-SCHOOL/data.json",
+      "sha256": "700545e09e4c71bdb5efd8867414bf0f88370a5fc4a0ff12ca90c01c18dab231"
+    },
+    "claims": {
+      "path": "research/RES-GD-CROSS-SCHOOL/claims.json",
+      "sha256": "2b761bdc2ea7e01d61a7289cb5ad2e03f54bb038b517c72ace438b1ef7af17e3"
+    },
+    "matrix": {
+      "path": "research/RES-GD-CROSS-SCHOOL/matrix.json",
+      "sha256": "994cdcdf08721b0e9289818a179c16461b201b3c5e4a92e795413745cce6f7b1"
+    },
+    "controversies": {
+      "path": "research/RES-GD-CROSS-SCHOOL/controversies.json",
+      "sha256": "69b8b7d3f53467dbed361696803bd85e54fed1d943c7bff0f3c59476d965896d"
+    },
+    "report": {
+      "path": "research/RES-GD-CROSS-SCHOOL/report.json",
+      "sha256": "cbca3e0604ab16a451b85f416a9fd050a91dc6b9d54abd76220641338a4e7968"
+    },
+    "data.json": {
+      "path": "research/RES-GD-CROSS-SCHOOL/data.json",
+      "sha256": "d16995dc9b8698b02c8d8d81549719f69c389767d7627e24e15f8ebc25580618"
+    }
+  },
+  "frozen_inputs": {
+    "rothbard_v2": "d33d84d874e53c588ea2945354c05e8ae7421c640df07cecad58c9fcb07563aa",
+    "money_recheck": "e106388152ab9d0872646c9f738218231312e79e574a44d601cc5153fe96d4a6"
+  },
+  "invariants": [
+    "no API",
+    "no persistent DB writes",
+    "no forced consensus",
+    "sources and conflicts retained"
+  ]
+}
