@@ -330,6 +330,8 @@ def test_full_product_global_navigation(e2e):
         r = c.get("/p/%s/%s" % (pid, suffix))
         assert r["status"] == 200, (suffix, r["status"], r["body"][:200])
     assert c.get("/search?q=UNSHELTERED")["status"] == 200
+    assert c.get("/api/diagnostics")["status"] == 200
+    assert c.get("/p/%s/graph" % pid)["status"] == 200
     # Findings is a real business object; creation is pending, never auto-confirmed.
     created = c.post_form("/findings", {"research_id": "RES-UI-FIND",
                                        "project_id": pid,

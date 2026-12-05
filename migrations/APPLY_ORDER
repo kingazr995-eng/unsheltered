@@ -26,3 +26,4 @@
 027_evidence_integrity.sql
 028_findings_retrieval.sql
 029_r4_audit_hardening.sql
+030_vision_ocr_parser.sql

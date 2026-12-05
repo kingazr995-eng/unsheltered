@@ -274,3 +274,20 @@ def test_empty_report_edit_does_not_create_version(conn, tmp_path):
         edit_report_markdown(p["project_id"], built["version"], markdown="  ",
                              actor="alice", root=str(tmp_path))
     assert len(proj.get_project(p["project_id"], str(tmp_path))["report_versions"]) == 1
+
+
+def _proc_report(root, pid, i):
+    from unsheltered.services import projects as _p
+    _p.save_report(pid, markdown="# proc %d" % i, structured={"i": i}, root=root)
+
+
+def test_multiprocess_report_versions(tmp_path):
+    import multiprocessing as mp
+    p = proj.create_project(name="mp", research_question="mp", root=str(tmp_path))
+    ctx = mp.get_context("fork")
+    ps = [ctx.Process(target=_proc_report, args=(str(tmp_path), p["project_id"], i)) for i in range(4)]
+    for x in ps: x.start()
+    for x in ps: x.join()
+    assert all(x.exitcode == 0 for x in ps)
+    versions = sorted(x["version"] for x in proj.get_project(p["project_id"], str(tmp_path))["report_versions"])
+    assert versions == [1, 2, 3, 4]

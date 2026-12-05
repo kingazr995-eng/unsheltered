@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import base64
 import cgi
 import hashlib
 import html
@@ -38,6 +39,7 @@ from .services.ingest import ExternalId, SourceSpec, ingest
 from .services.knowledge_import import import_items
 from .services.parse import parse_document
 from .services.reviewer_identity import current_reviewer
+from .services import auth as local_auth
 from .modelconfig import ModelConfigError
 
 PROJECTS_ROOT = os.environ.get("UNSHELTERED_PROJECTS_DIR", "data/projects")
@@ -404,6 +406,7 @@ def sources_page(p):
       <button>Ingest and parse</button></form>
       <p class='meta'>Existing ingest/parse services. No OCR for scanned files.</p></aside></div>""" % p["project_id"]
     body += "<h2>Parse and failure policy</h2><div class='notice warn'><p>Parse failures are recorded on the source row; a source with no document cannot be read or reviewed. Re-parse is available through the existing parse service, not through an auto-retry loop.</p></div>"
+    body += "<section class='panel'><h2>OCR an image-only PDF</h2><form method='post' action='/p/%s/ocr'><label>Source file ID<input name='source_file_id' required placeholder='uuid'></label><button>Run macOS Vision OCR</button></form><p class='meta'>Uses the local macOS Vision framework and PyMuPDF rasterization; no OCR model is downloaded. Page/chunk records enter the existing Document model.</p></section>" % p["project_id"]
     return page("Source Library", body, project=p, project_active="sources")
 
 
@@ -1267,6 +1270,37 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _user(self):
+        if not local_auth.enabled():
+            return None
+        raw = self.headers.get("Authorization", "")
+        if not raw.startswith("Basic "):
+            return None
+        try:
+            decoded = base64.b64decode(raw[6:]).decode("utf-8")
+            username, password = decoded.split(":", 1)
+        except Exception:
+            return None
+        return local_auth.authenticate(username, password)
+
+    def _need_user(self):
+        if not local_auth.enabled():
+            return None
+        user = self._user()
+        if not user:
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="UNSHELTERED"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        return user
+
+    def _projects(self, user):
+        projects = proj.list_projects(PROJECTS_ROOT)
+        if user is None:
+            return projects
+        return local_auth.readable_projects(user["username"], projects)
+
     def _csrf_ok(self, form):
         return fget(form, "csrf_token", "") == CSRF_TOKEN
 
@@ -1283,11 +1317,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._host_ok():
             return self._error("非法 Host。只允许本机访问。", 421)
+        user = self._need_user()
+        if user is False:
+            return
         parts = self._parts()
         if not parts:
             conn = conn_ctx()
             try:
-                return self._send(home(conn, proj.list_projects(PROJECTS_ROOT)))
+                return self._send(home(conn, self._projects(user)))
             finally:
                 conn.close()
         if parts == ["api", "health"]:
@@ -1305,19 +1342,19 @@ class Handler(BaseHTTPRequestHandler):
                                    "error": type(exc).__name__}, 503)
             return self._json({"status": "ready", "database": "ok"})
         if parts == ["api", "projects"]:
-            return self._json({"projects": proj.list_projects(PROJECTS_ROOT)})
+            return self._json({"projects": self._projects(user)})
         if parts == ["api", "csrf"]:
             return self._json({"csrf_token": CSRF_TOKEN})
         if parts == ["projects"]:
             conn = conn_ctx()
             try:
-                return self._send(home(conn, proj.list_projects(PROJECTS_ROOT)))
+                return self._send(home(conn, self._projects(user)))
             finally:
                 conn.close()
         if parts == ["operations"]:
             conn = conn_ctx()
             try:
-                return self._send(global_operations(conn, proj.list_projects(PROJECTS_ROOT)))
+                return self._send(global_operations(conn, self._projects(user)))
             finally:
                 conn.close()
         if parts == ["design"]:
@@ -1325,7 +1362,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings"]:
             conn = conn_ctx()
             try:
-                return self._send(settings_page(conn, proj.list_projects(PROJECTS_ROOT)))
+                return self._send(settings_page(conn, self._projects(user)))
             finally:
                 conn.close()
         global_pages = {
@@ -1348,7 +1385,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 1 and parts[0] in global_pages:
             conn = conn_ctx()
             try:
-                return self._send(global_pages[parts[0]](conn, proj.list_projects(PROJECTS_ROOT)))
+                return self._send(global_pages[parts[0]](conn, self._projects(user)))
             finally:
                 conn.close()
         if len(parts) == 2 and parts[0] == "findings":
@@ -1357,9 +1394,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(finding_detail_page(conn, parts[1]))
             finally:
                 conn.close()
+        if parts == ["api", "diagnostics"]:
+            from .services.diagnostics import health_report, human_report
+            conn = conn_ctx()
+            try:
+                report = health_report(conn, root=os.path.join(os.path.dirname(__file__)))
+            finally:
+                conn.close()
+            if (parse_qs(urlparse(self.path).query).get("format") or [""])[0] == "text":
+                return self._send(human_report(report), 200, "text/plain; charset=utf-8")
+            return self._json(report)
         if len(parts) >= 2 and parts[0] == "p":
             pid = parts[1]
             try:
+                if user is not None and not local_auth.can(user["username"], pid, "read"):
+                    return self._error("Forbidden", 403)
                 p = proj.get_project(pid, PROJECTS_ROOT)
                 q = parse_qs(urlparse(self.path).query)
                 conn = conn_ctx()
@@ -1380,6 +1429,13 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(project_findings(conn, p))
                     if parts[2] == "research":
                         return self._send(project_research(conn, p))
+                    if parts[2] == "graph":
+                        from .services.argument_graph import build_graph, to_dot, to_mermaid
+                        g = build_graph(p)
+                        fmt = (q.get("format") or ["mermaid"])[0]
+                        text = to_dot(g) if fmt == "dot" else to_mermaid(g)
+                        ctype = "text/vnd.graphviz" if fmt == "dot" else "text/plain; charset=utf-8"
+                        return self._send(text, 200, ctype)
                     if parts[2] == "review":
                         return self._send(review_page(conn, p, (q.get("evidence_id") or [None])[0]))
                     if parts[2] in ("analysis", "conflicts"):
@@ -1419,6 +1475,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return self._error("非法 Host。只允许本机访问。", 421)
+        user = self._need_user()
+        if user is False:
+            return
         parts = self._parts()
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -1508,15 +1567,28 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     conn.close()
             if parts == ["projects"]:
+                if user is not None and user.get("role") != "admin":
+                    return self._error("只有 admin 可以创建项目", 403)
                 p = proj.create_project(name=fget(form, "name", ""), research_question=fget(form, "research_question", ""),
                                         goals=fget(form, "goals", ""), scope=fget(form, "scope", ""),
                                         method=fget(form, "method", ""), root=PROJECTS_ROOT, actor="web")
                 return self._redirect("/p/" + p["project_id"])
             if len(parts) >= 3 and parts[0] == "p":
                 pid = parts[1]
+                if user is not None and not local_auth.can(user["username"], pid, "write"):
+                    return self._error("Forbidden", 403)
                 p = proj.get_project(pid, PROJECTS_ROOT)
                 conn = conn_ctx()
                 try:
+                    if parts[2] == "ocr":
+                        from .services.ocr import persist_ocr_document
+                        sfid = fget(form, "source_file_id", "")
+                        out = persist_ocr_document(conn, sfid, actor="web")
+                        src = conn.execute("SELECT source_id FROM source_files WHERE id=%s", (sfid,)).fetchone()
+                        if src:
+                            proj.set_document(pid, str(src[0]), out["document_id"],
+                                              parse_status="parsed", actor="web", root=PROJECTS_ROOT)
+                        return self._redirect("/p/%s/reader" % pid)
                     if parts[2] == "arguments":
                         from .services.research_report import add_argument
                         add_argument(pid, claim=fget(form, "claim", ""),
