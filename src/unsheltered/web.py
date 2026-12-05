@@ -127,14 +127,15 @@ def _summarize(conn, project):
         return result
     result["units"] = conn.execute(
         "SELECT count(*) FROM knowledge_units WHERE source_id = ANY(%s)", (sids,)).fetchone()[0]
+    active = """NOT EXISTS (SELECT 1 FROM knowledge_evidence x WHERE x.supersedes_evidence_id=e.id)"""
     result["evidence"] = conn.execute(
         """SELECT count(*) FROM knowledge_evidence e JOIN knowledge_units u
-           ON u.id=e.knowledge_unit_id WHERE u.source_id = ANY(%s)""", (sids,)).fetchone()[0]
+           ON u.id=e.knowledge_unit_id WHERE u.source_id = ANY(%s) AND """ + active, (sids,)).fetchone()[0]
     rows = conn.execute(
         """SELECT coalesce(r.decision,'pending_review'),count(*) FROM knowledge_evidence e
            JOIN knowledge_units u ON u.id=e.knowledge_unit_id
            LEFT JOIN v_evidence_latest_review r ON r.evidence_id=e.id
-           WHERE u.source_id = ANY(%s) GROUP BY 1""", (sids,)).fetchall()
+           WHERE u.source_id = ANY(%s) AND """ + active + " GROUP BY 1", (sids,)).fetchall()
     for decision, count in rows:
         if decision == "pending_review": result["pending"] += count
         elif decision in result: result[decision] += count
@@ -149,7 +150,9 @@ def _evidence_rows(conn, project):
         return []
     rows = conn.execute(
         """SELECT e.id,e.quote,e.locator,e.stance,u.code,u.statement,u.source_id,
-                  s.title,d.id,r.decision,r.reviewer,r.reason,c.id
+                  s.title,d.id,r.decision,r.reviewer,r.reason,c.id,
+                  (SELECT x.id FROM knowledge_evidence x WHERE x.supersedes_evidence_id=e.id LIMIT 1),
+                  e.supersedes_evidence_id
            FROM knowledge_evidence e JOIN knowledge_units u ON u.id=e.knowledge_unit_id
            JOIN chunks c ON c.id=e.chunk_id JOIN documents d ON d.id=c.document_id
            JOIN sources s ON s.id=u.source_id
@@ -162,8 +165,28 @@ def _evidence_rows(conn, project):
                     "stance": r[3], "code": r[4], "statement": r[5],
                     "source_id": str(r[6]), "source_title": r[7], "document_id": str(r[8]),
                     "decision": r[9] or "pending_review", "reviewer": r[10],
-                    "reason": r[11], "chunk_id": str(r[12]), "meta": meta.get(str(r[0]), {})})
+                    "reason": r[11], "chunk_id": str(r[12]),
+                    "superseded_by": str(r[13]) if r[13] else None,
+                    "supersedes": str(r[14]) if r[14] else None,
+                    "meta": meta.get(str(r[0]), {})})
     return out
+
+def _assert_evidence_project(conn, project, evidence_id):
+    row = conn.execute(
+        """SELECT 1 FROM knowledge_evidence e JOIN knowledge_units u
+           ON u.id=e.knowledge_unit_id WHERE e.id=%s AND u.source_id = ANY(%s)""",
+        (evidence_id, _source_ids(project))).fetchone()
+    if not row:
+        raise ValueError("Evidence 不属于当前研究项目，拒绝审核/修订")
+
+
+def _assert_candidate_project(conn, project, candidate_key):
+    row = conn.execute(
+        "SELECT source_id FROM extraction_candidates WHERE candidate_key=%s",
+        (candidate_key,)).fetchone()
+    if not row or str(row[0]) not in set(_source_ids(project)):
+        raise ValueError("Candidate 不属于当前研究项目")
+
 
 def _documents(conn, project):
     dids = [x for x in project.get("documents", []) if x]
@@ -201,8 +224,12 @@ def _next_action(s, p):
         return "导入第一份研究资料", "/p/%s/sources" % p["project_id"]
     if not p.get("documents"):
         return "检查解析状态并完成解析", "/p/%s/sources" % p["project_id"]
-    if s["pending"]:
-        return "审核待处理的 Evidence", "/p/%s/review" % p["project_id"]
+    if s.get("pending", 0) + s.get("needs_revision", 0):
+        return "审核或修订待处理的 Evidence", "/p/%s/review" % p["project_id"]
+    if s.get("accepted", 0) == 0:
+        if s.get("evidence", 0) == 0:
+            return "在文档中添加第一条候选证据", ("/p/%s/reader" % p["project_id"]) if p.get("documents") else ("/p/%s/sources" % p["project_id"])
+        return "至少接受一条 Evidence 后再生成报告", "/p/%s/analysis" % p["project_id"]
     if any(c.get("status") == "unresolved" for c in p.get("conflicts", [])):
         return "处理未解决的跨来源争议", "/p/%s/analysis" % p["project_id"]
     if not p.get("report_versions"):
@@ -293,7 +320,7 @@ def dashboard(conn, p):
     body += "<div class='status-strip'>%s</div>" % "".join(
         "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (v, k) for k, v in
         (("status", ui.status_tag(p.get("status"))), ("sources", s["sources"]), ("documents", s["documents"]),
-         ("evidence", s["evidence"]), ("pending review", s["pending"]), ("accepted", s["accepted"]),
+         ("evidence", s["evidence"]), ("review queue", s["pending"] + s.get("needs_revision", 0)), ("accepted", s["accepted"]),
          ("conflicts", len(p.get("conflicts", []))), ("reports", len(p.get("report_versions", [])))))
     body += "<div class='grid'><section class='panel col-8'><h2>Research brief</h2>"
     body += "<dl><dt class='meta'>Question</dt><dd>%s</dd><dt class='meta'>Goals</dt><dd>%s</dd><dt class='meta'>Scope</dt><dd>%s</dd><dt class='meta'>Method</dt><dd>%s</dd></dl>" % (
@@ -361,7 +388,7 @@ def reader(conn, p, document_id, selected_chunk_id=None):
             ui.esc(selected["locator"]), ui.esc(selected["kind"]), ui.esc(selected["chunk_id"]), ui.esc(selected["kind"]), ui.esc(selected["body"]))
         body += "<aside class='reader-side'><h2>Add candidate</h2><p class='meta'>Manual evidence is labelled manual; it is not AI output.</p><form method='post' action='/p/%s/manual'>" % p["project_id"]
         body += "<input type='hidden' name='document_id' value='%s'><input type='hidden' name='chunk_id' value='%s'>" % (ui.esc(document_id), ui.esc(selected["chunk_id"]))
-        body += "<label>Quote (exact substring, ≤200)<textarea name='quote' rows='4' maxlength='200'>%s</textarea></label>" % ui.esc(selected["body"][:200])
+        body += "<label>Quote (exact substring, ≤200)<textarea name='quote' rows='6' maxlength='200'>%s</textarea></label>" % ui.esc(selected["body"][:200])
         body += "<label>Statement<input name='statement' required maxlength='500'></label>"
         body += "<label>Type<select name='claim_type'><option>direct_quote</option><option>author_claim</option><option>author_cited_data</option><option>inference</option><option>normative_judgment</option></select></label>"
         body += "<label>Source quality<select name='source_quality'><option>primary</option><option>peer_reviewed</option><option>academic_book</option><option>official_stats</option><option>reliable_news</option><option>commentary</option></select></label>"
@@ -376,7 +403,7 @@ def reader(conn, p, document_id, selected_chunk_id=None):
 
 
 def review_page(conn, p, evidence_id=None):
-    rows = [e for e in _evidence_rows(conn, p) if e["decision"] in ("pending_review", "needs_revision")]
+    rows = [e for e in _evidence_rows(conn, p) if e["decision"] in ("pending_review", "needs_revision") and not e.get("superseded_by")]
     selected = next((e for e in rows if e["evidence_id"] == evidence_id), None) or (rows[0] if rows else None)
     left = "".join("<a class='list-link' href='?evidence_id=%s'%s><strong>%s</strong><div class='meta'>%s · %s</div><div class='meta'>%s</div></a>" % (
         ui.esc(e["evidence_id"]), " aria-current='true'" if selected and e["evidence_id"] == selected["evidence_id"] else "",
@@ -393,6 +420,8 @@ def review_page(conn, p, evidence_id=None):
             ui.esc(selected["quote"]), ui.esc(selected["statement"]), p["project_id"],
             ui.esc(selected["document_id"]), ui.esc(selected["chunk_id"]), ui.esc(selected["source_title"]),
             ui.esc(selected["locator"]), ui.esc(selected["evidence_id"]))
+        if selected.get("supersedes"):
+            body += "<p class='meta'>Revision of Evidence: <span class='mono'>%s</span></p>" % ui.esc(selected["supersedes"])
         body += "<p class='meta'>Review history:</p>%s" % ("".join("<p class='meta'>%s · %s · %s</p>" % (ui.esc(r[0]), ui.esc(r[1]), ui.esc(r[2])) for r in history) or "<p class='meta'>No decisions yet.</p>")
         body += "</article><div class='grid'><form class='panel col-6' method='post' action='/p/%s/review'><input type='hidden' name='evidence_id' value='%s'><h3>Decide</h3><label>Decision<select name='decision'><option>accepted</option><option>rejected</option><option>needs_revision</option></select></label><label>Reason<input name='reason' required></label><button>Record review</button></form>" % (p["project_id"], ui.esc(selected["evidence_id"]))
         body += "<form class='panel col-6' method='post' action='/p/%s/revise'><input type='hidden' name='evidence_id' value='%s'><h3>Revise Evidence</h3><label>Revision quote (exact)<input name='quote' maxlength='200' required></label><label>Reason<input name='reason' required></label><button class='alt'>Create revision</button></form></div></section>" % (p["project_id"], ui.esc(selected["evidence_id"]))
@@ -404,8 +433,9 @@ def review_page(conn, p, evidence_id=None):
 
 def analysis_page(conn, p):
     ev = _evidence_rows(conn, p)
-    accepted = [e for e in ev if e["decision"] == "accepted"]
-    other = [e for e in ev if e["decision"] != "accepted"]
+    accepted = [e for e in ev if e["decision"] == "accepted" and not e.get("superseded_by")]
+    other = [e for e in ev if e["decision"] != "accepted" and not e.get("superseded_by")]
+    superseded = [e for e in ev if e.get("superseded_by")]
     body = ui.page_head("Evidence Analysis", "Cross-source analysis", "冲突、口径差异和未解决问题必须保留，不自动合并。")
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending/other</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div></div>" % (
         len(accepted), len(other), len(p.get("conflicts", [])))
@@ -421,6 +451,8 @@ def analysis_page(conn, p):
     rows = "".join("<tr><td class='meta'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
         ui.esc(c.get("id")), ui.esc(c.get("issue")), ui.esc(c.get("claim_a")), ui.esc(c.get("claim_b")),
         ui.esc(c.get("type")), ui.status_tag(c.get("status"))) for c in p.get("conflicts", []))
+    body += "<section class='panel'><h2>Revision history</h2><table><thead><tr><th>Old Evidence</th><th>Replacement</th><th>Old decision</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (ui.esc(e["evidence_id"]), ui.esc(e["superseded_by"]), ui.status_tag(e["decision"])) for e in superseded) or "<tr><td colspan='3'>No revisions.</td></tr>")
     body += "<section class='panel'><h2>Recorded conflicts</h2><table><thead><tr><th>ID</th><th>Issue</th><th>A</th><th>B</th><th>Type</th><th>Status</th></tr></thead><tbody>%s</tbody></table></section>" % (
         rows or "<tr><td colspan='6'>No conflicts recorded.</td></tr>")
     body += """<section class='panel'><h2>Record a conflict</h2><form method='post' action='/p/%s/conflicts'>
@@ -455,16 +487,20 @@ def reports_page(conn, p):
         len(accepted), len(pending), len(p.get("conflicts", [])), len(p.get("report_versions", [])))
     body += "<div class='grid'><section class='panel col-8'><h2>Report structure</h2><ol><li>研究问题与方法</li><li>来源目录</li><li>已接受证据与引用</li><li>待审核与拒绝证据</li><li>跨来源争议</li><li>未解决问题</li><li>限制与适用范围</li></ol><p class='meta'>The generated report contains only accepted Evidence as findings; pending/rejected remain visibly separate.</p><form method='post' action='/p/%s/report'><button>Generate report version</button></form></section>" % p["project_id"]
     body += "<aside class='panel col-4'><h2>Versions</h2>%s</aside></div>" % (
-        "".join("<p><a href='/p/%s/report/%s'>v%s</a> <span class='meta'>%s</span> · <a href='/p/%s/report/%s/download'>download</a></p>" % (
-            p["project_id"], x.get("version"), x.get("version"), ui.esc(x.get("created_at")), p["project_id"], x.get("version")) for x in p.get("report_versions", [])) or "<p class='meta'>No report versions.</p>")
-    if len(p.get("report_versions", [])) >= 2:
-        body += "<p><a href='/p/%s/report/compare?a=1&b=2'>Compare v1 / v2</a></p>" % p["project_id"]
+        "".join("<p><a href='/p/%s/report/%s'>v%s</a> %s <span class='meta'>%s</span> · <a href='/p/%s/report/%s/download'>download</a></p>" % (
+            p["project_id"], x.get("version"), x.get("version"), ui.status_tag(x.get("status") or "draft"), ui.esc(str(x.get("created_at") or "")[:19].replace("T", " ")), p["project_id"], x.get("version")) for x in p.get("report_versions", [])) or "<p class='meta'>No report versions.</p>")
+    versions = [x.get("version") for x in p.get("report_versions", [])]
+    if len(versions) >= 2:
+        body += "<p><a href='/p/%s/report/compare?a=%s&b=%s'>Compare v%s / v%s</a></p>" % (
+            p["project_id"], versions[-2], versions[-1], versions[-2], versions[-1])
     return page("Report Studio", body, project=p, project_active="reports")
 
 
 def report_view(conn, p, version):
     r = proj.get_report(p["project_id"], version, PROJECTS_ROOT)
+    status = r.get("structured", {}).get("status", "draft")
     body = ui.page_head("Report Studio", "%s / v%s" % (p["name"], version), "系统汇总版本；不是正式审批成果。")
+    body += "<div class='notice warn'><strong>%s</strong> · This is not an approved report. Only accepted Evidence appears as findings; pending/rejected/needs_revision are listed separately.</div>" % ui.status_tag(status)
     body += "<div class='toolbar'><a class='button alt' href='/p/%s/report/%s/download'>Download Markdown</a><a class='button ghost' href='/p/%s/report'>← Reports</a></div>" % (
         p["project_id"], version, p["project_id"])
     body += "<article class='panel serif' style='font-size:16px;line-height:1.7'>%s</article>" % md_html(r.get("markdown", ""))
@@ -474,10 +510,11 @@ def report_view(conn, p, version):
 def compose_report(conn, p):
     s = _summarize(conn, p)
     ev = _evidence_rows(conn, p)
-    accepted = [e for e in ev if e["decision"] == "accepted"]
-    pending = [e for e in ev if e["decision"] == "pending_review"]
-    rejected = [e for e in ev if e["decision"] == "rejected"]
-    needs = [e for e in ev if e["decision"] == "needs_revision"]
+    accepted = [e for e in ev if e["decision"] == "accepted" and not e.get("superseded_by")]
+    pending = [e for e in ev if e["decision"] == "pending_review" and not e.get("superseded_by")]
+    rejected = [e for e in ev if e["decision"] == "rejected" and not e.get("superseded_by")]
+    needs = [e for e in ev if e["decision"] == "needs_revision" and not e.get("superseded_by")]
+    superseded = [e for e in ev if e.get("superseded_by")]
     lines = ["# " + p["name"], "", "## 研究问题", p["research_question"], "",
              "## 方法与范围", p.get("method") or "文件化研究流程：资料入库、解析、候选、审核、冲突记录、报告版本。", p.get("scope") or "", "",
              "## 来源目录"]
@@ -493,10 +530,14 @@ def compose_report(conn, p):
     lines += ["- %s：%s" % (e["code"], e["quote"]) for e in pending] or ["- 无"]
     lines += ["", "## 已拒绝/需修订", ""]
     lines += ["- %s：%s（%s）" % (e["code"], e["decision"], e["reason"]) for e in rejected + needs] or ["- 无"]
+    lines += ["", "## 修订历史", ""]
+    lines += ["- %s → replaced by %s（旧决定：%s）" % (e["evidence_id"], e["superseded_by"], e["decision"]) for e in superseded] or ["- 无"]
     lines += ["", "## 跨来源争议", ""]
     lines += ["- [%s] %s：%s ↔ %s（%s）" % (c.get("id"), c.get("issue"), c.get("claim_a"), c.get("claim_b"), c.get("status")) for c in p.get("conflicts", [])] or ["- 无"]
     lines += ["", "## 未解决问题", ""]
-    lines += ["- " + (u.get("text") if isinstance(u, dict) else str(u)) for u in p.get("unresolved", [])] or ["- 无"]
+    unresolved_items = ["- " + (u.get("text") if isinstance(u, dict) else str(u)) for u in p.get("unresolved", [])]
+    unresolved_items += ["- 未解决冲突 [%s]：%s" % (c.get("id"), c.get("issue")) for c in p.get("conflicts", []) if c.get("status") == "unresolved"]
+    lines += unresolved_items or ["- 无"]
     lines += ["", "## 限制", "- 报告由系统按项目内已审核 Evidence 汇总；AI 候选不是正式 Evidence。",
               "- 未解决的统计口径/因果争议不自动合并。", "- 本版本未经真实基金/评审机构审阅。"]
     lines += ["", "## 统计", "- sources=%s documents=%s evidence=%s accepted=%s pending=%s rejected=%s needs_revision=%s conflicts=%s" % (
@@ -692,14 +733,19 @@ class Handler(BaseHTTPRequestHandler):
                     if parts[2] == "manual":
                         return self._manual(conn, p, form)
                     if parts[2] == "review":
+                        _assert_evidence_project(conn, p, fget(form, "evidence_id"))
                         record_review(conn, fget(form, "evidence_id"), fget(form, "decision"),
                                       current_reviewer()["reviewer"], fget(form, "reason", ""))
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/review" % pid)
                     if parts[2] == "revise":
-                        revise_evidence(conn, fget(form, "evidence_id"), quote=fget(form, "quote", ""),
-                                        reviewer=current_reviewer()["reviewer"],
-                                        reason=fget(form, "reason", ""))
+                        _assert_evidence_project(conn, p, fget(form, "evidence_id"))
+                        revised = revise_evidence(conn, fget(form, "evidence_id"), quote=fget(form, "quote", ""),
+                                                   reviewer=current_reviewer()["reviewer"],
+                                                   reason=fget(form, "reason", ""))
+                        old_meta = dict(p.get("evidence_meta", {}).get(fget(form, "evidence_id"), {}))
+                        if old_meta:
+                            proj.add_evidence_meta(pid, revised["evidence_id"], **old_meta)
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/review" % pid)
                     if parts[2] == "conflicts":
@@ -712,10 +758,14 @@ class Handler(BaseHTTPRequestHandler):
                     if parts[2] == "report":
                         md, structured = compose_report(conn, p)
                         proj.save_report(pid, markdown=md, structured=structured, root=PROJECTS_ROOT)
+                        after = _summarize(conn, proj.get_project(pid, PROJECTS_ROOT))
+                        if after["pending"] + after.get("needs_revision", 0):
+                            proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/report" % pid)
                     if parts[2] == "extract":
                         return self._extract(conn, p, form)
                     if len(parts) == 4 and parts[2] == "candidate" and parts[3] == "promote":
+                        _assert_candidate_project(conn, p, fget(form, "candidate_key"))
                         promote_candidate(conn, fget(form, "candidate_key"), unit_code=fget(form, "unit_code"),
                                           reviewer=current_reviewer()["reviewer"],
                                           reason=fget(form, "reason", ""))
