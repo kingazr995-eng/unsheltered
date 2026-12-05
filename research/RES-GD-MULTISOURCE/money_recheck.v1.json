@@ -1,0 +1,269 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "recheck_id": "MONEY-RECHECK-1",
+  "created_at": "2026-12-05T03:16:13.286553+00:00",
+  "status": "completed_definitional_recheck",
+  "questions": [
+    "Rothbard 730亿美元与 NBER/FRED 46.57B 是否真正数值冲突？",
+    "1929—1933 货币收缩 35.24% 的区间、指标、来源是否正确？"
+  ],
+  "short_answers": [
+    "不是同一指标的直接数值冲突。Rothbard 使用更宽的流动性总量（通货+银行存管+储贷协会股份+人寿保险净准备金）；NBER m14144a 只含商业银行通货/活期/定期存款。两者相差约26—27B，主要来自非银行流动负债和更宽的银行存管，应判 definitional_incomparable。",
+    "35.24% 的算术正确：NBER m14144a 1929-08=46.28B → 1933-03=29.97B。但它不是 Rothbard 73.26B→61.61B（-15.9%）的同口径对照；不能据此判定 Rothbard 的“约1/6”错误。"
+  ],
+  "rothbard_source": {
+    "title": "America's Great Depression",
+    "edition": "Fifth Edition",
+    "publisher": "Ludwig von Mises Institute",
+    "year": 2000,
+    "pdf_url": "https://cdn.mises.org/Americas%20Great%20Depression_3.pdf",
+    "sha256": "8cc1688286a2352f858c6ab09ea40463a80f72993a11b766cf986c6920db3dde",
+    "pdf_pages": 411,
+    "definition_pages": "printed pp.87-90",
+    "table_page": "printed p.92 (Table 1)",
+    "money_change_pages": [
+      "printed p.305 footnote 25 (1929-1932)",
+      "printed p.331 (1933 and one-sixth)"
+    ],
+    "page_correction": "第五版 printed p.343 是 Appendix Table IV（政府支出），不是货币供给表；1929—1932 的货币供给说明在 p.305 脚注25，1933 与“one-sixth”说明在 p.331。"
+  },
+  "rothbard_definition": {
+    "components": [
+      "currency outside banks",
+      "demand deposits adjusted",
+      "time deposits (commercial + savings banks + Postal Savings System)",
+      "savings-and-loan association shares",
+      "credit union shares (negligible: $35m in 1929)",
+      "life insurance net policy reserves / cash surrender liabilities"
+    ],
+    "table_1_total_formula": "Column 7 = Column 4 (total deposits and currency) + Column 5 (S&L share capital) + Column 6 (life insurance net policy reserves)",
+    "table_1_1928_12_31": {
+      "currency": 3.59,
+      "demand": 23.08,
+      "time": 28.68,
+      "bank_deposits_currency": 55.64,
+      "sl_shares": 5.76,
+      "life_reserves": 11.6,
+      "total": 73.0
+    },
+    "table_1_1929_06_30": {
+      "currency": 3.64,
+      "demand": 22.54,
+      "time": 28.61,
+      "bank_deposits_currency": 55.17,
+      "sl_shares": 6.0,
+      "life_reserves": 12.09,
+      "total": 73.26
+    },
+    "exclusions": "Mutual funds/pension funds not included; government securities not a component of the money aggregate."
+  },
+  "nber_fred_definition": {
+    "series_id": "M1444AUSM027SNBR",
+    "title": "Money Stock, Commercial Banks Plus Currency Held by Public for United States",
+    "publisher": "Federal Reserve Bank of St. Louis / NBER Macrohistory Database",
+    "units": "Billions of Dollars",
+    "seasonal_adjustment": "Seasonally Adjusted",
+    "frequency": "Monthly",
+    "range": "1907-05 to 1946-12",
+    "definition": "Currency held by the public + demand deposits adjusted + time deposits, all commercial banks; monthly data for Wednesday nearest end of month; computed by NBER from series 14125 and 14145; underlying Friedman & Schwartz, Monetary Statistics of the United States (NBER, 1970).",
+    "excludes": [
+      "savings-and-loan share capital",
+      "credit union shares",
+      "life insurance net policy reserves",
+      "mutual savings bank deposits (unless included in the underlying commercial-bank series, which the title does not claim)"
+    ],
+    "not_m2": "This series is a historical broad commercial-bank money stock, not identical to the modern M2 definition; do not label it M2 without qualification."
+  },
+  "fed_history": {
+    "source": "Federal Reserve History, The Great Depression (Gary Richardson, 2013)",
+    "url": "https://www.federalreservehistory.org/essays/great-depression",
+    "statement": "money supply fell nearly 30% from fall 1930 through winter 1933",
+    "indicator": "not specified in the essay",
+    "is_m2": "cannot confirm; the essay does not name M2 or give a series/source for the 30% figure",
+    "time_window": "fall 1930 to winter 1933",
+    "assessment": "unverified_indicator"
+  },
+  "raw_values": {
+    "rothbard": {
+      "1921-06-30": 45.3,
+      "1928-12-31": 73.0,
+      "1929-06-30": 73.26,
+      "1932-12-31": 64.72,
+      "1933-12-31": 61.61
+    },
+    "nber": {
+      "1921-06": 32.21,
+      "1928-12": 46.57,
+      "1929-06": 45.92,
+      "1929-08": 46.28,
+      "1932-12": 34.03,
+      "1933-03": 29.97,
+      "1933-12": 30.81
+    }
+  },
+  "calculations": [
+    {
+      "id": "K1",
+      "series": "Rothbard broad liquidity",
+      "start": "1921-06-30",
+      "end": "1929-06-30",
+      "start_value": 45.3,
+      "end_value": 73.26,
+      "formula": "(73.26-45.30)/45.30*100",
+      "result_pct": 61.7219,
+      "note": "Text says 61.8%; table/rounding difference."
+    },
+    {
+      "id": "K2",
+      "series": "Rothbard broad liquidity",
+      "start": "1929-06-30",
+      "end": "1932-12-31",
+      "start_value": 73.26,
+      "end_value": 64.72,
+      "formula": "(64.72-73.26)/73.26*100",
+      "result_pct": -11.6571,
+      "note": "Text says 11.6% (73.3→64.7)."
+    },
+    {
+      "id": "K3",
+      "series": "Rothbard broad liquidity",
+      "start": "1929-06-30",
+      "end": "1933-12-31",
+      "start_value": 73.26,
+      "end_value": 61.61,
+      "formula": "(61.61-73.26)/73.26*100",
+      "result_pct": -15.9023,
+      "note": "Rothbard calls this about one-sixth."
+    },
+    {
+      "id": "K4",
+      "series": "NBER m14144a",
+      "start": "1921-06",
+      "end": "1929-06",
+      "start_value": 32.21,
+      "end_value": 45.92,
+      "formula": "(45.92-32.21)/32.21*100",
+      "result_pct": 42.5644,
+      "note": "Same dates as Rothbard but different definition."
+    },
+    {
+      "id": "K5",
+      "series": "NBER m14144a",
+      "start": "1929-06",
+      "end": "1932-12",
+      "start_value": 45.92,
+      "end_value": 34.03,
+      "formula": "(34.03-45.92)/45.92*100",
+      "result_pct": -25.8929,
+      "note": "Not comparable to Rothbard broad liquidity."
+    },
+    {
+      "id": "K6",
+      "series": "NBER m14144a",
+      "start": "1929-06",
+      "end": "1933-12",
+      "start_value": 45.92,
+      "end_value": 30.81,
+      "formula": "(30.81-45.92)/45.92*100",
+      "result_pct": -32.9051,
+      "note": "Not comparable to Rothbard broad liquidity."
+    },
+    {
+      "id": "K7",
+      "series": "NBER m14144a",
+      "start": "1929-08",
+      "end": "1933-03",
+      "start_value": 46.28,
+      "end_value": 29.97,
+      "formula": "(29.97-46.28)/46.28*100",
+      "result_pct": -35.242,
+      "note": "This is the 35.24% from the previous experiment."
+    }
+  ],
+  "level_decomposition_1928_12": {
+    "rothbard_total": 73.0,
+    "nber_total": 46.57,
+    "difference": 26.43,
+    "nonbank_components": 17.36,
+    "broader_bank_deposits_residual": 9.07,
+    "check": "73.00 = 55.64 + 5.76 + 11.60; 46.57 is NBER commercial-bank + currency; not an arithmetic contradiction."
+  },
+  "level_decomposition_1929_06": {
+    "rothbard_total": 73.26,
+    "nber_total": 45.92,
+    "difference": 27.34,
+    "nonbank_components": 18.09,
+    "broader_bank_deposits_residual": 9.25,
+    "check": "73.26 = 55.17 + 6.00 + 12.09."
+  },
+  "classification": [
+    {
+      "item": "Money stock levels 1928/1929",
+      "type": "statistical_definition_difference",
+      "status": "incomparable",
+      "prior_status": "conflict",
+      "reason": "Rothbard broad liquidity includes S&L shares and life insurance reserves; NBER excludes them and uses commercial-bank deposits only."
+    },
+    {
+      "item": "Money stock growth 1921-1929",
+      "type": "statistical_definition_difference",
+      "status": "incomparable",
+      "prior_status": "partial_support",
+      "reason": "Direction (expansion) is common; magnitudes are not comparable."
+    },
+    {
+      "item": "Money contraction 1929-1933",
+      "type": "definition_plus_time_interval",
+      "status": "incomparable",
+      "prior_status": "conflict",
+      "reason": "Rothbard 73.26→61.61 (6/1929–12/1933, broad); NBER 46.28→29.97 (8/1929–3/1933, narrow)."
+    },
+    {
+      "item": "Fed History “nearly 30%”",
+      "type": "indicator_unconfirmed",
+      "status": "unverified",
+      "prior_status": "support/conflict ambiguous",
+      "reason": "Essay does not state M2 or a series; cannot treat as M2."
+    },
+    {
+      "item": "Stock price 4x vs Dow 6x",
+      "type": "index_difference",
+      "status": "not_comparable",
+      "prior_status": "not_comparable",
+      "reason": "Different index/period."
+    },
+    {
+      "item": "True numerical contradiction (same definition, same dates)",
+      "type": "true_numeric_conflict",
+      "status": "not_found",
+      "prior_status": "conflict",
+      "reason": "After definition/date alignment, none demonstrated for these money figures."
+    }
+  ],
+  "corrections": [
+    "撤回“Rothbard 730亿美元 vs 46.57B 是数值冲突”的表述；改为“定义不可比”。",
+    "撤回“35.24% 与 Rothbard 1/6 是货币收缩冲突”的表述；35.24% 只属于 NBER m14144a 的 1929-08→1933-03 区间。",
+    "Fed History 近30%不得标为 M2；其指标未说明。",
+    "第五版 p.343 不是货币供给表；应引用 p.305 脚注25和 p.331。",
+    "保留开放问题：Rothbard 的宽口径是否应作为“货币供给”，这是理论/定义争议，不是算术错误。"
+  ],
+  "unresolved": [
+    "Rothbard 1933年61.61B的组成明细未在本次复核中逐项重建；需 Table 1 后续表或原始数据。",
+    "NBER m14144a 与 Rothbard 的宽口径无法直接统一；需构造同成分序列（含S&L/保险/互助储蓄）才能做严格比较。",
+    "Fed History 30%的原始序列/指标未在文中给出。",
+    "Rothbard 使用1943 Banking and Monetary Statistics，NBER/FRED系列2012更新；历史数据修订差异未逐项核对。"
+  ],
+  "recommended_material_changes": {
+    "data_verification": "V1/V2/V3/V4 从 conflict/partial 改为 definitional_incomparable；V11 改 indicator_unconfirmed。",
+    "conflicts": "C1/C2 从 high-severity unresolved 改为 definitional_incomparable；不删除原记录，保留 prior_status。",
+    "research_report": "结论改为：不是货币数据真冲突，而是定义不可比；Rothbard 的内部表与算术自洽；仍需理论选择。",
+    "versioning": "v1 保留；新增 recheck v1 和 manifest v2；不修改冻结的 Rothbard v1/v2。"
+  },
+  "quality": {
+    "true_numeric_conflicts_found": 0,
+    "definitional_incomparables": 3,
+    "indicator_unconfirmed": 1,
+    "api_calls": 0,
+    "persistent_db_writes": 0
+  }
+}

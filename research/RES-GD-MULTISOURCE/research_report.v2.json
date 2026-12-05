@@ -1,0 +1,19 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "version": 2,
+  "supersedes_version": 1,
+  "status": "revised_after_money_recheck",
+  "short_answer": "修正：Rothbard 73.0/73.26B 与 NBER/FRED 46.57/45.92B 不是同一指标；前者是包含储贷协会股份和人寿保险净准备金的宽流动性总量，后者仅含商业银行通货/活期/定期存款。两者不可直接判为数值冲突。35.24% 是 NBER 系列的 1929-08→1933-03 算术结果，不是 Rothbard 宽口径的 1929-06→1933-12 收缩（-15.9%）。",
+  "what_changed": [
+    "撤回货币数值冲突判断",
+    "35.24%限定为NBER区间",
+    "Fed History 30%指标未确认",
+    "保留定义/理论争议"
+  ],
+  "still_unresolved": [
+    "Rothbard 1933组成",
+    "同成分序列重建",
+    "Fed History指标",
+    "历史数据修订"
+  ]
+}

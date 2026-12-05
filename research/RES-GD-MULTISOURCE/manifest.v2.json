@@ -1,0 +1,36 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "version": 2,
+  "supersedes_version": 1,
+  "created_at": "2026-12-05T03:16:24.200857+00:00",
+  "status": "revised_after_money_recheck",
+  "files": {
+    "money_recheck.v1.json": {
+      "path": "research/RES-GD-MULTISOURCE/money_recheck.v1.json",
+      "sha256": "e106388152ab9d0872646c9f738218231312e79e574a44d601cc5153fe96d4a6"
+    },
+    "research_report.v2.json": {
+      "path": "research/RES-GD-MULTISOURCE/research_report.v2.json",
+      "sha256": "b1e7e67b09371c39d9b7e4e32ff09439ce5c534bb490df6b26a2ac7b0c1e5e4f"
+    },
+    "conflicts.v2.json": {
+      "path": "research/RES-GD-MULTISOURCE/conflicts.v2.json",
+      "sha256": "3cbe7476a5f63ff3590211cfa2fdd20662143cbf2697dd61179e13bc334bfeae"
+    },
+    "data_verification.v2.json": {
+      "path": "research/RES-GD-MULTISOURCE/data_verification.v2.json",
+      "sha256": "99f2a6dd383d51ad60dc410cedead3a3f9bfff07bb6bff37cc6e839383d26a8a"
+    }
+  },
+  "frozen_inputs": {
+    "rothbard_v1": "7a03f0e...",
+    "rothbard_v2": "d33d84d...",
+    "note": "未修改"
+  },
+  "invariants": [
+    "no API",
+    "no persistent DB writes",
+    "v1 records retained",
+    "no forced consensus"
+  ]
+}
