@@ -1090,6 +1090,10 @@ INBOX_ROOT = os.environ.get("UNSHELTERED_INBOX_DIR", "inbox")
 
 def findings_db_page(conn, projects):
     from .services.findings import FindingError, list_findings, create_finding
+    if conn.execute("SELECT to_regclass('public.research_findings')").fetchone()[0] is None:
+        body = ui.page_head("Findings", "Findings", "独立 Findings 表尚未迁移到当前数据库。")
+        body += "<div class='notice warn'><strong>Migration 028 not applied.</strong> This page is unavailable until an authorized migration run. Existing file-based research findings remain readable from Research.</div>"
+        return page("Findings", body, active="/findings")
     findings = list_findings(conn, limit=200)
     evs = []
     for p in projects:
@@ -1122,7 +1126,7 @@ def finding_detail_page(conn, finding_id):
     from .services.findings import FindingError, finding_detail
     try:
         f = finding_detail(conn, finding_id)
-    except FindingError as exc:
+    except Exception as exc:
         return page("Finding", "<h1>Finding not found</h1><div class='notice'>%s</div>" % ui.esc(exc), active="/findings"), 404
     evrows = "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
         ui.esc(e["evidence_id"]), ui.esc(e["relation"]), ui.esc(e["source_title"]),
