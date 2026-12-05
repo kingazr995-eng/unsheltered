@@ -1,0 +1,57 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "version": 2,
+  "supersedes_version": 1,
+  "policies": [
+    {
+      "id": "H1",
+      "policy": "高工资/工业劳动计划",
+      "evidence": "Ohanian (CS10): 高工资/工业劳动计划可解释部分深度；Rothbard (CS1) 也强调",
+      "assessment": "partial_support_for_high_wage_channel",
+      "limits": "不能外推到其他政策；不是全部 Hoover 政策净效应"
+    },
+    {
+      "id": "H2",
+      "policy": "公共工程",
+      "evidence": "Fed History/Rothbard describe programs; no causal estimate in our materials",
+      "assessment": "descriptive_only",
+      "limits": "规模/时点/乘数未估计"
+    },
+    {
+      "id": "H3",
+      "policy": "复兴银行公司(RFC)",
+      "evidence": "Fed History; RFCAct; banking panic essays",
+      "assessment": "institutional_response_partial",
+      "limits": "贷款规模、受助对象、道德风险/救助效果未统一估计"
+    },
+    {
+      "id": "H4",
+      "policy": "1932年增税",
+      "evidence": "Rothbard p.296; standard macro logic",
+      "assessment": "contractionary_direction_plausible",
+      "limits": "税负规模、时点、预期效应未量化"
+    },
+    {
+      "id": "H5",
+      "policy": "农产品价格支持",
+      "evidence": "Rothbard; Fed farming programs",
+      "assessment": "sectoral_policy_descriptive",
+      "limits": "对总体萧条的净效应未知"
+    },
+    {
+      "id": "H6",
+      "policy": "移民限制",
+      "evidence": "Rothbard",
+      "assessment": "labor_supply_policy_descriptive",
+      "limits": "宏观效应未估计"
+    },
+    {
+      "id": "H7",
+      "policy": "黄金/汇率政策",
+      "evidence": "CS7/CS9/CS11; Fed History",
+      "assessment": "institutional_constraint_supported",
+      "limits": "属于金本位机制，不是胡佛工资政策"
+    }
+  ],
+  "overall": "各政策分开评估；高工资研究不得推导全部干预政策的总体效果；现有材料不足以给出单一净效应。"
+}

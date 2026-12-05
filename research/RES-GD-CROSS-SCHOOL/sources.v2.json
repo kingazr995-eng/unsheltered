@@ -1,0 +1,205 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "sources": [
+    {
+      "id": "CS1",
+      "school": "Austrian",
+      "type": "primary_monograph",
+      "title": "America's Great Depression, Fifth Edition",
+      "author": "Murray N. Rothbard",
+      "year": 2000,
+      "publisher": "Ludwig von Mises Institute",
+      "url": "https://cdn.mises.org/Americas%20Great%20Depression_3.pdf",
+      "sha256": "8cc1688286a2352f858c6ab09ea40463a80f72993a11b766cf986c6920db3dde",
+      "quality": "高影响力奥地利学派专著；理论性强、规范性明显；不是中性二手综述",
+      "used_for": [
+        "信贷扩张→不当投资",
+        "1920s货币扩张（宽口径）",
+        "胡佛干预延长萧条",
+        "1921 vs 1929-33"
+      ],
+      "independence": "独立原始理论文本"
+    },
+    {
+      "id": "CS2",
+      "school": "Monetarist",
+      "type": "peer_reviewed_monograph_chapter",
+      "title": "The Great Contraction, 1929–33 (from A Monetary History of the United States)",
+      "author": "Milton Friedman; Anna J. Schwartz",
+      "year": 1963,
+      "publisher": "Princeton University Press / NBER",
+      "url": "https://www.nber.org/system/files/chapters/c9273/c9273.pdf",
+      "quality": "货币主义经典；数据与叙事并重；货币存量定义与Rothbard不同",
+      "used_for": [
+        "1929-08→1933-03货币存量下降超过1/3",
+        "银行体系崩溃",
+        "Fed未阻止货币收缩",
+        "货币收缩独立影响"
+      ],
+      "independence": "独立经验研究（NBER数据/FRED同源）"
+    },
+    {
+      "id": "CS3",
+      "school": "Official synthesis",
+      "type": "central_bank_history",
+      "title": "The Great Depression",
+      "author": "Gary Richardson",
+      "year": 2013,
+      "publisher": "Federal Reserve History",
+      "url": "https://www.federalreservehistory.org/essays/great-depression",
+      "quality": "官方历史综述；依赖 CS2/CS7/CS9，不应被当作独立的新证据",
+      "used_for": [
+        "Fed 1928-29收紧",
+        "金本位传导",
+        "银行恐慌",
+        "货币供给下降近30%"
+      ],
+      "independence": "二手综合，依赖CS2/CS7等"
+    },
+    {
+      "id": "CS4",
+      "school": "Data",
+      "type": "historical_series",
+      "title": "Money Stock, Commercial Banks Plus Currency Held by Public (M1444AUSM027SNBR)",
+      "author": "NBER / FRED",
+      "year": 2012,
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "url": "https://fred.stlouisfed.org/series/M1444AUSM027SNBR",
+      "quality": "权威历史序列；口径窄于Rothbard，不等于M2",
+      "used_for": [
+        "NBER窄口径货币扩张/收缩"
+      ],
+      "independence": "与CS2同源/近同源"
+    },
+    {
+      "id": "CS5",
+      "school": "Data",
+      "type": "historical_series",
+      "title": "Discount Rates, Federal Reserve Bank of New York (M13009USM156NNBR)",
+      "author": "NBER / FRED",
+      "year": 2012,
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "url": "https://fred.stlouisfed.org/series/M13009USM156NNBR",
+      "quality": "权威历史序列",
+      "used_for": [
+        "1924/1927/1928/1929贴现率"
+      ],
+      "independence": "独立序列"
+    },
+    {
+      "id": "CS6",
+      "school": "Data",
+      "type": "historical_series",
+      "title": "INDPRO and CPIAUCNS",
+      "author": "Federal Reserve Board / BLS / FRED",
+      "year": 2026,
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "url": "https://fred.stlouisfed.org/series/INDPRO",
+      "quality": "权威宏观序列",
+      "used_for": [
+        "1929-33产出与物价降幅"
+      ],
+      "independence": "官方统计"
+    },
+    {
+      "id": "CS7",
+      "school": "Gold standard/institutional",
+      "type": "scholarly_monograph",
+      "title": "Golden Fetters: The Gold Standard and the Great Depression, 1919–1939",
+      "author": "Barry Eichengreen",
+      "year": 1992,
+      "publisher": "Oxford University Press / NBER",
+      "url": "https://www.nber.org/books-and-chapters/golden-fetters-gold-standard-and-great-depression-1919-1939",
+      "quality": "金本位解释的经典专著；强调制度约束",
+      "used_for": [
+        "金本位是国际传导与政策约束的核心",
+        "脱离金本位后复苏"
+      ],
+      "independence": "独立学术研究；与CS3有引用关系"
+    },
+    {
+      "id": "CS8",
+      "school": "demand/uncertainty mechanism",
+      "type": "peer_reviewed_article",
+      "title": "The Great Crash and the Onset of the Great Depression",
+      "author": "Christina D. Romer",
+      "year": 1990,
+      "publisher": "Quarterly Journal of Economics / NBER",
+      "url": "https://www.nber.org/papers/w2639",
+      "quality": "高质量实证论文；测试不确定性→耐用品需求机制，不以检验凯恩斯学派整体为目标",
+      "used_for": [
+        "股市崩盘→不确定性→耐用品消费下降（机制，不是“凯恩斯学派验证”）"
+      ],
+      "independence": "独立学术研究"
+    },
+    {
+      "id": "CS9",
+      "school": "International/institutional",
+      "type": "peer_reviewed_article",
+      "title": "Transmission of the Great Depression",
+      "author": "Peter Temin",
+      "year": 1993,
+      "publisher": "Journal of Economic Perspectives",
+      "url": "https://www.aeaweb.org/articles?id=10.1257/jep.7.2.87",
+      "quality": "高质量综述；强调金本位与金融危机传导",
+      "used_for": [
+        "固定汇率/金本位传播负面需求冲击",
+        "银行/货币危机"
+      ],
+      "independence": "与CS7有重叠，但不是同一作者"
+    },
+    {
+      "id": "CS10",
+      "school": "Labor/institutional",
+      "type": "peer_reviewed_working_paper",
+      "title": "What—or Who—Started the Great Depression?",
+      "author": "Lee E. Ohanian",
+      "year": 2009,
+      "publisher": "NBER Working Paper 15258 / Journal of Economic Theory",
+      "url": "https://www.nber.org/papers/w15258",
+      "quality": "高影响力但有争议；强调胡佛高工资/工业劳动计划",
+      "used_for": [
+        "胡佛高工资可能解释萧条深度的一部分"
+      ],
+      "independence": "独立学术研究"
+    },
+    {
+      "id": "CS11",
+      "school": "Monetary/gold",
+      "type": "central_bank_speech",
+      "title": "Money, Gold and the Great Depression",
+      "author": "Ben S. Bernanke",
+      "year": 2004,
+      "publisher": "BIS / Federal Reserve",
+      "url": "https://www.bis.org/speeches/20040305-money-gold-and-great-depression",
+      "quality": "央行研究者演讲；强调金本位与货币收缩",
+      "used_for": [
+        "金本位约束与货币收缩",
+        "Fed失败"
+      ],
+      "independence": "综合CS2/CS7，不独立"
+    },
+    {
+      "id": "CS12",
+      "school": "Data/policy",
+      "type": "central_bank_research",
+      "title": "The Tools and Transmission of Federal Reserve Monetary Policy in the 1920s",
+      "author": "Mark Carlson; Burcu Duygan-Bump",
+      "year": 2016,
+      "publisher": "FEDS Notes / Federal Reserve Board",
+      "url": "https://www.federalreserve.gov/econresdata/notes/feds-notes/2016/tools-and-transmission-of-federal-reserve-monetary-policy-in-the-1920s-20161122.html",
+      "quality": "央行研究笔记；适合工具与资产负债表数据",
+      "used_for": [
+        "贴现窗口/承兑汇票/公开市场工具",
+        "1926联储资产结构"
+      ],
+      "independence": "独立央行研究"
+    }
+  ],
+  "version": 2,
+  "supersedes_version": 1,
+  "changes": [
+    "CS8 改为 demand/uncertainty mechanism；明确不是凯恩斯学派整体检验",
+    "再次标注 Fed History 的二手综合/依赖关系"
+  ]
+}

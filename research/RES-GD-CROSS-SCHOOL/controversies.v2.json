@@ -1,0 +1,69 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "version": 2,
+  "supersedes_version": 1,
+  "controversies": [
+    {
+      "id": "X1",
+      "issue": "1920年代是否“通货膨胀”",
+      "positions": {
+        "Austrian": "宽口径流动性+61.7%，是信用膨胀",
+        "Monetarist": "若用货币主义口径，扩张幅度和意义不同；Friedman/Schwartz强调1929-33货币崩溃"
+      },
+      "type": "definitional",
+      "status": "unresolved",
+      "data_testable": "partly"
+    },
+    {
+      "id": "X2",
+      "issue": "大萧条主因",
+      "positions": {
+        "Austrian": "1920s信贷扩张+胡佛干预",
+        "Monetarist": "货币存量崩溃/Fed失败",
+        "Gold standard": "金本位传导与约束",
+        "Demand/uncertainty": "需求/不确定性"
+      },
+      "type": "causal_weight",
+      "status": "interpretive_disagreement",
+      "data_testable": "partly, not by one series"
+    },
+    {
+      "id": "X3",
+      "issue": "银行崩溃是结果、原因还是放大器",
+      "positions": {
+        "Monetarist": "放大器/独立因素",
+        "Austrian": "繁荣错误的清算表现",
+        "Demand/uncertainty": "金融恐慌与不确定性",
+        "Gold standard": "银行/货币危机传导"
+      },
+      "type": "causal_direction",
+      "status": "result_and_amplifier_unresolved_direction",
+      "data_testable": "yes_with_bank_level_data"
+    },
+    {
+      "id": "X4",
+      "issue": "胡佛政策：高工资与其他政策",
+      "positions": {
+        "High-wage research": "高工资可能加深失业（仅此项）",
+        "Austrian": "全部干预延长萧条（需逐项证明）",
+        "Fed/gold research": "货币/金本位更中心"
+      },
+      "type": "causal_weight",
+      "status": "partial_by_policy",
+      "data_testable": "partly"
+    },
+    {
+      "id": "X5",
+      "issue": "规范责任",
+      "positions": {
+        "Austrian": "政府/Fed",
+        "Monetarist": "Fed政策失败",
+        "others": "多因素"
+      },
+      "type": "normative",
+      "status": "not_empirically_testable",
+      "data_testable": "no"
+    }
+  ],
+  "note": "保留争议；未强行统一；高工资证据不外推全部政策。"
+}

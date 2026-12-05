@@ -1,0 +1,71 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "version": 2,
+  "supersedes_version": 1,
+  "changes": [
+    {
+      "id": "R1",
+      "issue": "Romer定位",
+      "old": "Keynesian/demand 学派标签；把Romer当作凯恩斯解释",
+      "new": "demand/uncertainty mechanism；明确不是凯恩斯学派整体检验",
+      "reason": "Romer论文检验的是崩盘→不确定性→耐用品需求机制，不是凯恩斯理论检验",
+      "sources": [
+        "CS8"
+      ]
+    },
+    {
+      "id": "R2",
+      "issue": "1929初始衰退",
+      "old": "1928-29紧缩与股市崩盘触发初始衰退；崩盘被写成转折点",
+      "new": "NBER峰值1929-08；峰值前后已出现产出/商业转折；10月崩盘后的不确定性是加深机制，不是唯一初始原因",
+      "reason": "时间顺序与NBER/历史叙述；避免把崩盘当唯一原因",
+      "sources": [
+        "CS2",
+        "CS3",
+        "CS8"
+      ]
+    },
+    {
+      "id": "R3",
+      "issue": "银行危机",
+      "old": "更像放大器/深化机制，而非唯一初始原因（单向）",
+      "new": "动态过程：前期脆弱性的结果 + 银行挤兑/货币收缩的放大器；方向未定",
+      "reason": "时间顺序与Friedman/Schwartz/Fed History；不能排除结果性",
+      "sources": [
+        "CS2",
+        "CS3",
+        "CS7"
+      ]
+    },
+    {
+      "id": "R4",
+      "issue": "胡佛政策",
+      "old": "胡佛高工资/干预可能延长萧条；总体判断混在一起",
+      "new": "政策逐项评估；高工资研究只支持高工资渠道，不能外推全部政策；无总体净效应估计",
+      "reason": "Ohanian研究范围有限；政策束不可由单一政策研究推断",
+      "sources": [
+        "CS10",
+        "CS1",
+        "CS3"
+      ]
+    },
+    {
+      "id": "R5",
+      "issue": "数据核验",
+      "old": "单一status（verified/conflict等）",
+      "new": "source_status/value_status/calculation_status/definition_compatibility/causal_support 五维",
+      "reason": "数值正确不等于定义兼容，也不等于因果支持",
+      "sources": [
+        "CS4",
+        "CS5",
+        "CS6",
+        "CS1"
+      ]
+    }
+  ],
+  "unchanged": [
+    "保留奥地利/货币主义/金本位分歧",
+    "保留未决问题",
+    "不修改冻结Rothbard v1/v2和货币复核材料"
+  ]
+}

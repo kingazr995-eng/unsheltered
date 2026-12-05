@@ -1,0 +1,52 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "version": 2,
+  "supersedes_version": 1,
+  "created_at": "2026-12-05T03:29:28.086314+00:00",
+  "status": "revised_pending_independent_review",
+  "files": {
+    "sources.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/sources.v2.json",
+      "sha256": "15af1abe6f50ce692c1676f2f2ae7daabb7f13699ae6ecb294812e1e586fcbae"
+    },
+    "data.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/data.v2.json",
+      "sha256": "59a8ee7cb567caa963b1b632aea14ee63a3140e9850cdcb18336b42f4e81f0e8"
+    },
+    "claims.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/claims.v2.json",
+      "sha256": "a40dd2c61f675cbb5e2b39b8a78feba4e4c92726ac98901157fa8582141772ea"
+    },
+    "matrix.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/matrix.v2.json",
+      "sha256": "6693cd8162adc2d5b9c581cd942536227c936163332ad225735117c0ef93458c"
+    },
+    "controversies.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/controversies.v2.json",
+      "sha256": "bfb31197d777f08e92a9c591c1a3cf0ef1f50b08e17be632cc842a1bd75260fb"
+    },
+    "hoover_policies.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/hoover_policies.v2.json",
+      "sha256": "5aca7a12e690cafc96ee26f0c71b16c9d918c182783b4146febc7c7f1671138b"
+    },
+    "report.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/report.v2.json",
+      "sha256": "4681536879495a5604b4cef193d6495deb5a4aeed6533118c408602451e23c9c"
+    },
+    "revision.v2": {
+      "path": "research/RES-GD-CROSS-SCHOOL/revision.v2.json",
+      "sha256": "afbcf130294d127316a6fb3aa535a269380d8e3c092fc4e3b01a45bd64914ac5"
+    }
+  },
+  "frozen_inputs": {
+    "rothbard_v2": "d33d84d874e53c588ea2945354c05e8ae7421c640df07cecad58c9fcb07563aa",
+    "money_recheck": "e106388152ab9d0872646c9f738218231312e79e574a44d601cc5153fe96d4a6"
+  },
+  "invariants": [
+    "v1 retained",
+    "no API",
+    "no persistent DB writes",
+    "no forced consensus",
+    "source/data/claim IDs separated"
+  ]
+}

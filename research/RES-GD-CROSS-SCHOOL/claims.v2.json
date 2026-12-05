@@ -1,0 +1,222 @@
+{
+  "research_id": "RES-GD-CROSS-SCHOOL",
+  "version": 2,
+  "supersedes_version": 1,
+  "claims": [
+    {
+      "id": "A1",
+      "question": "Q1",
+      "claim": "1920年代存在显著货币/信贷扩张，但“是否不可持续”取决于货币定义和理论框架。",
+      "schools": [
+        "Austrian",
+        "Monetarist"
+      ],
+      "evidence": [
+        "C1",
+        "C3",
+        "C12",
+        "C11"
+      ],
+      "confidence": "moderate",
+      "causal_status": "descriptive_plus_theory",
+      "note": "NBER窄口径+42.6%; Rothbard宽口径+61.7%; 两者不能互相替代。",
+      "data_ids": [
+        "C1",
+        "C3",
+        "C12",
+        "C11"
+      ],
+      "source_ids": [
+        "CS1",
+        "CS4",
+        "CS12"
+      ]
+    },
+    {
+      "id": "A2",
+      "question": "Q2",
+      "claim": "美联储对危机负有责任，但责任阶段不同：奥地利学派强调1920年代制造繁荣；货币主义强调1929-33未阻止货币/银行崩溃。",
+      "schools": [
+        "Austrian",
+        "Monetarist"
+      ],
+      "evidence": [
+        "C1",
+        "C2",
+        "C10",
+        "C11",
+        "CS2",
+        "CS3"
+      ],
+      "confidence": "high_for_policy_failure, moderate_for_1920s_cause",
+      "causal_status": "historical_attribution",
+      "note": "两种责任不互斥，权重有争议。",
+      "data_ids": [
+        "C2",
+        "C10",
+        "C11"
+      ],
+      "source_ids": [
+        "CS2",
+        "CS3",
+        "CS12"
+      ]
+    },
+    {
+      "id": "A3",
+      "question": "Q3",
+      "claim": "银行体系危机是一个动态过程：既可能是前期衰退和金融脆弱性的结果，也可能是通过银行挤兑、货币收缩和信贷中断放大萧条的机制；1929年初始衰退不是由银行崩溃单独造成的。",
+      "schools": [
+        "Monetarist",
+        "Demand/uncertainty",
+        "Gold standard/institutional"
+      ],
+      "evidence": [
+        "C2",
+        "C5",
+        "CS2",
+        "CS3",
+        "CS7"
+      ],
+      "confidence": "moderate_for_amplifier; low_for_single_initial_cause",
+      "causal_status": "dynamic_result_and_amplifier",
+      "note": "时间顺序：1929峰值/崩盘→1930-31银行恐慌→货币收缩；方向仍需银行层面数据检验。",
+      "data_ids": [
+        "C2",
+        "C5"
+      ],
+      "source_ids": [
+        "CS2",
+        "CS3",
+        "CS7"
+      ]
+    },
+    {
+      "id": "A4",
+      "question": "Q4",
+      "claim": "金本位是国际传导和政策约束的核心机制；坚持金本位限制了反通缩/救银行政策。",
+      "schools": [
+        "Gold standard/institutional",
+        "International/institutional"
+      ],
+      "evidence": [
+        "CS7",
+        "CS9",
+        "CS11",
+        "CS3"
+      ],
+      "confidence": "high",
+      "causal_status": "institutional_constraint",
+      "note": "Eichengreen/Temin/Bernanke/Fed History.",
+      "data_ids": [],
+      "source_ids": [
+        "CS7",
+        "CS9",
+        "CS11",
+        "CS3"
+      ]
+    },
+    {
+      "id": "A5",
+      "question": "Q5",
+      "claim": "胡佛的高工资政策可能通过提高实际工资、抑制就业调整而加深失业/萧条；该结论只适用于高工资这一项政策，不能外推到胡佛全部干预政策的总体效果。",
+      "schools": [
+        "Austrian",
+        "Labor/institutional"
+      ],
+      "evidence": [
+        "CS1",
+        "CS10",
+        "CS3"
+      ],
+      "confidence": "partial",
+      "causal_status": "contested_causal_claim",
+      "note": "Ohanian支持高工资渠道；不是全部 Hoover 政策的净效应估计。",
+      "data_ids": [],
+      "source_ids": [
+        "CS10",
+        "CS1",
+        "CS3"
+      ]
+    },
+    {
+      "id": "A6",
+      "question": "Q6",
+      "claim": "学派分歧主要来自货币定义、时间窗口、反事实和政策规范，而不是单纯事实错误。",
+      "schools": [
+        "all"
+      ],
+      "evidence": [
+        "C1",
+        "C3",
+        "C12",
+        "CS1",
+        "CS2",
+        "CS7",
+        "CS8"
+      ],
+      "confidence": "high",
+      "causal_status": "methodological",
+      "note": "先统一口径再比较。",
+      "data_ids": [
+        "C1",
+        "C3",
+        "C12"
+      ],
+      "source_ids": [
+        "CS1",
+        "CS2",
+        "CS7",
+        "CS8"
+      ]
+    },
+    {
+      "id": "A7",
+      "question": "Q7",
+      "claim": "货币/产出/物价/银行/金本位事实可数据核验；不当投资、必要清算、责任归因主要是理论/规范问题。",
+      "schools": [
+        "all"
+      ],
+      "evidence": [
+        "C1",
+        "C2",
+        "C5",
+        "C6",
+        "C7",
+        "CS7"
+      ],
+      "confidence": "high",
+      "causal_status": "methodological",
+      "note": "",
+      "data_ids": [
+        "C1",
+        "C2",
+        "C5",
+        "C6",
+        "C7"
+      ],
+      "source_ids": [
+        "CS7"
+      ]
+    },
+    {
+      "id": "A5b",
+      "question": "Q5",
+      "claim": "胡佛的公共工程、RFC、增税、农产品价格支持、移民限制和黄金政策应分别评估；现有材料不足以给出“全部干预政策”的单一净效应。",
+      "schools": [
+        "Austrian",
+        "Institutional/policy"
+      ],
+      "data_ids": [],
+      "source_ids": [
+        "CS1",
+        "CS3",
+        "CS10"
+      ],
+      "confidence": "low_for_total_effect",
+      "causal_status": "unresolved_policy_bundle",
+      "note": "不能由高工资研究直接推导全部干预效果。"
+    }
+  ],
+  "note": "source_ids与data_ids分离，避免把数据序列/来源混为同一层证据。"
+}
