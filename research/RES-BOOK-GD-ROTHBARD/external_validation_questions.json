@@ -1,0 +1,39 @@
+{
+  "material_id": "RES-BOOK-GD-ROTHBARD",
+  "type": "research_question",
+  "groups": [
+    {
+      "id": "A",
+      "question": "1920年代美国货币供给、银行信贷与美联储政策之间的事实关系是什么？",
+      "source_needs": [
+        "美联储年度报告/公开市场操作记录",
+        "货币供给历史序列（M1/M2口径）",
+        "贴现率与承兑汇票操作记录",
+        "1920年代物价与资产价格序列"
+      ],
+      "current_status": "unverified"
+    },
+    {
+      "id": "B",
+      "question": "胡佛政府各项干预政策与大萧条持续时间、严重程度之间是否存在可识别的因果效应？",
+      "source_needs": [
+        "工资与工时行业面板数据",
+        "联邦/州财政支出与税收数据",
+        "RFC贷款与银行救助记录",
+        "反事实/政策时序识别设计"
+      ],
+      "current_status": "unverified"
+    },
+    {
+      "id": "C",
+      "question": "奥地利学派、货币主义及其他经济史解释的主要分歧是什么？",
+      "source_needs": [
+        "Friedman & Schwartz货币史",
+        "Eichengreen金本位研究",
+        "Temin、Romer等大萧条研究",
+        "Rothbard与批评者的直接论战"
+      ],
+      "current_status": "unverified"
+    }
+  ]
+}

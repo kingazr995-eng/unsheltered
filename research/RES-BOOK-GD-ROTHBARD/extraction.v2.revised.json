@@ -1,0 +1,701 @@
+{
+  "material_id": "RES-BOOK-GD-ROTHBARD",
+  "research_question": "罗斯巴德对1921—1933年美国经济繁荣与大萧条的因果解释是什么？",
+  "source": {
+    "title": "美国大萧条",
+    "author": "穆雷·N. 罗斯巴德",
+    "translator": "谢华育",
+    "edition": "第5版",
+    "publisher": "海南出版社",
+    "year": 2017,
+    "pdf_pages": 361,
+    "sha256": "240125a81dc570c325fe6bb8919a6223fcdab67c7822efdfdba6cc0ff3702daa",
+    "local_path": "/Users/zhuoma/Desktop/美国大萧条 (穆雷·N.罗斯巴德 (Murray N.Rothbard) ,罗斯巴德 etc.) (z-library.sk, 1lib.sk, z-lib.sk)(2).pdf",
+    "extraction_method": "DeepSeek Harness model direct PDF reading",
+    "api_called": false,
+    "note": "独立阅读提取；不是 DeepSeek API extraction_run，无 token/cost 记录。"
+  },
+  "page_reference": "PDF页码",
+  "types": [
+    "author_claim",
+    "direct_quote",
+    "author_cited_data",
+    "inference",
+    "normative_judgment",
+    "research_question"
+  ],
+  "version": 2,
+  "status": "revised_pending_external_validation",
+  "supersedes_version": 1,
+  "immutable": false,
+  "propositions": [
+    {
+      "id": "P1",
+      "type": "author_claim",
+      "statement": "商业周期不是自由市场经济的内在缺陷，而是银行信贷扩张等货币干预造成的。",
+      "source_pages": [
+        67,
+        84
+      ],
+      "support": "direct_text",
+      "review_state": "pending_review",
+      "note": ""
+    },
+    {
+      "id": "P2",
+      "type": "author_claim",
+      "statement": "信贷扩张压低市场利率，使企业家误判储蓄供给，将资源错误配置到资本品和较长生产过程；这是不当投资，不是简单过度投资。",
+      "source_pages": [
+        67,
+        68,
+        69,
+        81
+      ],
+      "support": "direct_text",
+      "review_state": "pending_review",
+      "note": ""
+    },
+    {
+      "id": "P3",
+      "type": "author_claim",
+      "statement": "作者认为1921—1929年同时存在由储蓄和生产率提高支撑的真实繁荣，以及由信贷扩张造成的不当投资；不能把繁荣全部说成虚假。",
+      "source_pages": [
+        57
+      ],
+      "support": "direct_text",
+      "review_state": "pending_review",
+      "note": "“不能把全部繁荣说成虚假”为提取者概括，不是作者逐字表述。"
+    },
+    {
+      "id": "P4",
+      "type": "author_claim",
+      "statement": "作者认为批发物价和消费物价大体稳定掩盖了货币扩张；股票、房地产和资本品价格在膨胀。",
+      "source_pages": [
+        197,
+        198,
+        199
+      ],
+      "support": "direct_text",
+      "review_state": "pending_review",
+      "note": ""
+    },
+    {
+      "id": "P5",
+      "type": "author_claim",
+      "statement": "作者认为1928年信贷扩张结束后错误投资暴露；1929年危机后的萧条是必要的调整过程。",
+      "source_pages": [
+        69,
+        190
+      ],
+      "support": "direct_text",
+      "review_state": "pending_review",
+      "note": ""
+    },
+    {
+      "id": "P6",
+      "type": "author_claim",
+      "statement": "作者认为胡佛不是自由放任者；高工资、公共工程、RFC、农产品价格支持、增税和信贷扩张等干预阻止了清算，延长并加深了萧条。",
+      "source_pages": [
+        294,
+        296,
+        308,
+        329,
+        334,
+        337,
+        340
+      ],
+      "support": "direct_text",
+      "review_state": "pending_review",
+      "note": "“阻止清算”为作者解释性概括；价格支持限定为农产品价格支持。"
+    },
+    {
+      "id": "P7",
+      "type": "normative_judgment",
+      "statement": "作者作出规范性判断：大萧条责任应归于政客、官僚和“先进”经济学家，而不是自由市场经济本身。",
+      "source_pages": [
+        340
+      ],
+      "support": "direct_text",
+      "review_state": "pending_review",
+      "note": ""
+    }
+  ],
+  "quotes": [
+    {
+      "id": "Q1",
+      "type": "direct_quote",
+      "quote": "对市场进行货币干预造成了“繁荣—衰退”的周期模式，特别是银行对商业信贷的扩张。",
+      "page": 67,
+      "locator": "p.67",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "核心因果起点"
+    },
+    {
+      "id": "Q2",
+      "type": "direct_quote",
+      "quote": "所以，繁荣需要“衰退”。",
+      "page": 69,
+      "locator": "p.69",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "萧条是必要调整"
+    },
+    {
+      "id": "Q3",
+      "type": "direct_quote",
+      "quote": "事实上，20世纪20年代的一般物价水平大致比较稳定，这使经济学家忽视了通货膨胀可能造成的危险，这样也就无法对大萧条有所警觉。",
+      "page": 197,
+      "locator": "p.197",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "物价稳定掩盖膨胀"
+    },
+    {
+      "id": "Q4",
+      "type": "direct_quote",
+      "quote": "之后，为了调整经济平衡，经济萧条不可避免。",
+      "page": 190,
+      "locator": "p.190",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "信贷停止→危机"
+    },
+    {
+      "id": "Q5",
+      "type": "direct_quote",
+      "quote": "但是毁掉利润，人为地维持工资率，其结果却是前所未有的漫长萧条。",
+      "page": 329,
+      "locator": "p.329",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "高工资政策后果"
+    },
+    {
+      "id": "Q6",
+      "type": "direct_quote",
+      "quote": "当然，胡佛总统也从来没有接受过硬通货和自由放任的政策。",
+      "page": 334,
+      "locator": "p.334",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "反驳胡佛自由放任叙事"
+    },
+    {
+      "id": "Q7",
+      "type": "direct_quote",
+      "quote": "经济学理论证明，只有政府的通货膨胀才能造成繁荣和萧条更替的商业周期，萧条会因为通货膨胀和其他干预性措施而被延长和加剧。",
+      "page": 340,
+      "locator": "p.340",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "全书总结"
+    },
+    {
+      "id": "Q8",
+      "type": "direct_quote",
+      "quote": "大萧条的错误并不在于自由市场经济身上，而应该归咎于政客、官僚和那些“先进”的经济学家。",
+      "page": 340,
+      "locator": "p.340",
+      "exactness": "verbatim_after_linebreak_normalization",
+      "role": "责任归因"
+    }
+  ],
+  "data": [
+    {
+      "id": "D1",
+      "type": "author_cited_data",
+      "indicator": "股票价格",
+      "value": "上涨4倍",
+      "unit": "倍数（原文表述）",
+      "period": "1921—1929",
+      "base": null,
+      "definition": "作者原文“各种股票价格上涨了4倍”；未换算为期末/期初倍数。",
+      "source_pages": [
+        198
+      ],
+      "verification_status": "unverified",
+      "note": "原文未说明具体股票指数/基期。"
+    },
+    {
+      "id": "D2",
+      "type": "author_cited_data",
+      "indicator": "耐用品和钢铁生产",
+      "value": "增加160%",
+      "unit": "%",
+      "period": "1921—1929",
+      "base": null,
+      "definition": "作者原文“耐用品和钢铁生产增加了160%”。",
+      "source_pages": [
+        198
+      ],
+      "verification_status": "unverified",
+      "note": "指标覆盖“耐用品和钢铁”，不是全部工业。"
+    },
+    {
+      "id": "D3",
+      "type": "author_cited_data",
+      "indicator": "非耐用品生产",
+      "value": "增加60%",
+      "unit": "%",
+      "period": "1921—1929",
+      "base": null,
+      "definition": "作者原文“非耐用品生产只增加了60%”。",
+      "source_pages": [
+        198
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D4",
+      "type": "author_cited_data",
+      "indicator": "货币供给总量",
+      "value": "730亿美元",
+      "unit": "亿美元",
+      "period": "1928年末",
+      "base": null,
+      "definition": "作者未在该句说明货币口径。",
+      "source_pages": [
+        189
+      ],
+      "verification_status": "unverified",
+      "note": "需核验 M1/M2/更广义口径。"
+    },
+    {
+      "id": "D5",
+      "type": "author_cited_data",
+      "indicator": "货币供给总量",
+      "value": "732.6亿美元",
+      "unit": "亿美元",
+      "period": "1929年6月29日",
+      "base": null,
+      "definition": "作者未在该句说明货币口径。",
+      "source_pages": [
+        189
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D6",
+      "type": "author_cited_data",
+      "indicator": "工业生产指数",
+      "value": "114→54",
+      "unit": "指数点",
+      "period": "1929年8月—1933年3月",
+      "base": null,
+      "definition": "作者给出指数值，未在该句给出基期。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": "基期待核验。"
+    },
+    {
+      "id": "D7",
+      "type": "author_cited_data",
+      "indicator": "耐用品生产指数",
+      "value": "140→32",
+      "unit": "指数点",
+      "period": "1929年8月—1933年3月",
+      "base": null,
+      "definition": "作者给出指数值。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D8",
+      "type": "author_cited_data",
+      "indicator": "非耐用品生产指数",
+      "value": "94→66",
+      "unit": "指数点",
+      "period": "1929年8月—1933年3月",
+      "base": null,
+      "definition": "作者给出指数值。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D9",
+      "type": "author_cited_data",
+      "indicator": "工厂就业率",
+      "value": "下降42%",
+      "unit": "%",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文“工厂就业率下降42%”。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": "非就业人数绝对量。"
+    },
+    {
+      "id": "D10",
+      "type": "author_cited_data",
+      "indicator": "生铁生产",
+      "value": "下降85%",
+      "unit": "%",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D11",
+      "type": "author_cited_data",
+      "indicator": "建筑合同总值",
+      "value": "下降90%",
+      "unit": "%",
+      "period": "1929年7月—1933",
+      "base": null,
+      "definition": "作者原文“建筑合同总值……下降90%”。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D12",
+      "type": "author_cited_data",
+      "indicator": "获得开工许可的建设总值",
+      "value": "下降94%",
+      "unit": "%",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D13",
+      "type": "author_cited_data",
+      "indicator": "百货公司销售",
+      "value": "下降约50%",
+      "unit": "%",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D14",
+      "type": "author_cited_data",
+      "indicator": "工业股票价格",
+      "value": "下降76%",
+      "unit": "%",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文“股票价格（工业）下跌76%”。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": "限定为工业股票价格。"
+    },
+    {
+      "id": "D15",
+      "type": "author_cited_data",
+      "indicator": "批发价格",
+      "value": "下降30%",
+      "unit": "%",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D16",
+      "type": "author_cited_data",
+      "indicator": "货币供给总量",
+      "value": "下降约1/6",
+      "unit": "比例",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文“货币供给总量下降了六分之一”。",
+      "source_pages": [
+        336
+      ],
+      "verification_status": "unverified",
+      "note": "口径待核验。"
+    },
+    {
+      "id": "D17",
+      "type": "author_cited_data",
+      "indicator": "工资率",
+      "value": "下降23%",
+      "unit": "%",
+      "period": "1929—1933",
+      "base": null,
+      "definition": "作者原文“工资率下跌幅度只有23%”；该书表为每小时平均收入。",
+      "source_pages": [
+        337
+      ],
+      "verification_status": "unverified",
+      "note": "货币工资率/每小时平均收入需区分。"
+    },
+    {
+      "id": "D18",
+      "type": "author_cited_data",
+      "indicator": "个人所得税普通税率",
+      "value": "1.5%—5%→4%—8%",
+      "unit": "%",
+      "period": "1932",
+      "base": null,
+      "definition": "作者原文。",
+      "source_pages": [
+        296
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D19",
+      "type": "author_cited_data",
+      "indicator": "最高附加税上限",
+      "value": "25%→63%",
+      "unit": "%",
+      "period": "1932",
+      "base": null,
+      "definition": "作者原文。",
+      "source_pages": [
+        296
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    },
+    {
+      "id": "D20",
+      "type": "author_cited_data",
+      "indicator": "银行破产数",
+      "value": "1930:1350；1931:2293；1932:1453",
+      "unit": "家",
+      "period": "1930—1932",
+      "base": null,
+      "definition": "作者原文按年列出。",
+      "source_pages": [
+        309
+      ],
+      "verification_status": "unverified",
+      "note": ""
+    }
+  ],
+  "relations": [
+    {
+      "id": "E1",
+      "type": "author_claim",
+      "relation": "causes",
+      "from": "银行信贷扩张",
+      "to": "不当投资",
+      "source_pages": [
+        67,
+        68,
+        69
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E2",
+      "type": "author_claim",
+      "relation": "shapes",
+      "from": "稳定物价理论/政策目标",
+      "to": "联储信贷扩张",
+      "source_pages": [
+        197,
+        206
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E3",
+      "type": "author_claim",
+      "relation": "shapes",
+      "from": "国际金本位/英国压力",
+      "to": "联储信贷扩张",
+      "source_pages": [
+        183,
+        184,
+        187
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E4",
+      "type": "author_claim",
+      "relation": "causes",
+      "from": "信贷扩张",
+      "to": "资本品/股票/房地产膨胀",
+      "source_pages": [
+        198
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E5",
+      "type": "author_claim",
+      "relation": "causes",
+      "from": "信贷扩张停止",
+      "to": "1929年危机",
+      "source_pages": [
+        190
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E6",
+      "type": "author_claim",
+      "relation": "causes",
+      "from": "危机",
+      "to": "必要清算/调整",
+      "source_pages": [
+        69
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E7",
+      "type": "author_claim",
+      "relation": "prolongs",
+      "from": "胡佛高工资政策",
+      "to": "长期失业/萧条",
+      "source_pages": [
+        329,
+        337
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E8",
+      "type": "author_claim",
+      "relation": "prolongs",
+      "from": "胡佛干预组合",
+      "to": "大萧条延长/加深",
+      "source_pages": [
+        294,
+        296,
+        308,
+        329,
+        340
+      ],
+      "validation_status": "unverified"
+    },
+    {
+      "id": "E9",
+      "type": "inference",
+      "relation": "compares",
+      "from": "1921年较快的工资/价格调整",
+      "to": "较快恢复",
+      "source_pages": [
+        337
+      ],
+      "validation_status": "unverified",
+      "note": "作者比较推论，不是控制变量后的实证结论。"
+    },
+    {
+      "id": "E10",
+      "type": "normative_judgment",
+      "relation": "attributes_responsibility",
+      "from": "政客/官僚/“先进”经济学家",
+      "to": "大萧条责任",
+      "source_pages": [
+        340
+      ],
+      "validation_status": "unverified",
+      "note": "规范性归因，不是历史实证因果。"
+    }
+  ],
+  "methodology": [
+    {
+      "id": "M1",
+      "type": "author_claim",
+      "claim_kind": "methodology",
+      "statement": "作者不主张用历史事实“检验”理论；经济学理论不能用历史的或统计的事实加以“检验”。",
+      "source_pages": [
+        55
+      ],
+      "exact_quote": "我并不主张运用历史事实“检验”理论的真实性。相反，我认为，经济学理论不能用历史的或统计上的事实加以“检验”。"
+    },
+    {
+      "id": "M2",
+      "type": "author_claim",
+      "claim_kind": "methodology",
+      "statement": "本书目的是描绘和展现导致1929年萧条的各项原因，不是完整经济史。",
+      "source_pages": [
+        56
+      ],
+      "exact_quote": "其目的在于描绘和展现导致美国1929年萧条的各项原因。"
+    },
+    {
+      "id": "M3",
+      "type": "author_claim",
+      "claim_kind": "methodology",
+      "statement": "1920年代同时存在真实繁荣与信贷扩张造成的不当投资。",
+      "source_pages": [
+        57
+      ],
+      "exact_quote": "一方面，美国确实经历了一场真正的繁荣，这是由于大量储蓄的存在和对生产性能较高的资本进行大量投资；另一方面，我们也遭受了信贷扩张，这导致不良资本的增加，最后不可避免地引发经济危机。"
+    }
+  ],
+  "external_validation_questions": {
+    "material_id": "RES-BOOK-GD-ROTHBARD",
+    "type": "research_question",
+    "groups": [
+      {
+        "id": "A",
+        "question": "1920年代美国货币供给、银行信贷与美联储政策之间的事实关系是什么？",
+        "source_needs": [
+          "美联储年度报告/公开市场操作记录",
+          "货币供给历史序列（M1/M2口径）",
+          "贴现率与承兑汇票操作记录",
+          "1920年代物价与资产价格序列"
+        ],
+        "current_status": "unverified"
+      },
+      {
+        "id": "B",
+        "question": "胡佛政府各项干预政策与大萧条持续时间、严重程度之间是否存在可识别的因果效应？",
+        "source_needs": [
+          "工资与工时行业面板数据",
+          "联邦/州财政支出与税收数据",
+          "RFC贷款与银行救助记录",
+          "反事实/政策时序识别设计"
+        ],
+        "current_status": "unverified"
+      },
+      {
+        "id": "C",
+        "question": "奥地利学派、货币主义及其他经济史解释的主要分歧是什么？",
+        "source_needs": [
+          "Friedman & Schwartz货币史",
+          "Eichengreen金本位研究",
+          "Temin、Romer等大萧条研究",
+          "Rothbard与批评者的直接论战"
+        ],
+        "current_status": "unverified"
+      }
+    ]
+  },
+  "quality": {
+    "verified_fact_count": 0,
+    "unverified_relation_count": 10,
+    "all_relations_historical_validation": "unverified",
+    "all_data_verification_status": "unverified",
+    "review_state": "pending_review"
+  }
+}

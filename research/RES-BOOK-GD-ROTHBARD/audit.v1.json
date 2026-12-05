@@ -1,0 +1,53 @@
+{
+  "material_id": "RES-BOOK-GD-ROTHBARD",
+  "audit_version": 1,
+  "status": "textual_audit_complete",
+  "counts": {
+    "propositions": {
+      "total": 7,
+      "accurate": 3,
+      "basically_accurate": 4,
+      "partial": 0,
+      "inaccurate": 0,
+      "unconfirmed": 0
+    },
+    "quotes": {
+      "total": 8,
+      "accurate": 3,
+      "basically_accurate": 5,
+      "partial": 0,
+      "inaccurate": 0,
+      "unconfirmed": 0
+    },
+    "data": {
+      "total": 20,
+      "text_matches": 14,
+      "needs_definition_or_qualification": 6,
+      "numeric_errors": 0,
+      "unconfirmed": 0
+    },
+    "relations": {
+      "total": 10,
+      "author_direct": 8,
+      "comparison_inference": 1,
+      "normative": 1,
+      "empirically_validated": 0
+    },
+    "methodology": {
+      "total": 3,
+      "accurate": 3
+    }
+  },
+  "must_fix": [
+    "Q2补“所以，”；Q3补完整或改为省略号；Q5补“但是”；Q6补“当然，”；Q7补“经济学理论证明，”。",
+    "P4把“物价稳定”限定为批发/消费物价；P6把“价格支持”限定为农产品价格支持；P7标为规范性判断。",
+    "数据保留原始指标名称、单位、期间与基期；货币供给、指数基期、工资口径标为待核验。",
+    "E9标为比较推论；E10标为规范性归因；全部关系保持 unverified。"
+  ],
+  "resolved_in_revision": true,
+  "audited_files": {
+    "original": "extraction.v1.original.json",
+    "revised": "extraction.v2.revised.json"
+  },
+  "note": "只确认文本归属与定位；不确认历史事实、统计口径或因果效应。"
+}
