@@ -917,11 +917,16 @@ def tasks_page(conn):
     body = ui.page_head("Task Center", "Task Center", "解析、提取、研究、备份等任务的统一运行记录；失败和待人工状态不隐藏。")
     body += "<div class='status-strip'>%s</div>" % "".join("<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (
         sum(1 for r in rows if r[2] == s), s) for s in ("running", "succeeded", "failed", "needs_review"))
-    body += "<table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th></tr></thead><tbody>%s</tbody></table>" % (
-        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td class='meta'>%s</td><td class='meta'>%s</td></tr>" % (
+    body += "<table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th><th>Action</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td class='meta'>%s</td><td class='meta'>%s</td><td>%s</td></tr>" % (
             ui.esc(r[0]), ui.esc(r[1]), ui.status_tag(r[2]), ui.esc(r[3]), ui.esc(r[4]),
-            ui.esc(str(r[6])[:19].replace("T", " ")), ui.esc(r[8] or r[9] or "")) for r in rows)
-        or "<tr><td colspan='6'>No task records.</td></tr>")
+            ui.esc(str(r[6])[:19].replace("T", " ")), ui.esc(r[8] or r[9] or ""),
+            ("<form method='post' action='/tasks/%s/retry' style='display:inline'><button class='small'>Retry parse</button></form>" % ui.esc(r[0])) if r[1] == "parse" and r[2] == "failed" else "") for r in rows)
+        or "<tr><td colspan='7'>No task records.</td></tr>")
+    files = conn.execute("""SELECT f.id,s.title,f.mime FROM source_files f JOIN sources s ON s.id=f.source_id
+                            ORDER BY f.created_at DESC LIMIT 100""").fetchall()
+    body += "<div class='panel'><h2>Create parse task</h2><form method='post' action='/tasks'><label>Source file<select name='source_file_id'>%s</select></label><label>Parser<select name='parser'><option value='pymupdf'>pymupdf</option><option value='pdfplumber'>pdfplumber</option></select></label><button>Start parse (synchronous)</button></form><p class='meta'>No background scheduler is installed; this action runs in the request and writes task_runs.</p></div>" % (
+        "".join("<option value='%s'>%s · %s</option>" % (ui.esc(f[0]), ui.esc(f[1]), ui.esc(f[2])) for f in files) or "<option value=''>No source files</option>")
     return page("Task Center", body, active="/tasks")
 
 
@@ -977,11 +982,13 @@ def search_page(conn, projects, query=""):
     body = ui.page_head("Retrieval", "Search", "全文检索 Chunk 与 Knowledge；这是确定性的 LIKE 检索，不是向量语义检索。")
     body += "<form class='toolbar' method='get' action='/search'><input name='q' value='%s' placeholder='汉字 / 数字 / 术语' style='min-width:360px'><button>Search</button><span class='meta'>跨全部当前文档与知识卡</span></form>" % ui.esc(q)
     if q:
+        from .services.search import search_all
         try:
-            chunks = search_chunks(conn, q, limit=80)
+            data = search_all(conn, q, limit=80)
         except Exception:
-            chunks = []
-        k = search_knowledge(conn, query=q, limit=80)
+            data = {"chunks": [], "knowledge": [], "sources": [], "engine": "error", "fallback": []}
+        chunks = data.get("chunks", [])
+        k = {"records": data.get("knowledge", [])}
         rows = "".join("<tr><td><a href='/p/%s/doc/%s'>%s</a></td><td>%s</td><td>%s</td><td class='serif'>%s</td></tr>" % (
             _project_for_source(projects, c["source_id"]), ui.esc(c["document_id"]),
             ui.esc(c["locator"]), ui.esc(c["obj_type"]), ui.esc(c["document_id"][:8]),
@@ -990,8 +997,13 @@ def search_page(conn, projects, query=""):
             len(chunks), rows or "<tr><td colspan='4'>No chunk hit.</td></tr>")
         krows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             ui.esc(r.get("code")), ui.esc(r.get("kind")), ui.esc(r.get("review_state")), ui.esc(r.get("statement"))) for r in k.get("records", []))
-        body += "<aside class='panel col-5'><h2>Knowledge hits / %d</h2><table><thead><tr><th>Code</th><th>Kind</th><th>Review</th><th>Statement</th></tr></thead><tbody>%s</tbody></table></aside></div>" % (
-            len(k.get("records", [])), krows or "<tr><td colspan='4'>No knowledge hit.</td></tr>")
+        srows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(r.get("title")), ui.esc(r.get("kind")), ui.esc(r.get("year"))) for r in data.get("sources", []))
+        body += "<aside class='panel col-5'><h2>Knowledge hits / %d</h2><table><thead><tr><th>Code</th><th>Kind</th><th>Review</th><th>Statement</th></tr></thead><tbody>%s</tbody></table><h2>Source hits</h2><table><thead><tr><th>Title</th><th>Kind</th><th>Year</th></tr></thead><tbody>%s</tbody></table></aside></div>" % (
+            len(k.get("records", [])), krows or "<tr><td colspan='4'>No knowledge hit.</td></tr>",
+            srows or "<tr><td colspan='3'>No source hit.</td></tr>")
+        body += "<p class='meta'>Engine: %s · fallback: %s</p>" % (
+            ui.esc(data.get("engine")), ui.esc(", ".join(data.get("fallback", [])) or "none"))
     else:
         body += "<div class='empty'>输入检索词。结果只来自已登记、已解析的本地材料。</div>"
     return page("Search", body, active="/search")
@@ -1066,6 +1078,71 @@ def project_research(conn, p):
             ("Conflicts", "/p/%s/conflicts" % p["project_id"]), ("Reports", "/p/%s/report" % p["project_id"]),
             ("Tasks", "/p/%s/tasks" % p["project_id"]), ("AI Gateway", "/p/%s/ai" % p["project_id"])))
     return page("Research", body, project=p, project_active="overview")
+
+
+
+# ---------------------------------------------------------------------------
+# FULL PRODUCT UI: global modules
+# ---------------------------------------------------------------------------
+RESEARCH_ROOT = os.environ.get("UNSHELTERED_RESEARCH_DIR", "data/research")
+INBOX_ROOT = os.environ.get("UNSHELTERED_INBOX_DIR", "inbox")
+
+
+def findings_db_page(conn, projects):
+    from .services.findings import FindingError, list_findings, create_finding
+    findings = list_findings(conn, limit=200)
+    evs = []
+    for p in projects:
+        try:
+            evs.extend(_evidence_rows(conn, p))
+        except Exception:
+            pass
+    ev_opts = "".join("<option value='%s'>%s · %s</option>" % (
+        ui.esc(e["evidence_id"]), ui.esc(e["code"]), ui.esc(e["quote"][:50])) for e in evs[:200])
+    rows = "".join("<tr><td><a href='/findings/%s'>%s</a><div class='meta'>%s</div></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(f["id"]), ui.esc(f["id"][:8]), ui.esc(f["research_id"]),
+        ui.esc(f["finding_type"]), ui.esc(f["status"]), ui.esc(f["supports_count"]),
+        ui.esc(f["reviewer"] or "—"), ui.esc(f["statement"][:160])) for f in findings)
+    body = ui.page_head("Findings", "Findings", "独立的研究发现对象；确认需要 reviewer、human_note 和至少一条 supporting Evidence。")
+    body += "<div class='grid'><section class='panel col-8'><h2>Research findings</h2><table><thead><tr><th>ID</th><th>Type</th><th>Status</th><th>Supports</th><th>Reviewer</th><th>Statement</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        rows or "<tr><td colspan='6'>No findings yet.</td></tr>")
+    body += "<aside class='panel col-4'><h2>New finding</h2><form method='post' action='/findings'>" \
+            "<label>Research ID<input name='research_id' placeholder='RES-...' required></label>" \
+            "<label>Project<select name='project_id'><option value=''>—</option>%s</select></label>" \
+            "<label>Type<select name='finding_type'><option>evidence_lead</option><option>verified_fact</option><option>inference</option><option>unknown</option><option>research_hypothesis</option></select></label>" \
+            "<label>Statement<textarea name='statement' rows='4' required></textarea></label>" \
+            "<label>Supporting Evidence<select name='evidence_id'><option value=''>— none —</option>%s</select></label>" \
+            "<button>Create pending finding</button></form><p class='meta'>Created findings are pending_review. AI or UI cannot auto-confirm.</p></aside></div>" % (
+                "".join("<option value='%s'>%s</option>" % (ui.esc(p["project_id"]), ui.esc(p["name"])) for p in projects),
+                ev_opts)
+    return page("Findings", body, active="/findings")
+
+
+def finding_detail_page(conn, finding_id):
+    from .services.findings import FindingError, finding_detail
+    try:
+        f = finding_detail(conn, finding_id)
+    except FindingError as exc:
+        return page("Finding", "<h1>Finding not found</h1><div class='notice'>%s</div>" % ui.esc(exc), active="/findings"), 404
+    evrows = "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(e["evidence_id"]), ui.esc(e["relation"]), ui.esc(e["source_title"]),
+        ui.esc(e["locator"]), ui.esc(e["quote"][:180])) for e in f["evidences"])
+    revisions = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
+        ui.esc(r["status"]), ui.esc(r["reviewer"] or "—"), ui.esc(r["human_note"] or ""),
+        ui.esc(str(r["created_at"]) or "")) for r in f["revisions"])
+    body = ui.page_head("Finding", f["statement"][:100], "证据、来源、修订和审核状态。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>type</div></div><div class='item'><div class='n'>%s</div><div class='l'>status</div></div><div class='item'><div class='n'>%s</div><div class='l'>evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>reviewer</div></div></div>" % (
+        ui.esc(f["finding_type"]), ui.status_tag(f["status"]), len(f["evidences"]), ui.esc(f["reviewer"] or "—"))
+    body += "<div class='grid'><section class='panel col-8'><h2>Statement</h2><p class='serif'>%s</p><h2>Evidence</h2><table><thead><tr><th>Evidence</th><th>Relation</th><th>Source</th><th>Locator</th><th>Quote</th></tr></thead><tbody>%s</tbody></table><h2>Revisions</h2><table><thead><tr><th>Status</th><th>Reviewer</th><th>Note</th><th>When</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        ui.esc(f["statement"]), evrows or "<tr><td colspan='5'>No evidence linked.</td></tr>",
+        revisions or "<tr><td colspan='4'>No revisions.</td></tr>")
+    body += "<aside class='panel col-4'><h2>Actions</h2>"
+    if f["status"] in ("pending_review", "needs_evidence"):
+        body += "<form method='post' action='/findings/%s/confirm'><label>Reviewer<input name='reviewer' required></label><label>Human note<textarea name='human_note' rows='3'></textarea></label><button>Confirm finding</button></form>" % ui.esc(f["id"])
+        body += "<form method='post' action='/findings/%s/reject'><label>Reviewer<input name='reviewer' required></label><label>Reason<input name='reason' required></label><button class='ghost'>Reject</button></form>" % ui.esc(f["id"])
+    body += "<form method='post' action='/findings/%s/evidence'><label>Evidence ID<input name='evidence_id' required></label><label>Relation<select name='relation'><option>supports</option><option>refutes</option><option>context</option></select></label><button class='small'>Add evidence</button></form>" % ui.esc(f["id"])
+    body += "</aside></div>"
+    return page("Finding", body, active="/findings")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1168,7 +1245,7 @@ class Handler(BaseHTTPRequestHandler):
             "evidence": lambda c, ps: global_evidence(c, ps),
             "knowledge": lambda c, ps: global_knowledge(c, ps),
             "research": lambda c, ps: research_page(c, ps),
-            "findings": lambda c, ps: findings_page(c, ps),
+            "findings": lambda c, ps: findings_db_page(c, ps),
             "conflicts": lambda c, ps: conflicts_page(c, ps),
             "reports": lambda c, ps: reports_page_global(c, ps),
             "tasks": lambda c, ps: tasks_page(c),
@@ -1181,6 +1258,12 @@ class Handler(BaseHTTPRequestHandler):
             conn = conn_ctx()
             try:
                 return self._send(global_pages[parts[0]](conn, proj.list_projects(PROJECTS_ROOT)))
+            finally:
+                conn.close()
+        if len(parts) == 2 and parts[0] == "findings":
+            conn = conn_ctx()
+            try:
+                return self._send(finding_detail_page(conn, parts[1]))
             finally:
                 conn.close()
         if len(parts) >= 2 and parts[0] == "p":
@@ -1255,6 +1338,61 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error("非法 Origin。拒绝跨站请求。", 403)
             if not self._csrf_ok(form):
                 return self._error("CSRF 校验失败。请刷新页面后重试。", 403)
+            if parts == ["findings"]:
+                from .services.findings import create_finding
+                conn = conn_ctx()
+                try:
+                    f = create_finding(
+                        conn, research_id=fget(form, "research_id", ""),
+                        statement=fget(form, "statement", ""),
+                        finding_type=fget(form, "finding_type", "evidence_lead"),
+                        project_id=fget(form, "project_id", "") or None,
+                        evidence_ids=[fget(form, "evidence_id", "")] if fget(form, "evidence_id", "") else [],
+                        actor="web")
+                    return self._redirect("/findings/" + f["id"])
+                finally:
+                    conn.close()
+            if len(parts) == 3 and parts[0] == "findings" and parts[2] in ("confirm", "reject", "evidence"):
+                from .services.findings import add_evidence, confirm_finding, set_status
+                conn = conn_ctx()
+                try:
+                    fid = parts[1]
+                    if parts[2] == "confirm":
+                        f = confirm_finding(conn, fid, reviewer=fget(form, "reviewer", ""),
+                                            human_note=fget(form, "human_note", ""), actor="web")
+                    elif parts[2] == "reject":
+                        f = set_status(conn, fid, "rejected", reviewer=fget(form, "reviewer", ""),
+                                       reason=fget(form, "reason", ""), actor="web")
+                    else:
+                        f = add_evidence(conn, fid, fget(form, "evidence_id", ""),
+                                         relation=fget(form, "relation", "supports"), actor="web")
+                    return self._redirect("/findings/" + f["id"])
+                finally:
+                    conn.close()
+            if parts == ["tasks"]:
+                from .services.parse import parse_document
+                conn = conn_ctx()
+                try:
+                    parse_document(conn, fget(form, "source_file_id", ""),
+                                   parser=fget(form, "parser", "pymupdf"), actor="web-task")
+                    return self._redirect("/tasks")
+                finally:
+                    conn.close()
+            if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "retry":
+                from .services.parse import parse_document
+                conn = conn_ctx()
+                try:
+                    row = conn.execute("SELECT input FROM task_runs WHERE id=%s", (parts[1],)).fetchone()
+                    if not row:
+                        raise ValueError("task 不存在")
+                    sfid = (row[0] or {}).get("source_file_id")
+                    if not sfid:
+                        raise ValueError("该任务没有可重试的 source_file_id")
+                    parse_document(conn, sfid, parser=(row[0] or {}).get("parser") or "pymupdf",
+                                   actor="web-task", new_run=True)
+                    return self._redirect("/tasks")
+                finally:
+                    conn.close()
             if parts == ["inbox"]:
                 pid = fget(form, "project_id", "")
                 p = proj.get_project(pid, PROJECTS_ROOT)

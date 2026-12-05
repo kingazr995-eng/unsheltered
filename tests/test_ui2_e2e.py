@@ -329,6 +329,17 @@ def test_full_product_global_navigation(e2e):
     for suffix in ("knowledge", "tasks", "ai", "findings", "research", "documents", "conflicts"):
         r = c.get("/p/%s/%s" % (pid, suffix))
         assert r["status"] == 200, (suffix, r["status"], r["body"][:200])
+    assert c.get("/search?q=UNSHELTERED")["status"] == 200
+    # Findings is a real business object; creation is pending, never auto-confirmed.
+    created = c.post_form("/findings", {"research_id": "RES-UI-FIND",
+                                       "project_id": pid,
+                                       "finding_type": "evidence_lead",
+                                       "statement": "UI 创建的待审 finding"})
+    assert created["status"] == 303, created["body"][:300]
+    fpath = created["location"]
+    detail = c.get(fpath)
+    assert detail["status"] == 200
+    assert b"pending_review" in detail["body"]
 
 
 def test_reader_serves_original_pdf(e2e, tmp_path):
