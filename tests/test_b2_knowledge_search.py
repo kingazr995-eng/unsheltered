@@ -16,7 +16,7 @@ def _seed(conn):
     did = conn.execute("""INSERT INTO documents
         (source_id,source_file_id,file_sha256,version,is_current,kind,parser,
          page_count,status,language)
-        VALUES (%s,%s,%s,1,true,'manual','manual',1,'pending','en') RETURNING id""",
+        VALUES (%s,%s,%s,1,true,'manual','manual',9,'pending','en') RETURNING id""",
         (sid, sfid, "c" * 64)).fetchone()[0]
 
     bodies = {
@@ -255,9 +255,14 @@ def test_document_source_mismatch_reported(conn):
     data = _seed(conn)
     other = _other_source_chunk(conn)
     code = "EDGE-SRCMISMATCH"
-    _insert_unit(conn, code, "fact", "source mismatch unit", data["sid"],
-                 "p.1", other["body"],
-                 [(other["chunk_id"], "supports", other["body"], "p.1")])
+    # 模拟迁移前遗留的跨来源数据：临时关闭本测试事务内的归属守卫，仅用于读侧诊断。
+    conn.execute("ALTER TABLE knowledge_evidence DISABLE TRIGGER evidence_ownership_guard")
+    try:
+        _insert_unit(conn, code, "fact", "source mismatch unit", data["sid"],
+                     "p.1", other["body"],
+                     [(other["chunk_id"], "supports", other["body"], "p.1")])
+    finally:
+        conn.execute("ALTER TABLE knowledge_evidence ENABLE TRIGGER evidence_ownership_guard")
     r = ks.get_knowledge(conn, code)
     assert r["status"] == "evidence_unavailable"
     assert any(p.startswith("document_source_mismatch:") for p in r["problems"])

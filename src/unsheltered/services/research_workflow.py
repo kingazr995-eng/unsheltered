@@ -329,6 +329,8 @@ def add_finding(conn, *, out_root: str = "data/research", research_id: str,
     if missing:
         raise ResearchWorkflowError("Evidence 不存在或不属于当前 pack：%s" % ",".join(missing))
     if finding_type == "verified_fact":
+        if not supporting_evidence_ids:
+            raise ResearchWorkflowError("verified_fact 必须至少有一条 supporting evidence")
         if not reviewer or not reviewer.strip():
             raise ResearchWorkflowError("verified_fact 必须有 reviewer")
         status = "confirmed"

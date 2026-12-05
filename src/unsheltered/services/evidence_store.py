@@ -69,7 +69,7 @@ def _candidate(conn, key: str):
 def _chunk_info(conn, chunk_id: str):
     row = conn.execute(
         """SELECT c.id,c.body,c.locator,c.page_start,c.page_end,c.char_start,c.char_end,c.ranges,
-                  d.source_id
+                  d.source_id,d.id,d.page_count
            FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.id=%s""",
         (chunk_id,)).fetchone()
     if not row:
@@ -86,7 +86,9 @@ def _quote_span(chunk, quote: str):
     """
     body = chunk[1] or ""
     ranges = chunk[7] or []
-    if quote not in body:
+    if not quote or quote not in body:
+        return None
+    if body.count(quote) != 1:
         return None
     if chunk[3] != (chunk[4] if chunk[4] is not None else chunk[3]):
         return None
@@ -115,25 +117,37 @@ def _quote_span(chunk, quote: str):
 
 def _insert_span(conn, evidence_id: str, chunk, quote: str,
                  precision: str = "chunk") -> str:
-    if quote not in (chunk[1] or ""):
-        raise EvidenceStoreError("quote 不在 chunk.body 中")
+    body = chunk[1] or ""
+    if not isinstance(quote, str) or not quote.strip() or quote not in body:
+        raise EvidenceStoreError("quote 不是 chunk.body 的连续子串，拒绝写 Span")
     page_start = chunk[3]
     page_end = chunk[4] if chunk[4] is not None else page_start
-    char_start, char_end = chunk[5], chunk[6]
-    span = _quote_span(chunk, quote) if page_start == page_end else None
-    if span:
+    page_count = chunk[10] if len(chunk) > 10 else None
+    if page_start is None or page_end is None or page_start < 1 or page_end < page_start:
+        raise EvidenceStoreError("chunk 页码非法，拒绝写 Span")
+    if page_count is not None and page_end > page_count:
+        raise EvidenceStoreError("chunk 页码超出 Document.page_count，拒绝写 Span")
+    span = (_quote_span(chunk, quote)
+            if page_start == page_end and page_count is not None else None)
+    if span is not None:
         char_start, char_end, mapped = span
         precision = "page_char"
+        validation_status = "verified"
     else:
+        # 跨页、重复文本、ranges 不完整或无法精确 round-trip：只能写 unverified。
+        char_start = char_end = None
         mapped = chunk[7] or []
+        precision = "chunk"
+        validation_status = "unverified"
     return str(conn.execute(
         """INSERT INTO evidence_spans
            (evidence_id,page_start,page_end,char_start,char_end,ranges,
             precision,quote_sha256,validation_status)
-           VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s,'verified')
+           VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s)
            RETURNING id""",
         (evidence_id, page_start, page_end, char_start, char_end,
-         json.dumps(mapped, ensure_ascii=False), precision, _sha(quote))).fetchone()[0])
+         json.dumps(mapped, ensure_ascii=False), precision, _sha(quote),
+         validation_status)).fetchone()[0])
 
 
 def promote_candidate(conn, candidate_key: str, *, unit_code: str,
@@ -146,43 +160,50 @@ def promote_candidate(conn, candidate_key: str, *, unit_code: str,
         raise EvidenceStoreError("reason 不能为空")
     if not unit_code.strip():
         raise EvidenceStoreError("unit_code 不能为空")
-    cand = _candidate(conn, candidate_key)
-    existing = conn.execute(
-        "SELECT evidence_id FROM evidence_attributes WHERE candidate_id=%s", (cand[0],)).fetchone()
-    if existing:
-        return {"status": "already_promoted", "evidence_id": str(existing[0])}
-    chunk = _chunk_info(conn, str(cand[4]))
-    if cand[6] not in (chunk[1] or ""):
-        raise EvidenceStoreError("候选 quote 不在 chunk.body 中，拒绝 promotion")
-    kind = {"direct": "fact", "derived": "fact",
-            "model_interpretation": "opinion", "uncertain": "concept"}[cand[8]]
-    stance = "supports" if cand[8] == "direct" else "context"
-    unit_id = conn.execute(
-        """INSERT INTO knowledge_units
-           (code,kind,statement,source_id,locator,quote,source_quality,freshness,
-            evidence_status,provenance,review_state)
-           VALUES (%s,%s,%s,%s,%s,%s,'commentary','period','unverified','ai','ai_extracted')
-           RETURNING id""",
-        (unit_code, kind, cand[7], cand[5], chunk[2], cand[6])).fetchone()[0]
-    evidence_id = conn.execute(
-        """INSERT INTO knowledge_evidence
-           (knowledge_unit_id,chunk_id,stance,locator,quote,extraction_run_id)
-           VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (unit_id, cand[4], stance, chunk[2], cand[6], cand[2])).fetchone()[0]
-    conn.execute(
-        """INSERT INTO evidence_attributes
-           (evidence_id,candidate_id,evidence_type,temporal,subjects,uncertainty)
-           VALUES (%s,%s,%s,%s::jsonb,%s,%s)""",
-        (evidence_id, cand[0], cand[8],
-         json.dumps(cand[9] or {}, ensure_ascii=False), cand[10] or [], cand[11]))
-    span_id = _insert_span(conn, str(evidence_id), chunk, cand[6])
-    review_id = conn.execute(
-        """INSERT INTO evidence_reviews (evidence_id,decision,reviewer,reason)
-           VALUES (%s,'accepted',%s,%s) RETURNING id""",
-        (evidence_id, reviewer, reason)).fetchone()[0]
-    return {"status": "promoted", "unit_id": str(unit_id),
-            "evidence_id": str(evidence_id), "span_id": span_id,
-            "review_id": str(review_id)}
+    # 整个 promotion 是一个业务事务：unit/evidence/attributes/span/review 全有或全无。
+    with conn.transaction():
+        cand = _candidate(conn, candidate_key)
+        existing = conn.execute(
+            "SELECT evidence_id FROM evidence_attributes WHERE candidate_id=%s",
+            (cand[0],)).fetchone()
+        if existing:
+            return {"status": "already_promoted", "evidence_id": str(existing[0])}
+        chunk = _chunk_info(conn, str(cand[4]))
+        if str(cand[3]) != str(chunk[9]):
+            raise EvidenceStoreError("候选 document_id 与 chunk 所属 Document 不一致")
+        if str(cand[5]) != str(chunk[8]):
+            raise EvidenceStoreError("候选 source_id 与 chunk 所属 Source 不一致")
+        if cand[6] not in (chunk[1] or ""):
+            raise EvidenceStoreError("候选 quote 不在 chunk.body 中，拒绝 promotion")
+        kind = {"direct": "fact", "derived": "fact",
+                "model_interpretation": "opinion", "uncertain": "concept"}[cand[8]]
+        stance = "supports" if cand[8] == "direct" else "context"
+        unit_id = conn.execute(
+            """INSERT INTO knowledge_units
+               (code,kind,statement,source_id,locator,quote,source_quality,freshness,
+                evidence_status,provenance,review_state)
+               VALUES (%s,%s,%s,%s,%s,%s,'commentary','period','unverified','ai','ai_extracted')
+               RETURNING id""",
+            (unit_code, kind, cand[7], cand[5], chunk[2], cand[6])).fetchone()[0]
+        evidence_id = conn.execute(
+            """INSERT INTO knowledge_evidence
+               (knowledge_unit_id,chunk_id,stance,locator,quote,extraction_run_id)
+               VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (unit_id, cand[4], stance, chunk[2], cand[6], cand[2])).fetchone()[0]
+        conn.execute(
+            """INSERT INTO evidence_attributes
+               (evidence_id,candidate_id,evidence_type,temporal,subjects,uncertainty)
+               VALUES (%s,%s,%s,%s::jsonb,%s,%s)""",
+            (evidence_id, cand[0], cand[8],
+             json.dumps(cand[9] or {}, ensure_ascii=False), cand[10] or [], cand[11]))
+        span_id = _insert_span(conn, str(evidence_id), chunk, cand[6])
+        review_id = conn.execute(
+            """INSERT INTO evidence_reviews (evidence_id,decision,reviewer,reason)
+               VALUES (%s,'accepted',%s,%s) RETURNING id""",
+            (evidence_id, reviewer, reason)).fetchone()[0]
+        return {"status": "promoted", "unit_id": str(unit_id),
+                "evidence_id": str(evidence_id), "span_id": span_id,
+                "review_id": str(review_id)}
 
 
 def record_review(conn, evidence_id: str, decision: str, reviewer: str,
@@ -219,35 +240,36 @@ def revise_evidence(conn, evidence_id: str, *, quote: str, reviewer: str,
     """在原文 chunk 上创建新的 Evidence 行，旧行不修改。"""
     if not reviewer.strip() or not reason.strip():
         raise EvidenceStoreError("reviewer 和 reason 不能为空")
-    old = conn.execute(
-        """SELECT knowledge_unit_id,chunk_id,stance,locator,extraction_run_id
-           FROM knowledge_evidence WHERE id=%s""", (evidence_id,)).fetchone()
-    if not old:
-        raise EvidenceStoreError("Evidence 不存在：%s" % evidence_id)
-    chunk = _chunk_info(conn, str(old[1]))
-    if quote not in (chunk[1] or ""):
-        raise EvidenceStoreError("修订 quote 不在 chunk.body 中，拒绝插入")
-    new_id = conn.execute(
-        """INSERT INTO knowledge_evidence
-           (knowledge_unit_id,chunk_id,stance,locator,quote,extraction_run_id,
-            supersedes_evidence_id)
-           VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (old[0], old[1], old[2], old[3], quote, old[4], evidence_id)).fetchone()[0]
-    old_attr = conn.execute(
-        """SELECT evidence_type,temporal,subjects,uncertainty
-           FROM evidence_attributes WHERE evidence_id=%s""", (evidence_id,)).fetchone()
-    if old_attr:
-        conn.execute(
-            """INSERT INTO evidence_attributes
-               (evidence_id,candidate_id,evidence_type,temporal,subjects,uncertainty)
-               VALUES (%s,NULL,%s,%s::jsonb,%s,%s)""",
-            (new_id, old_attr[0], json.dumps(old_attr[1], ensure_ascii=False),
-             old_attr[2], old_attr[3]))
-    _insert_span(conn, str(new_id), chunk, quote)
-    record_review(conn, evidence_id, "needs_revision", reviewer, reason,
-                  replacement_evidence_id=str(new_id))
-    return {"status": "revised", "evidence_id": str(new_id),
-            "supersedes": evidence_id}
+    with conn.transaction():
+        old = conn.execute(
+            """SELECT knowledge_unit_id,chunk_id,stance,locator,extraction_run_id
+               FROM knowledge_evidence WHERE id=%s FOR UPDATE""", (evidence_id,)).fetchone()
+        if not old:
+            raise EvidenceStoreError("Evidence 不存在：%s" % evidence_id)
+        chunk = _chunk_info(conn, str(old[1]))
+        if not isinstance(quote, str) or not quote.strip() or quote not in (chunk[1] or ""):
+            raise EvidenceStoreError("修订 quote 不在 chunk.body 中，拒绝插入")
+        new_id = conn.execute(
+            """INSERT INTO knowledge_evidence
+               (knowledge_unit_id,chunk_id,stance,locator,quote,extraction_run_id,
+                supersedes_evidence_id)
+               VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (old[0], old[1], old[2], old[3], quote, old[4], evidence_id)).fetchone()[0]
+        old_attr = conn.execute(
+            """SELECT evidence_type,temporal,subjects,uncertainty
+               FROM evidence_attributes WHERE evidence_id=%s""", (evidence_id,)).fetchone()
+        if old_attr:
+            conn.execute(
+                """INSERT INTO evidence_attributes
+                   (evidence_id,candidate_id,evidence_type,temporal,subjects,uncertainty)
+                   VALUES (%s,NULL,%s,%s::jsonb,%s,%s)""",
+                (new_id, old_attr[0], json.dumps(old_attr[1], ensure_ascii=False),
+                 old_attr[2], old_attr[3]))
+        _insert_span(conn, str(new_id), chunk, quote)
+        record_review(conn, evidence_id, "needs_revision", reviewer, reason,
+                      replacement_evidence_id=str(new_id))
+        return {"status": "revised", "evidence_id": str(new_id),
+                "supersedes": evidence_id}
 
 
 

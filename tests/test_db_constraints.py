@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 
@@ -52,10 +54,43 @@ def make_unit(conn, source_id, state="approved", kind="theory", locator="p.10", 
         cols["reviewed_by"] = "zhuoma"
         cols["reviewed_at"] = "2026-12-03T10:00:00+08:00"
     cols.update(extra)
+    initial = "ai_extracted" if state in ("reviewed", "approved") else state
+    cols["review_state"] = initial
     keys = list(cols)
     sql = "INSERT INTO knowledge_units (%s) VALUES (%s) RETURNING id" % (
         ", ".join(keys), ", ".join(["%s"] * len(keys)))
-    return conn.execute(sql, [cols[k] for k in keys]).fetchone()[0]
+    uid = conn.execute(sql, [cols[k] for k in keys]).fetchone()[0]
+    if state in ("reviewed", "approved"):
+        tag = uuid.uuid4().hex
+        sfid = conn.execute(
+            """INSERT INTO source_files (source_id,sha256,size_bytes,mime,storage_path)
+               VALUES (%s,%s,4,'text/plain','/tmp/test.txt') RETURNING id""",
+            (source_id, tag * 2)).fetchone()[0]
+        did = conn.execute(
+            """INSERT INTO documents (source_id,source_file_id,file_sha256,version,
+                                      is_current,kind,parser,page_count,status,language)
+               VALUES (%s,%s,%s,1,true,'manual','manual',1,'pending','en') RETURNING id""",
+            (source_id, sfid, tag * 2)).fetchone()[0]
+        cid = conn.execute(
+            """INSERT INTO chunks (document_id,ordinal,kind,body,char_start,char_end,
+                                   page_start,page_end,locator)
+               VALUES (%s,0,'paragraph','一条测试用的知识断言',0,12,1,1,'p.10') RETURNING id""",
+            (did,)).fetchone()[0]
+        conn.execute(
+            """INSERT INTO knowledge_evidence (knowledge_unit_id,chunk_id,stance,locator,quote)
+               VALUES (%s,%s,'supports','p.10','一条测试用的知识断言')""",
+            (uid, cid))
+        if state == "approved":
+            conn.execute(
+                """UPDATE knowledge_units SET review_state='reviewed',
+                       reviewed_by='zhuoma',
+                       reviewed_at='2026-12-03T10:00:00+08:00' WHERE id=%s""",
+                (uid,))
+        conn.execute(
+            """UPDATE knowledge_units SET review_state=%s, reviewed_by='zhuoma',
+                   reviewed_at='2026-12-03T10:00:00+08:00' WHERE id=%s""",
+            (state, uid))
+    return uid
 
 
 # ---------------------------------------------------------------- 来源与知识卡
@@ -94,7 +129,7 @@ def test_approved_without_reviewer_is_rejected(conn):
     fails(conn, "INSERT INTO knowledge_units (kind, statement, source_id, locator, "
                 "source_quality, freshness, evidence_status, provenance, review_state) "
                 "VALUES ('theory','缺审核人','%s','p.5','academic_book','long_term',"
-                "'single_source','human','approved')" % sid, (), "review_needs_reviewer")
+                "'single_source','human','approved')" % sid, (), "人工签名")
 
 
 def test_unknown_discipline_code_is_rejected(conn):

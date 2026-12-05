@@ -23,3 +23,4 @@
 025_knowledge_review_guard_needs_evidence.sql
 
 026_evidence_management.sql
+027_evidence_integrity.sql

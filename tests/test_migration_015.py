@@ -89,6 +89,15 @@ def make_unit(conn, source_id, provenance="ai", review_state="ai_extracted", **e
         ", ".join(keys), ", ".join(["%s"] * len(keys))), [cols[k] for k in keys]).fetchone()[0]
 
 
+def add_evidence(conn, unit_id, source_id):
+    did = make_document(conn, source_id)
+    cid = make_chunk(conn, did)
+    ok(conn, """INSERT INTO knowledge_evidence
+        (knowledge_unit_id, chunk_id, stance, locator, quote)
+        VALUES (%s,%s,'supports','p.10','正文内容')""", (unit_id, cid))
+    return cid
+
+
 # ---------------------------------------------------------------- 结构
 
 def test_five_tables_and_view_exist(conn):
@@ -286,6 +295,7 @@ def test_human_can_approve_ai_candidate(conn):
     """这是本次修正的核心：旧触发器会拦住这一步。"""
     sid = make_source(conn)
     uid = make_unit(conn, sid)
+    add_evidence(conn, uid, sid)
     ok(conn, """UPDATE knowledge_units SET review_state='reviewed',
                 reviewed_by='human-reviewer', reviewed_at=now() WHERE id=%s""", (uid,))
     ok(conn, """UPDATE knowledge_units SET review_state='approved',
@@ -320,6 +330,7 @@ def test_entering_reviewed_without_signature_is_rejected(conn):
 def test_signature_cannot_be_cleared(conn):
     sid = make_source(conn)
     uid = make_unit(conn, sid)
+    add_evidence(conn, uid, sid)
     ok(conn, """UPDATE knowledge_units SET review_state='reviewed',
                 reviewed_by='h', reviewed_at=now() WHERE id=%s""", (uid,))
     fails(conn, """UPDATE knowledge_units SET reviewed_by=NULL, reviewed_at=NULL WHERE id=%s""",
@@ -329,6 +340,7 @@ def test_signature_cannot_be_cleared(conn):
 def test_approved_signature_cannot_be_rewritten_in_place(conn):
     sid = make_source(conn)
     uid = make_unit(conn, sid)
+    add_evidence(conn, uid, sid)
     ok(conn, """UPDATE knowledge_units SET review_state='reviewed',
                 reviewed_by='h1', reviewed_at=now() WHERE id=%s""", (uid,))
     ok(conn, """UPDATE knowledge_units SET review_state='approved',
@@ -340,6 +352,7 @@ def test_approved_signature_cannot_be_rewritten_in_place(conn):
 def test_re_review_requires_back_to_reviewed(conn):
     sid = make_source(conn)
     uid = make_unit(conn, sid)
+    add_evidence(conn, uid, sid)
     ok(conn, """UPDATE knowledge_units SET review_state='reviewed',
                 reviewed_by='h1', reviewed_at=now() WHERE id=%s""", (uid,))
     ok(conn, """UPDATE knowledge_units SET review_state='approved',
@@ -363,6 +376,7 @@ def test_rejected_and_returned_transitions(conn):
 def test_review_change_is_audited(conn):
     sid = make_source(conn)
     uid = make_unit(conn, sid)
+    add_evidence(conn, uid, sid)
     before = conn.execute("SELECT count(*) FROM audit_log").fetchone()[0]
     ok(conn, """UPDATE knowledge_units SET review_state='reviewed',
                 reviewed_by='h', reviewed_at=now() WHERE id=%s""", (uid,))

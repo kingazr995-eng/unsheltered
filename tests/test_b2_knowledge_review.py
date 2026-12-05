@@ -222,14 +222,12 @@ def _current_evidence_ids(conn, code):
 
 def test_empty_history_snapshot_is_none_or_added(conn):
     _seed(conn)
-    # 历史存在但快照为空；当前仍为空 → none
+    # 历史存在但快照为空；当前仍为空 → 零证据不得进入 reviewed
     kr.decide_review(conn, "EDGE-NOEV", "need_evidence", "alice", "先补证")
-    r = kr.decide_review(conn, "EDGE-NOEV", "confirm", "alice", "解释无新增证据")
-    assert r["evidence_change_kind"] == "none"
-    assert r["previous_evidence_ids"] == [] and r["evidence_ids"] == []
+    with pytest.raises(kr.ReviewError):
+        kr.decide_review(conn, "EDGE-NOEV", "confirm", "alice", "解释无新增证据")
 
     # 历史存在且快照为空；当前新增 evidence → added
-    kr.decide_review(conn, "EDGE-NOEV", "need_evidence", "alice", "再次补证")
     unit_id = conn.execute("select id from knowledge_units where code=%s",
                            ("EDGE-NOEV",)).fetchone()[0]
     row = conn.execute("select id,body,locator from chunks order by id limit 1").fetchone()

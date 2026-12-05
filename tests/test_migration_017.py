@@ -77,8 +77,9 @@ def seed_chain(conn):
     ok(conn, """INSERT INTO extraction_run_calls (extraction_run_id, model_call_request_id,
                 call_order, status) VALUES (%s, %s, 1, 'succeeded')""", (rid, call))
     uid = make_unit(conn, sid)
-    ok(conn, """INSERT INTO knowledge_evidence (knowledge_unit_id, chunk_id, stance, locator)
-                VALUES (%s, %s, 'supports', 'p.1')""", (uid, cid))
+    ok(conn, """INSERT INTO knowledge_evidence
+                (knowledge_unit_id, chunk_id, stance, locator, quote)
+                VALUES (%s, %s, 'supports', 'p.1', '正文内容')""", (uid, cid))
     return sid, did, cid, rid, uid
 
 
@@ -120,8 +121,7 @@ def test_human_and_imported_may_be_born_as_draft(conn):
 
 def test_ai_candidate_still_can_be_human_reviewed(conn):
     """堵死绕过路径后，正常的 ai_extracted → reviewed → approved 仍必须可用。"""
-    sid = make_source(conn)
-    uid = make_unit(conn, sid)
+    sid, did, cid, rid, uid = seed_chain(conn)
     ok(conn, """UPDATE knowledge_units SET review_state='reviewed',
                 reviewed_by='h', reviewed_at=now() WHERE id=%s""", (uid,))
     ok(conn, """UPDATE knowledge_units SET review_state='approved',

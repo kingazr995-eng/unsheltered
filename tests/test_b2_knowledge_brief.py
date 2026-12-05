@@ -14,7 +14,7 @@ def _seed(conn):
     did = conn.execute("""INSERT INTO documents
         (source_id,source_file_id,file_sha256,version,is_current,kind,parser,
          page_count,status,language)
-        VALUES (%s,%s,%s,1,true,'manual','manual',1,'pending','en') RETURNING id""",
+        VALUES (%s,%s,%s,1,true,'manual','manual',8,'pending','en') RETURNING id""",
         (sid, sfid, "e" * 64)).fetchone()[0]
     bodies = {
         "c1": "When analyzing the temporal dimension, we find that over time the percentage of videos watched till the end is stable.",

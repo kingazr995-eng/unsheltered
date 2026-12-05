@@ -130,6 +130,25 @@ def decide_review(conn, code: str, decision: str, reviewer: str,
             raise ReviewError("非法状态转换：%s → %s（decision=%s）"
                               % (before, "?" if target is None else target, decision))
 
+        if target in ("reviewed", "approved"):
+            meta = conn.execute(
+                "SELECT kind, evidence_status FROM knowledge_units WHERE id=%s",
+                (unit_id,)).fetchone()
+            support = conn.execute(
+                """SELECT count(*) FROM knowledge_evidence
+                   WHERE knowledge_unit_id=%s AND quote IS NOT NULL
+                     AND length(btrim(quote)) > 0""", (unit_id,)).fetchone()[0]
+            if support == 0:
+                raise ReviewError("进入 %s 必须至少有一条带 quote 的 Evidence" % target)
+            if target in ("reviewed", "approved") and meta[0] == "fact" and meta[1] == "verified":
+                verified = conn.execute(
+                    """SELECT count(*) FROM knowledge_evidence e
+                       JOIN evidence_spans s ON s.evidence_id=e.id
+                       WHERE e.knowledge_unit_id=%s AND s.validation_status='verified'""",
+                    (unit_id,)).fetchone()[0]
+                if verified == 0:
+                    raise ReviewError("verified fact 至少需要一条 verified Evidence Span")
+
         evidence_rows = conn.execute(
             "SELECT id FROM knowledge_evidence WHERE knowledge_unit_id=%s ORDER BY id",
             (unit_id,)).fetchall()
