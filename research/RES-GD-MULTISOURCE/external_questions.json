@@ -1,0 +1,45 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "groups": {
+    "A": {
+      "question": "1920s货币供给/银行信贷/联储政策的事实关系",
+      "answered_in_this_experiment": true,
+      "sources": [
+        "S4",
+        "S5",
+        "S6"
+      ],
+      "gaps": [
+        "Rothbard使用的具体货币口径",
+        "月度银行信贷总量",
+        "1924/1927政策动机的档案证据"
+      ]
+    },
+    "B": {
+      "question": "胡佛干预与大萧条持续时间/严重程度的因果效应",
+      "answered_in_this_experiment": "partially",
+      "sources": [
+        "S1",
+        "S11"
+      ],
+      "gaps": [
+        "政策强度面板",
+        "反事实识别",
+        "工资/工时行业数据"
+      ]
+    },
+    "C": {
+      "question": "奥地利学派、货币主义、金本位解释的主要分歧",
+      "answered_in_this_experiment": "qualitative",
+      "sources": [
+        "S1",
+        "S10",
+        "S11"
+      ],
+      "gaps": [
+        "系统比较各学派原始文献",
+        "统一指标下的模型比较"
+      ]
+    }
+  }
+}

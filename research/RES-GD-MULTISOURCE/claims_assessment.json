@@ -1,0 +1,87 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "claims": [
+    {
+      "id": "P1",
+      "claim": "商业周期由银行信贷扩张/货币干预造成，而不是自由市场内在缺陷。",
+      "assessment": "theoretical_partially_supported",
+      "external_basis": [
+        "S4",
+        "S5",
+        "S2"
+      ],
+      "reason": "Fed did use credit tools and broad money expanded; but a general causal theory of cycles is not tested by these data.",
+      "status": "author_claim_unverified"
+    },
+    {
+      "id": "P2",
+      "claim": "信贷扩张造成资本品错误投资；是不当投资而非过度投资。",
+      "assessment": "theoretical_not_directly_testable",
+      "external_basis": [
+        "S4"
+      ],
+      "reason": "No sectoral capital-structure data assembled; Austrian mechanism is theoretical.",
+      "status": "author_claim_unverified"
+    },
+    {
+      "id": "P3",
+      "claim": "1920年代同时存在真实繁荣和信贷扩张。",
+      "assessment": "partially_supported",
+      "external_basis": [
+        "S5",
+        "S7"
+      ],
+      "reason": "Broad money and output expanded, but relative weights of genuine growth vs credit expansion are not identified.",
+      "status": "author_claim_unverified"
+    },
+    {
+      "id": "P4",
+      "claim": "物价稳定掩盖货币扩张。",
+      "assessment": "supported_for_direction",
+      "external_basis": [
+        "S5",
+        "S8",
+        "S9"
+      ],
+      "reason": "NBER broad money rose ~43.7% 1921-29 while CPI was roughly flat; this supports the “stable prices + monetary expansion” observation, not the full causal story.",
+      "status": "author_claim_unverified"
+    },
+    {
+      "id": "P5",
+      "claim": "信贷扩张停止导致1929危机和必要调整。",
+      "assessment": "partially_supported",
+      "external_basis": [
+        "S2",
+        "S6",
+        "S1"
+      ],
+      "reason": "1928-29 tightening is documented; timing is compatible; necessity/optimality of liquidation is normative and contested.",
+      "status": "author_claim_unverified"
+    },
+    {
+      "id": "P6",
+      "claim": "胡佛高工资、公共工程、RFC、增税、信贷扩张等干预延长并加深萧条。",
+      "assessment": "partially_supported_but_contested",
+      "external_basis": [
+        "S11",
+        "S1",
+        "S10"
+      ],
+      "reason": "Ohanian supports high-wage channel; Fed History/Eichengreen emphasize monetary collapse/gold standard; no consensus that Hoover intervention was the primary cause.",
+      "status": "author_claim_unverified"
+    },
+    {
+      "id": "P7",
+      "claim": "大萧条责任在政客、官僚和“先进”经济学家，不在自由市场。",
+      "assessment": "normative_not_empirically_testable",
+      "external_basis": [
+        "S1",
+        "S10",
+        "S11"
+      ],
+      "reason": "This is a normative attribution; external sources can inform but not verify it.",
+      "status": "normative_judgment"
+    }
+  ],
+  "note": "External sources assess support, not historical proof; no claim promoted to verified_fact."
+}

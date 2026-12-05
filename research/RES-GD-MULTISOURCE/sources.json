@@ -1,0 +1,169 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "accessed_at": "2026-12-05",
+  "sources": [
+    {
+      "id": "S1",
+      "type": "central_bank_history",
+      "title": "The Great Depression",
+      "author": "Gary Richardson",
+      "publisher": "Federal Reserve History",
+      "year": 2013,
+      "url": "https://www.federalreservehistory.org/essays/great-depression",
+      "used_for": [
+        "美联储在1928-29收紧",
+        "金本位传导",
+        "银行恐慌与货币供给下降近30%",
+        "美联储未履行最后贷款人"
+      ],
+      "accessed": "2026-12-05"
+    },
+    {
+      "id": "S2",
+      "type": "central_bank_history",
+      "title": "Stock Market Crash of 1929",
+      "author": "Gary Richardson, Alejandro Komai, Michael Gou, Daniel Park",
+      "publisher": "Federal Reserve History",
+      "year": 2013,
+      "url": "https://www.federalreservehistory.org/essays/stock-market-crash-of-1929",
+      "used_for": [
+        "道指1921年8月63→1929年9月381（约6倍）",
+        "1929年8月纽约贴现率升至6%",
+        "金本位国际传导",
+        "纽约联储危机应对"
+      ],
+      "accessed": "2026-12-05"
+    },
+    {
+      "id": "S3",
+      "type": "central_bank_history",
+      "title": "Banking Panics of 1931-33",
+      "author": "Kristie M. Engemann",
+      "publisher": "Federal Reserve History",
+      "year": 2013,
+      "url": "https://www.federalreservehistory.org/essays/banking-panics-1931-33",
+      "used_for": [
+        "1931年英国脱离金本位后的黄金外流",
+        "贴现率与承兑汇票购买率上升",
+        "1932年公开市场购买约10亿美元",
+        "银行恐慌与货币供给"
+      ],
+      "accessed": "2026-12-05"
+    },
+    {
+      "id": "S4",
+      "type": "central_bank_research",
+      "title": "The Tools and Transmission of Federal Reserve Monetary Policy in the 1920s",
+      "author": "Mark Carlson, Burcu Duygan-Bump",
+      "publisher": "Board of Governors of the Federal Reserve System, FEDS Notes",
+      "year": 2016,
+      "url": "https://www.federalreserve.gov/econresdata/notes/feds-notes/2016/tools-and-transmission-of-federal-reserve-monetary-policy-in-the-1920s-20161122.html",
+      "used_for": [
+        "贴现窗口、承兑汇票、政府证券三类工具",
+        "1926年末联储持有承兑汇票3.8亿美元、国债3.15亿美元",
+        "1924/1927/1928/1929年私人信贷占联储资产比重",
+        "政策利率向货币市场传导"
+      ],
+      "accessed": "2026-12-05"
+    },
+    {
+      "id": "S5",
+      "type": "statistical_series",
+      "title": "Money Stock, Commercial Banks Plus Currency Held by Public for United States (M1444AUSM027SNBR)",
+      "author": "National Bureau of Economic Research / FRED",
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "year": 2012,
+      "url": "https://fred.stlouisfed.org/series/M1444AUSM027SNBR",
+      "used_for": [
+        "1921-1929货币存量",
+        "1928/1929货币存量水平",
+        "1929-1933货币收缩幅度"
+      ],
+      "accessed": "2026-12-05",
+      "definition": "Currency held by public + demand deposits adjusted + time deposits, all commercial banks; seasonally adjusted; monthly averages; NBER m14144a; underlying Friedman & Schwartz, Monetary Statistics of the United States (1970)."
+    },
+    {
+      "id": "S6",
+      "type": "statistical_series",
+      "title": "Discount Rates, Federal Reserve Bank of New York for United States (M13009USM156NNBR)",
+      "author": "National Bureau of Economic Research / FRED",
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "year": 2012,
+      "url": "https://fred.stlouisfed.org/series/M13009USM156NNBR",
+      "used_for": [
+        "1924/1927/1928/1929纽约贴现率"
+      ],
+      "accessed": "2026-12-05",
+      "definition": "Percent; monthly averages of discount rates for commercial, agricultural, and livestock paper, weighted by days in force; NBER m13009."
+    },
+    {
+      "id": "S7",
+      "type": "statistical_series",
+      "title": "Industrial Production: Total Index (INDPRO)",
+      "author": "Board of Governors of the Federal Reserve System / FRED",
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "year": 2026,
+      "url": "https://fred.stlouisfed.org/series/INDPRO",
+      "used_for": [
+        "1929-08→1933-03工业生产降幅"
+      ],
+      "accessed": "2026-12-05",
+      "definition": "Index 2017=100, seasonally adjusted, monthly."
+    },
+    {
+      "id": "S8",
+      "type": "statistical_series",
+      "title": "Consumer Price Index for All Urban Consumers: All Items (CPIAUCNS)",
+      "author": "U.S. Bureau of Labor Statistics / FRED",
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "year": 2026,
+      "url": "https://fred.stlouisfed.org/series/CPIAUCNS",
+      "used_for": [
+        "1929-08→1933-03 CPI降幅"
+      ],
+      "accessed": "2026-12-05",
+      "definition": "Index 1982-84=100, not seasonally adjusted, monthly."
+    },
+    {
+      "id": "S9",
+      "type": "statistical_series",
+      "title": "Index of the General Price Level for United States (M04051USM324NNBR)",
+      "author": "National Bureau of Economic Research / FRED",
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "year": 2012,
+      "url": "https://fred.stlouisfed.org/series/M04051USM324NNBR",
+      "used_for": [
+        "1929-08→1933-03一般价格水平降幅"
+      ],
+      "accessed": "2026-12-05",
+      "definition": "NBER macrohistory general price index; index level; monthly."
+    },
+    {
+      "id": "S10",
+      "type": "economic_history",
+      "title": "Golden Fetters: The Gold Standard and the Great Depression, 1919-1939",
+      "author": "Barry Eichengreen",
+      "publisher": "Oxford University Press / NBER",
+      "year": 1992,
+      "url": "https://www.nber.org/books-and-chapters/golden-fetters-gold-standard-and-great-depression-1919-1939",
+      "used_for": [
+        "金本位是国际传导与政策约束的核心因素"
+      ],
+      "accessed": "2026-12-05"
+    },
+    {
+      "id": "S11",
+      "type": "economic_history",
+      "title": "What - or Who - Started the Great Depression?",
+      "author": "Lee E. Ohanian",
+      "publisher": "NBER Working Paper 15258 / Journal of Economic Theory",
+      "year": 2009,
+      "url": "https://www.nber.org/papers/w15258",
+      "used_for": [
+        "胡佛工业劳动计划/高工资理论",
+        "高工资可解释萧条深度的一部分"
+      ],
+      "accessed": "2026-12-05"
+    }
+  ]
+}

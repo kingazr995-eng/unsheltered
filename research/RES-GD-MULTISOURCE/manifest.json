@@ -1,0 +1,69 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "created_at": "2026-12-05T03:10:56.882753+00:00",
+  "frozen_input": "research/RES-BOOK-GD-ROTHBARD/extraction.v2.revised.json",
+  "sources": 11,
+  "data_rows": 12,
+  "claims": 7,
+  "conflicts": 5,
+  "data_snapshots": [
+    {
+      "file": "snapshots/CPIAUCNS.csv",
+      "sha256": "0e1fc35d62c4b76698418b4e6a8f259ca23407a52bf3f5971597afe0388cadfc",
+      "bytes": 25112
+    },
+    {
+      "file": "snapshots/INDPRO.csv",
+      "sha256": "a21151ab655b27472b4f1d0a0ff5d6f72d85f99334ca2b9527cc4d6629465554",
+      "bytes": 24442
+    },
+    {
+      "file": "snapshots/M04051USM324NNBR.csv",
+      "sha256": "b1d9e8d301848a7a56d98d4588b65dd5615f7ac62d5d93dfcf57013bc5e65f1d",
+      "bytes": 13897
+    },
+    {
+      "file": "snapshots/M13009USM156NNBR.csv",
+      "sha256": "d076e76135bfb8218e8bb662f7b60555d5a6a22571acb7a242f80fbf355b766e",
+      "bytes": 10546
+    },
+    {
+      "file": "snapshots/M1444AUSM027SNBR.csv",
+      "sha256": "6966715d0701b9bc861737065a5c930037aa51f41d0127e490d447898c9cd96a",
+      "bytes": 8160
+    }
+  ],
+  "files": {
+    "sources.json": {
+      "path": "research/RES-GD-MULTISOURCE/sources.json",
+      "sha256": "4f54ec0d1cce55851928524bb26bca911f208fb5afba2c3c6768f9d9dfae2a49"
+    },
+    "data_verification.json": {
+      "path": "research/RES-GD-MULTISOURCE/data_verification.json",
+      "sha256": "59f23274ec86b2130545e48b9eac44364e52b7accbc669ad9a1abf3b67f8abfb"
+    },
+    "claims_assessment.json": {
+      "path": "research/RES-GD-MULTISOURCE/claims_assessment.json",
+      "sha256": "62e9c2d8ece383f26b08a78332e8497a1fa381f5a0ba5e4186ee5435c08f24fd"
+    },
+    "conflicts.json": {
+      "path": "research/RES-GD-MULTISOURCE/conflicts.json",
+      "sha256": "d38c1fef3a4fe4e2952c19d4076b86669ebeb0416f3bfc2d1aea065d27b0c45f"
+    },
+    "external_questions.json": {
+      "path": "research/RES-GD-MULTISOURCE/external_questions.json",
+      "sha256": "35663f0cf6dc4a06a0e0d8cdb69808962dee64e20f1146e94bc79b69dd5f4744"
+    },
+    "research_report.json": {
+      "path": "research/RES-GD-MULTISOURCE/research_report.json",
+      "sha256": "b9f55c0889bd05639835b7ac2c68df8cbaadb4829d34f5fb36eb7edf6591d4ea"
+    }
+  },
+  "invariants": [
+    "no API calls",
+    "no persistent DB writes",
+    "no verified_fact promotion",
+    "conflicts retained"
+  ],
+  "snapshot_directory": "snapshots"
+}

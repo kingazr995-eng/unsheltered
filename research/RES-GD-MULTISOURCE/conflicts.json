@@ -1,0 +1,60 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "conflicts": [
+    {
+      "id": "C1",
+      "between": [
+        "Rothbard p.189",
+        "NBER/FRED M1444A"
+      ],
+      "issue": "Money stock levels 1928/1929",
+      "detail": "Rothbard 730/732.6亿美元 vs external 46.57/45.92 billion USD. If same aggregate, a ~57-60% level discrepancy; likely definition/unit/transcription difference. Not resolved.",
+      "severity": "high",
+      "status": "unresolved"
+    },
+    {
+      "id": "C2",
+      "between": [
+        "Rothbard p.336",
+        "NBER/FRED + Fed History"
+      ],
+      "issue": "Money contraction 1929-33",
+      "detail": "Rothbard ~1/6 vs external broad money -35.2%; Fed History ~30%; Friedman-Schwartz about one-third.",
+      "severity": "high",
+      "status": "unresolved"
+    },
+    {
+      "id": "C3",
+      "between": [
+        "Rothbard p.198",
+        "Fed History Dow"
+      ],
+      "issue": "1920s stock price rise",
+      "detail": "Rothbard ~4x; Dow 63→381 ~6x. Different index/period; not directly comparable.",
+      "severity": "medium",
+      "status": "not_comparable"
+    },
+    {
+      "id": "C4",
+      "between": [
+        "Rothbard",
+        "Fed History/Eichengreen/Friedman-Schwartz"
+      ],
+      "issue": "Primary cause of depth/length",
+      "detail": "Rothbard emphasizes Hoover intervention; external literature emphasizes Fed monetary failure, bank panics, and gold standard. These are not mutually exclusive, but causal weights differ.",
+      "severity": "high",
+      "status": "interpretive_disagreement"
+    },
+    {
+      "id": "C5",
+      "between": [
+        "Rothbard",
+        "Ohanian vs Fed/Eichengreen"
+      ],
+      "issue": "Hoover high-wage policy",
+      "detail": "Ohanian supports high-wage channel; other accounts emphasize monetary/gold-standard mechanisms; high-wage effect is partial, not full explanation.",
+      "severity": "medium",
+      "status": "partially_supported"
+    }
+  ]
+}

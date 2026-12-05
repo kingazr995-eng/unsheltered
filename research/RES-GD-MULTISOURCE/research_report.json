@@ -1,0 +1,135 @@
+{
+  "research_id": "RES-GD-MULTISOURCE",
+  "question": "1920年代美国货币与信贷扩张，究竟在多大程度上支持罗斯巴德对大萧条的解释？",
+  "short_answer": "支持“存在显著货币/信贷扩张且物价稳定掩盖了扩张”的前提，但不支持罗斯巴德的全部量化数据和单一因果归因；其货币存量水平、1929-33收缩幅度与独立数据冲突，胡佛干预论只获部分支持且存在学派争议。",
+  "sections": [
+    {
+      "title": "1. 研究问题与材料",
+      "text": "以冻结的 Rothbard v2 为文本起点，外部对照美联储历史、NBER/FRED 数据、Eichengreen 金本位研究、Ohanian 高工资研究。所有外部数据保留来源、定义、单位与期间。"
+    },
+    {
+      "title": "2. 货币与信贷扩张",
+      "text": "NBER m14144a broad money 1921-06 32.21→1929-08 46.28（+43.68%），CPI 1921-06 17.6→1929-08 17.3，支持“物价大致稳定而货币扩张”的观察。联储在1924/1927使用贴现率、承兑汇票和国债操作；1926年末持有承兑汇票3.8亿美元、国债3.15亿美元。"
+    },
+    {
+      "title": "3. 关键冲突：Rothbard 的货币数据",
+      "text": "Rothbard p.189 的730/732.6亿美元无法与 NBER/FRED broad money 46.57/45.92 billion 对齐；Rothbard p.336 的“下降约1/6”也与 broad money -35.24%、Fed History 近30%、Friedman-Schwartz 约三分之一冲突。不能把 Rothbard 的货币数据当作已核实。"
+    },
+    {
+      "title": "4. 产出与物价",
+      "text": "INDPRO 1929-08→1933-03 -51.71%，与 Rothbard 114→54 的约-52.6%接近；CPI -27.17%，NBER general price -32.42%，与“严重紧缩”方向一致。数据支持萧条严重性，不支持单一因果解释。"
+    },
+    {
+      "title": "5. 胡佛干预",
+      "text": "Ohanian 的 Hoover 工业劳动计划/高工资理论支持“高工资可能加深失业”的局部机制；但 Fed History、Eichengreen 等把货币收缩、银行恐慌和金本位放在中心。Rothbard 的“胡佛干预是主要延长原因”是部分支持、仍有争议的因果主张。"
+    },
+    {
+      "title": "6. 学派分歧",
+      "text": "奥地利学派：信贷扩张→不当投资→清算，干预延长萧条。货币主义：货币存量崩溃/Fed失败是核心。金本位：国际传导与政策约束是核心。劳动市场/卡特尔化：胡佛高工资与工业合作是核心。它们在“Fed有责任”上有交集，但在因果权重和规范结论上分歧明显。"
+    },
+    {
+      "title": "7. 结论",
+      "text": "罗斯巴德的前提——1920年代存在显著货币/信贷扩张，且物价稳定掩盖了扩张——获得独立数据支持；其具体货币数据与独立数据冲突，其“胡佛干预为主因”的解释只获部分支持。因此：部分支持，不能整体验证。"
+    },
+    {
+      "title": "8. 不确定性",
+      "text": "Rothbard未给出货币口径；外部 broad money 与其数字无法对齐；1921 vs 1929-33 的工资/价格调整比较未做；胡佛政策的反事实未识别；学派分歧不能由本实验裁决。"
+    }
+  ],
+  "quality": {
+    "verified_external_series": 5,
+    "claims_total": 7,
+    "claims_supported": 1,
+    "claims_partial": 4,
+    "claims_theoretical": 1,
+    "claims_normative": 1,
+    "conflicts_total": 5,
+    "high_severity_conflicts": 3,
+    "api_calls": 0,
+    "persistent_db_writes": 0
+  },
+  "ab_comparison": {
+    "A_direct_ai": {
+      "description": "此前直接让模型读 PDF 并回答，不接外部统计数据。",
+      "strengths": [
+        "叙事连贯",
+        "能复述 Rothbard 因果链",
+        "成本低"
+      ],
+      "weaknesses": [
+        "未独立核验货币数据",
+        "未发现 730亿美元 vs 46.57B 的冲突",
+        "未区分作者主张与外部实证",
+        "引用仅到书页，不到外部数据"
+      ]
+    },
+    "B_unsheltered": {
+      "description": "冻结材料→外部来源→数据表→观点评估→冲突→报告。",
+      "strengths": [
+        "外部来源可追溯",
+        "发现货币数据冲突",
+        "区分 author_claim/direct_quote/data/inference/normative",
+        "保留不确定性",
+        "可复核"
+      ],
+      "weaknesses": [
+        "人工检索与整理成本高",
+        "尚未自动关联数据库",
+        "数据口径仍不完整",
+        "没有真实 API/自动化提取"
+      ]
+    },
+    "comparison": {
+      "factual_accuracy": "B 更高：发现 Rothbard 货币数据与外部 broad money 冲突",
+      "evidence_completeness": "B 更高：11 个来源、12 项数据核验",
+      "traceability": "B 更高：URL+series ID+定义",
+      "conflict_detection": "B 更高：5 项冲突",
+      "uncertainty": "B 更明确",
+      "human_review_cost": "B 更高",
+      "token_cost": "无法比较：均未调用真实 API"
+    }
+  },
+  "source_ids": [
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "S7",
+    "S8",
+    "S9",
+    "S10",
+    "S11"
+  ],
+  "data_ids": [
+    "V1",
+    "V2",
+    "V3",
+    "V4",
+    "V5",
+    "V6",
+    "V7",
+    "V8",
+    "V9",
+    "V10",
+    "V11",
+    "V12"
+  ],
+  "claim_ids": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "P7"
+  ],
+  "conflict_ids": [
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5"
+  ]
+}
