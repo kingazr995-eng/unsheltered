@@ -112,3 +112,25 @@ def test_backfill_legacy_project_sources(conn):
     proj.save_project(p, root)
     assert backfill_project(conn, p) == 1
     assert source_ids(conn, p["project_id"]) == [str(seed["sid"])]
+
+
+def test_db_blocks_cross_project_relation_and_supersede(conn, tmp_path):
+    p1 = _project(tmp_path, "A1-rel-1"); p2 = _project(tmp_path, "A1-rel-2")
+    seed1, ev1 = _evidence(conn)
+    _sid2, _did2, ev2 = _second_source(conn)
+    bind_source(conn, p1["project_id"], str(seed1["sid"]))
+    bind_source(conn, p2["project_id"], _sid2)
+    f1 = create_finding(conn, research_id=p1["project_id"], project_id=p1["project_id"],
+                        statement="one", finding_type="evidence_lead", evidence_ids=[ev1])
+    f2 = create_finding(conn, research_id=p2["project_id"], project_id=p2["project_id"],
+                        statement="two", finding_type="evidence_lead", evidence_ids=[ev2])
+    with pytest.raises(psycopg.Error):
+        with conn.transaction():
+            conn.execute("""INSERT INTO finding_relations (from_finding,to_finding,relation)
+                            VALUES (%s,%s,'supports')""", (f1["id"], f2["id"]))
+    with pytest.raises(psycopg.Error):
+        with conn.transaction():
+            conn.execute("""INSERT INTO research_findings
+                (research_id,project_id,finding_type,statement,status,supersedes_finding_id)
+                VALUES (%s,%s,'evidence_lead','cross','pending_review',%s)""",
+                (p2["project_id"], p2["project_id"], f1["id"]))

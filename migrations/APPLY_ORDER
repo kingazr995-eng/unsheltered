@@ -28,3 +28,4 @@
 029_r4_audit_hardening.sql
 030_vision_ocr_parser.sql
 031_project_sources.sql
+032_project_boundary_guards.sql
