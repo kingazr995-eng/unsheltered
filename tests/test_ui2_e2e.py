@@ -310,3 +310,43 @@ def test_web_real_gateway_construction_path(e2e, monkeypatch, tmp_path):
         assert resp["status"] == 303, resp["body"].decode()[:500]
     finally:
         release_runtime_lock()
+
+
+def test_full_product_global_navigation(e2e):
+    c = Client(e2e["port"])
+    paths = ["/", "/inbox", "/sources", "/documents", "/reader", "/evidence",
+             "/knowledge", "/research", "/findings", "/conflicts", "/reports",
+             "/tasks", "/ai", "/tools", "/settings", "/monitoring", "/design"]
+    for path in paths:
+        r = c.get(path)
+        assert r["status"] == 200, (path, r["status"], r["body"][:300])
+        assert b"UNSHELTERED" in r["body"]
+    # Project module aliases
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    p = c.post_form("/projects", {"name": "Full product nav",
+                                  "research_question": "导航是否完整？"})
+    pid = p["location"].split("/p/")[1]
+    for suffix in ("knowledge", "tasks", "ai", "findings", "research", "documents", "conflicts"):
+        r = c.get("/p/%s/%s" % (pid, suffix))
+        assert r["status"] == 200, (suffix, r["status"], r["body"][:200])
+
+
+def test_reader_serves_original_pdf(e2e, tmp_path):
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    create = c.post_form("/projects", {"name": "PDF reader test",
+                                       "research_question": "PDF 是否可读？"})
+    pid = create["location"].split("/p/")[1]
+    title = "PDF reader " + uuid.uuid4().hex[:8]
+    unique_pdf = tmp_path / "reader.pdf"
+    unique_pdf.write_bytes(open(PDF, "rb").read() + b"\\n% " + uuid.uuid4().hex.encode())
+    assert c.upload("/p/%s/sources" % pid, str(unique_pdf), title)["status"] == 303
+    conn = _db(e2e)
+    try:
+        sfid = conn.execute("""SELECT f.id FROM source_files f JOIN sources s ON s.id=f.source_id
+                               WHERE s.title=%s LIMIT 1""", (title,)).fetchone()[0]
+    finally:
+        conn.close()
+    r = c.get("/p/%s/file/%s" % (pid, sfid))
+    assert r["status"] == 200
+    assert r["body"].startswith(b"%PDF")

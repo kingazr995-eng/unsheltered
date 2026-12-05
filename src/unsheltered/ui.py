@@ -113,6 +113,25 @@ dialog{border:3px solid var(--line);background:var(--paper);padding:20px;max-wid
 dialog::backdrop{background:rgba(17,17,15,.45)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
 .footer{border-top:3px solid var(--line);margin-top:40px;padding:16px 30px;display:flex;justify-content:space-between;gap:20px;font:10px/1.4 ui-monospace,monospace;color:var(--muted);text-transform:uppercase}
+.module-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.module{border:2px solid var(--line);background:var(--white);padding:14px;min-height:100px;color:var(--ink)}
+.module:hover{background:var(--ink);color:var(--paper);border-bottom-color:var(--line)}
+.module .kicker{font:10px/1.2 ui-monospace,monospace;letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.module strong{display:block;font-size:15px;margin:8px 0 4px;text-transform:uppercase;letter-spacing:.03em}
+.timeline{border-left:3px solid var(--line);margin:0 0 0 8px;padding:0 0 0 16px}
+.timeline .item{padding:0 0 14px;margin:0 0 0 -22px;position:relative}
+.timeline .item:before{content:'';position:absolute;left:0;top:4px;width:10px;height:10px;background:var(--signal);border:2px solid var(--line)}
+.timeline .meta{margin-left:18px}
+.tabs{display:flex;gap:2px;border-bottom:3px solid var(--line);margin:0 0 18px;flex-wrap:wrap}
+.tabs a{border:1px solid var(--line);border-bottom:0;padding:7px 10px;background:var(--white);color:var(--ink);font:10px/1.2 ui-monospace,monospace;text-transform:uppercase}
+.tabs a[aria-current=page]{background:var(--ink);color:var(--paper)}
+.kv{display:grid;grid-template-columns:160px minmax(0,1fr);border-top:1px solid var(--line-soft)}
+.kv dt{font:10px/1.4 ui-monospace,monospace;text-transform:uppercase;color:var(--muted);padding:7px 0;border-bottom:1px solid var(--line-soft)}
+.kv dd{margin:0;padding:7px 0;border-bottom:1px solid var(--line-soft);word-break:break-word}
+.status-dot{display:inline-block;width:8px;height:8px;border:1px solid var(--line);background:var(--moss);margin-right:5px}
+.status-dot.bad{background:var(--signal)}.status-dot.pending{background:var(--ochre)}
+@media(max-width:1100px){.module-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.module-grid{grid-template-columns:1fr}.global-nav a{font-size:10px;padding:5px 6px}}
 @media(max-width:1100px){.shell{grid-template-columns:180px minmax(0,1fr)}.main{padding:22px 20px 60px}.reader{grid-template-columns:200px minmax(0,1fr)}.reader-side{grid-column:1/-1;border-left:0;border-top:2px solid var(--line);max-height:none}.col-4,.col-3{grid-column:span 6}}
 @media(max-width:760px){.site-header{display:block;padding:14px 16px}.global-nav{margin-top:12px}.shell{display:block}.sidebar{border-right:0;border-bottom:3px solid var(--line);padding:12px 16px}.project-nav{flex-direction:row;flex-wrap:wrap}.main{padding:18px 16px 50px}.grid{gap:10px}.col-3,.col-4,.col-6,.col-8,.col-12{grid-column:1/-1}.reader{grid-template-columns:1fr}.reader-toc{border-right:0;border-bottom:2px solid var(--line);max-height:none}.reader-main{max-height:none}.form-row{grid-template-columns:1fr}.split{grid-template-columns:1fr}.status-strip .item{flex:1 1 45%}h1{font-size:30px}}
 @media print{.site-header,.sidebar,.global-nav,.toolbar,form,button,.footer{display:none!important}.shell{display:block}.main{padding:0}body{background:#fff}}
@@ -133,16 +152,40 @@ def status_tag(status: str) -> str:
 
 def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str, Any]] = None,
           project_active: str = "") -> str:
-    nav = [("/", "Dashboard"), ("/projects", "Projects"), ("/operations", "Operations"), ("/settings", "Settings")]
+    nav = [
+        ("/", "Dashboard"),
+        ("/inbox", "INBOX"),
+        ("/sources", "Sources"),
+        ("/documents", "Documents"),
+        ("/reader", "Reader"),
+        ("/evidence", "Evidence"),
+        ("/knowledge", "Knowledge"),
+        ("/research", "Research"),
+        ("/findings", "Findings"),
+        ("/conflicts", "Conflicts"),
+        ("/reports", "Reports"),
+        ("/tasks", "Task Center"),
+        ("/ai", "AI Gateway"),
+        ("/tools", "Tools"),
+        ("/settings", "Settings"),
+        ("/monitoring", "System"),
+    ]
     global_nav = "".join("<a href='%s'%s>%s</a>" % (
         href, " aria-current='page'" if active == href else "", esc(label)) for href, label in nav)
     side = ""
     if project:
         pid = project["project_id"]
         links = [("overview", "/p/" + pid, "Workspace"), ("sources", "/p/" + pid + "/sources", "Source Library"),
-                 ("reader", "/p/" + pid + "/reader", "Document Reader"), ("review", "/p/" + pid + "/review", "Evidence Review"),
-                 ("analysis", "/p/" + pid + "/analysis", "Evidence Analysis"), ("reports", "/p/" + pid + "/report", "Report Studio"),
-                 ("operations", "/p/" + pid + "/operations", "Research Operations")]
+                 ("documents", "/p/" + pid + "/documents", "Documents"),
+                 ("review", "/p/" + pid + "/review", "Evidence Review"),
+                 ("knowledge", "/p/" + pid + "/knowledge", "Knowledge"),
+                 ("analysis", "/p/" + pid + "/analysis", "Analysis"),
+                 ("findings", "/p/" + pid + "/findings", "Findings"),
+                 ("conflicts", "/p/" + pid + "/conflicts", "Conflicts"),
+                 ("reports", "/p/" + pid + "/report", "Report Studio"),
+                 ("tasks", "/p/" + pid + "/tasks", "Task Center"),
+                 ("ai", "/p/" + pid + "/ai", "AI Gateway"),
+                 ("operations", "/p/" + pid + "/operations", "Operations")]
         side = "<aside class='sidebar'><p class='kicker'>Project</p><p class='project-code'>%s</p><nav class='project-nav'>%s</nav><div class='side-meta'>UNSHELTERED v1<br>research operations / local workstation</div></aside>" % (
             esc(pid), "".join("<a href='%s'%s>%s</a>" % (href, " aria-current='page'" if project_active == key else "", esc(label)) for key, href, label in links))
     main = "<div class='main'>%s</div>" % body

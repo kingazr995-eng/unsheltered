@@ -335,6 +335,7 @@ def home(conn, projects):
         "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (v, k) for k, v in
         (("projects", len(projects)), ("sources", total["sources"]), ("documents", total["documents"]),
          ("evidence", total["evidence"]), ("pending review", total["pending"]), ("accepted", total["accepted"])))
+    body += "<h2>Product modules</h2>" + _module_grid()
     body += "<div class='grid'><section class='panel col-8'><h2>Projects</h2><div class='grid'>%s</div></section>" % (
         cards or ui.empty("No research projects yet.", "<p class='meta'>Create the first project on the right.</p>"))
     body += """<aside class='panel col-4'><h2>New project</h2><form method='post' action='/projects'>
@@ -405,9 +406,11 @@ def reader_index(conn, p):
 def reader(conn, p, document_id, selected_chunk_id=None):
     if document_id not in p.get("documents", []):
         raise ValueError("document 不属于本项目")
-    doc = conn.execute("""SELECT d.id,s.title,d.page_count,d.status,d.parser
-                          FROM documents d JOIN sources s ON s.id=d.source_id WHERE d.id=%s""",
-                       (document_id,)).fetchone()
+    doc = conn.execute("""SELECT d.id,s.title,d.page_count,d.status,d.parser,
+                                 d.source_file_id,sf.mime
+                          FROM documents d JOIN sources s ON s.id=d.source_id
+                          LEFT JOIN source_files sf ON sf.id=d.source_file_id
+                          WHERE d.id=%s""", (document_id,)).fetchone()
     if not doc:
         raise ValueError("document 不存在")
     chunks = _chunks(conn, document_id)
@@ -418,6 +421,9 @@ def reader(conn, p, document_id, selected_chunk_id=None):
     body = ui.page_head("Document Reader", doc[1], "原文、来源和 chunk 定位在同一屏；右侧添加手工候选。")
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>pages</div></div><div class='item'><div class='n'>%s</div><div class='l'>chunks</div></div><div class='item'><div class='n'>%s</div><div class='l'>parser</div></div><div class='item'><div class='n'>%s</div><div class='l'>status</div></div></div>" % (
         ui.esc(doc[2]), len(chunks), ui.esc(doc[4]), ui.status_tag(doc[3]))
+    if doc[5]:
+        body += "<div class='toolbar'><a class='button small' target='_blank' href='/p/%s/file/%s'>Open original PDF</a><span class='meta'>source file served locally; no upload</span></div>" % (
+            p["project_id"], ui.esc(doc[5]))
     body += "<div class='reader'><nav class='reader-toc' aria-label='Chunk outline'><p class='meta'>CHUNKS / PAGE</p>%s</nav>" % (toc or "<p class='meta'>No chunks</p>")
     if selected:
         body += "<main class='reader-main' id='content'><div class='meta'>%s · %s · chunk %s</div><h2>%s</h2><div class='quote'>%s</div></main>" % (
@@ -646,6 +652,362 @@ def global_operations(conn, projects):
         rows or "<tr><td colspan='7'>No projects.</td></tr>")
     return page("Operations", body, active="/operations")
 
+
+# ---------------------------------------------------------------------------
+# FULL PRODUCT UI: global modules
+# ---------------------------------------------------------------------------
+RESEARCH_ROOT = os.environ.get("UNSHELTERED_RESEARCH_DIR", "data/research")
+INBOX_ROOT = os.environ.get("UNSHELTERED_INBOX_DIR", "inbox")
+
+
+def _all_sources(conn):
+    return conn.execute("""
+        SELECT s.id,s.title,s.kind,s.year,s.language,s.access,s.created_at,
+               d.id,d.page_count,d.status,sf.id,sf.storage_path,sf.sha256
+        FROM sources s
+        LEFT JOIN documents d ON d.source_id=s.id AND d.is_current=true
+        LEFT JOIN source_files sf ON sf.id=d.source_file_id
+        ORDER BY s.created_at DESC, s.id DESC
+    """).fetchall()
+
+
+def _project_index(projects):
+    by_source, docs = {}, {}
+    for p in projects:
+        for s in p.get("sources", []):
+            if s.get("source_id"):
+                by_source[str(s["source_id"])] = p
+            if s.get("document_id"):
+                docs[str(s["document_id"])] = p
+        for d in p.get("documents", []):
+            if d:
+                docs[str(d)] = p
+    return by_source, docs
+
+
+def _project_link(p, path, label):
+    return "<a href='/p/%s/%s'>%s</a>" % (ui.esc(p["project_id"]), path, ui.esc(label))
+
+
+def _module_grid():
+    mods = [
+        ("/inbox", "01 / INBOX", "Files awaiting registration"),
+        ("/sources", "02 / SOURCES", "Rights, files, provenance"),
+        ("/documents", "03 / DOCUMENTS", "Parsed documents"),
+        ("/reader", "04 / READER", "Text, chunks, locators"),
+        ("/evidence", "05 / EVIDENCE", "Review queue and history"),
+        ("/knowledge", "06 / KNOWLEDGE", "Cards and evidence status"),
+        ("/research", "07 / RESEARCH", "Projects and workspaces"),
+        ("/findings", "08 / FINDINGS", "Human-reviewed findings"),
+        ("/conflicts", "09 / CONFLICTS", "Unresolved contradictions"),
+        ("/reports", "10 / REPORTS", "Versioned synthesis"),
+        ("/tasks", "11 / TASKS", "Parse, extract, research"),
+        ("/ai", "12 / AI GATEWAY", "Calls, budgets, audit"),
+        ("/tools", "13 / TOOLS", "Adapters and versions"),
+        ("/settings", "14 / SETTINGS", "Local configuration"),
+        ("/monitoring", "15 / SYSTEM", "Health and integrity"),
+    ]
+    return "<div class='module-grid'>%s</div>" % "".join(
+        "<a class='module' href='%s'><div class='kicker'>%s</div><strong>%s</strong></a>" % (
+            href, ui.esc(k), ui.esc(k.split('/')[-1].strip())) for href, k, _ in mods)
+
+
+def inbox_page(conn, projects):
+    files = []
+    if os.path.isdir(INBOX_ROOT):
+        for name in sorted(os.listdir(INBOX_ROOT))[:200]:
+            path = os.path.join(INBOX_ROOT, name)
+            if os.path.isfile(path):
+                files.append((name, os.path.getsize(path), os.path.getmtime(path)))
+    body = ui.page_head("Intake", "INBOX", "未登记文件先在这里可见；登记、哈希、去重和解析仍由统一 ingest 服务完成。")
+    body += _module_grid()
+    body += "<div class='grid'><section class='panel col-8'><h2>Files in inbox</h2><table><thead><tr><th>File</th><th>Size</th><th>Modified</th><th>Action</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td class='meta'>%s</td><td><a href='/sources'>register via Sources</a></td></tr>" % (
+            ui.esc(n), ui.esc(sz), ui.esc(__import__('datetime').datetime.fromtimestamp(mt).isoformat(timespec='seconds'))) for n, sz, mt in files)
+        or "<tr><td colspan='4'>INBOX is empty. Use Sources to upload a rights-clear file.</td></tr>")
+    body += "</section><aside class='panel col-4'><h2>Intake rules</h2><p>No automatic registration from this page. Each source requires title, kind, language and rights status. Unauthorized material must remain blocked.</p></aside></div>"
+    return page("INBOX", body, active="/inbox")
+
+
+def global_sources(conn, projects):
+    by_source, _ = _project_index(projects)
+    rows = _all_sources(conn)
+    body = ui.page_head("Source Library", "Sources", "所有已登记材料；文件、哈希、解析状态和项目归属。")
+    first_project = projects[0]["project_id"] if projects else None
+    body += "<div class='toolbar'><a class='button' href='%s'>Upload source</a><a class='button ghost' href='/inbox'>INBOX</a><a class='button ghost' href='/projects'>Projects</a></div>" % (
+        ("/p/%s/sources" % ui.esc(first_project)) if first_project else "/projects")
+    body += "<table><thead><tr><th>Source</th><th>Kind</th><th>Year</th><th>Access</th><th>Document</th><th>Parse</th><th>Project</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td><strong>%s</strong><div class='meta mono'>%s</div></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(r[1]), ui.esc(r[0]), ui.esc(r[2]), ui.esc(r[3]), ui.esc(r[5]), ui.esc(r[6]),
+            ui.status_tag(r[9] or "no document"),
+            _project_link(by_source[str(r[0])], "sources", by_source[str(r[0])]["name"]) if str(r[0]) in by_source else "<span class='meta'>unassigned</span>") for r in rows)
+        or "<tr><td colspan='7'>No sources.</td></tr>")
+    body += "<section class='panel'><h2>Rights boundary</h2><p class='meta'>A1/N1 remain blocked until authorization is verified. Do not upload or process materials without a rights record.</p></section>"
+    return page("Sources", body, active="/sources")
+
+
+def global_documents(conn, projects):
+    by_source, by_doc = _project_index(projects)
+    rows = conn.execute("""
+        SELECT d.id,d.source_id,s.title,d.page_count,d.status,d.parser,d.created_at,
+               (SELECT count(*) FROM chunks c WHERE c.document_id=d.id)
+        FROM documents d JOIN sources s ON s.id=d.source_id
+        WHERE d.is_current=true ORDER BY d.created_at DESC LIMIT 300
+    """).fetchall()
+    body = ui.page_head("Documents", "Documents", "解析产物和 Chunk 索引；打开 Reader 进行原文定位。")
+    body += "<table><thead><tr><th>Document</th><th>Source</th><th>Pages</th><th>Chunks</th><th>Parser</th><th>Status</th><th>Reader</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(r[0]), ui.esc(r[2]), ui.esc(r[3]), ui.esc(r[7]), ui.esc(r[5]),
+            ui.status_tag(r[4]),
+            "<a href='/p/%s/doc/%s'>open</a>" % (ui.esc(by_doc[str(r[0])]["project_id"]), ui.esc(r[0])) if str(r[0]) in by_doc else "<span class='meta'>project missing</span>") for r in rows)
+        or "<tr><td colspan='7'>No documents. Parse a source first.</td></tr>")
+    return page("Documents", body, active="/documents")
+
+
+def global_reader(conn, projects):
+    by_doc, _ = _project_index(projects)
+    docs = conn.execute("""SELECT d.id,s.title,d.page_count FROM documents d JOIN sources s ON s.id=d.source_id
+                           WHERE d.is_current=true ORDER BY d.created_at DESC LIMIT 100""").fetchall()
+    cards = "".join("<article class='panel col-4'><div class='meta mono'>%s</div><h3>%s</h3><p class='meta'>%s pages</p><p><a class='button small' href='/p/%s/doc/%s'>Open reader</a></p></article>" % (
+        ui.esc(d[0]), ui.esc(d[1]), ui.esc(d[2]), ui.esc(by_doc[str(d[0])]["project_id"]), ui.esc(d[0])) for d in docs if str(d[0]) in by_doc)
+    body = ui.page_head("Reader", "PDF / Text Reader", "选择文档查看原文、页码、Chunk 和引用定位。")
+    body += "<div class='grid'>%s</div>" % (cards or ui.empty("No readable document. Add a source and parse it."))
+    return page("Reader", body, active="/reader")
+
+
+def global_evidence(conn, projects):
+    all_rows = []
+    for p in projects:
+        try:
+            for e in _evidence_rows(conn, p):
+                e["_p"] = p
+                all_rows.append(e)
+        except Exception:
+            continue
+    all_rows.sort(key=lambda x: x["evidence_id"], reverse=True)
+    body = ui.page_head("Evidence", "Evidence ledger", "唯一可接受的结论单位：原文、来源、locator、审核历史。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending</div></div><div class='item'><div class='n'>%s</div><div class='l'>accepted</div></div><div class='item'><div class='n'>%s</div><div class='l'>needs revision</div></div></div>" % (
+        len(all_rows), sum(1 for e in all_rows if e["decision"] == "pending_review"),
+        sum(1 for e in all_rows if e["decision"] == "accepted"),
+        sum(1 for e in all_rows if e["decision"] == "needs_revision"))
+    body += "<table><thead><tr><th>Code</th><th>Quote</th><th>Source / locator</th><th>Decision</th><th>Project</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td>%s</td><td class='serif'>%s</td><td>%s<br><span class='meta'>%s</span></td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(e["code"]), ui.esc(e["quote"][:180]), ui.esc(e["source_title"]), ui.esc(e["locator"]),
+            ui.status_tag(e["decision"]), _project_link(e["_p"], "review?evidence_id=" + ui.esc(e["evidence_id"]), e["_p"]["name"])) for e in all_rows)
+        or "<tr><td colspan='5'>No Evidence. Add manual evidence in the Reader or extract a candidate.</td></tr>")
+    return page("Evidence", body, active="/evidence")
+
+
+def global_knowledge(conn, projects):
+    by_source, _ = _project_index(projects)
+    rows = conn.execute("""
+        SELECT u.id,u.code,u.kind,u.statement,u.source_id,s.title,u.locator,u.quote,
+               u.review_state,u.evidence_status,u.provenance,
+               (SELECT count(*) FROM knowledge_evidence e WHERE e.knowledge_unit_id=u.id)
+        FROM knowledge_units u JOIN sources s ON s.id=u.source_id
+        WHERE u.deleted_at IS NULL ORDER BY u.created_at DESC LIMIT 300
+    """).fetchall()
+    body = ui.page_head("Knowledge", "Knowledge cards", "事实、概念、方法、观点分开；审核状态和 Evidence 数量直接可见。")
+    body += "<div class='toolbar'><span class='tag'>%d units</span><span class='tag'>%d with evidence</span><span class='tag'>%d approved</span></div>" % (
+        len(rows), sum(1 for r in rows if r[11]), sum(1 for r in rows if r[8] == "approved"))
+    body += "<table><thead><tr><th>Code / kind</th><th>Statement</th><th>Source / locator</th><th>Review</th><th>Evidence</th><th>Project</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td><strong>%s</strong><div class='meta'>%s · %s</div></td><td>%s</td><td>%s<br><span class='meta'>%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(r[1]), ui.esc(r[2]), ui.esc(r[10]), ui.esc(r[3]), ui.esc(r[5]), ui.esc(r[6]),
+            ui.status_tag(r[8]), ui.esc(r[11]),
+            _project_link(by_source[str(r[4])], "knowledge", by_source[str(r[4])]["name"]) if str(r[4]) in by_source else "<span class='meta'>unassigned</span>") for r in rows)
+        or "<tr><td colspan='6'>No knowledge units.</td></tr>")
+    return page("Knowledge", body, active="/knowledge")
+
+
+def research_page(conn, projects):
+    from .services.research_task import list_research
+    data = list_research(RESEARCH_ROOT)
+    body = ui.page_head("Research", "Research workspaces", "项目与文件化研究任务；研究 Brief 不是正式批准成果。")
+    rows = "".join("<tr><td><strong>%s</strong><div class='meta mono'>%s</div></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(t.get("title")), ui.esc(t.get("research_id")), ui.esc(t.get("status")),
+        ui.esc(t.get("units")), ui.esc(t.get("evidence")), "brief" if t.get("has_brief") else "no brief") for t in data["tasks"])
+    body += "<div class='grid'><section class='panel col-7'><h2>Research tasks</h2><table><thead><tr><th>Task</th><th>Status</th><th>Units</th><th>Evidence</th><th>Brief</th></tr></thead><tbody>%s</tbody></table></section>" % (rows or "<tr><td colspan='5'>No research tasks.</td></tr>")
+    body += "<aside class='panel col-5'><h2>Projects</h2>%s</aside></div>" % (
+        "".join("<p><a href='/p/%s'>%s</a><br><span class='meta'>%s</span></p>" % (ui.esc(p["project_id"]), ui.esc(p["name"]), ui.esc(p["research_question"])) for p in projects) or "<p class='meta'>No projects.</p>")
+    return page("Research", body, active="/research")
+
+
+def findings_page(conn, projects):
+    from .services.research_task import list_research, task_summary
+    data = list_research(RESEARCH_ROOT)
+    rows = []
+    for t in data["tasks"]:
+        try:
+            detail = task_summary(RESEARCH_ROOT, t["research_id"])
+            for f in [t.get("review_statuses", {})]:
+                pass
+            rows.append((t, detail))
+        except Exception:
+            rows.append((t, {}))
+    body = ui.page_head("Findings", "Findings", "人工确认的 verified_fact、推断和未知必须分开；没有 supporting evidence 的 verified_fact 不得存在。")
+    body += "<div class='grid'><section class='panel col-8'><table><thead><tr><th>Research</th><th>Status</th><th>Findings</th><th>Comparisons</th><th>Review</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(t.get("research_id")), ui.status_tag(t.get("status")), ui.esc(d.get("findings_count", 0)),
+            ui.esc(d.get("comparison_count", 0)), ui.esc(d.get("review_statuses", {}))) for t, d in rows)
+        or "<tr><td colspan='5'>No findings.</td></tr>")
+    body += "</section><aside class='panel col-4'><h2>Rule</h2><p>A finding is not accepted because it exists. verified_fact requires reviewer, human note and non-empty supporting Evidence. AI candidates remain separate.</p></aside></div>"
+    return page("Findings", body, active="/findings")
+
+
+def conflicts_page(conn, projects):
+    rows = []
+    for p in projects:
+        for c in p.get("conflicts", []):
+            rows.append((p, c))
+    body = ui.page_head("Conflicts", "Conflicts", "冲突是研究材料的一部分，不自动合并；每个冲突保留双方陈述、类型和解决状态。")
+    body += "<table><thead><tr><th>Project</th><th>Issue</th><th>Claim A</th><th>Claim B</th><th>Type</th><th>Status</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td><a href='/p/%s/analysis'>%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(p["project_id"]), ui.esc(p["name"]), ui.esc(c.get("issue")), ui.esc(c.get("claim_a")),
+            ui.esc(c.get("claim_b")), ui.esc(c.get("type")), ui.status_tag(c.get("status"))) for p, c in rows)
+        or "<tr><td colspan='6'>No recorded conflicts.</td></tr>")
+    return page("Conflicts", body, active="/conflicts")
+
+
+def reports_page_global(conn, projects):
+    rows = [(p, r) for p in projects for r in p.get("report_versions", [])]
+    body = ui.page_head("Reports", "Reports", "版本化研究报告；只把 accepted Evidence 作为 findings，未解决争议不合并。")
+    body += "<table><thead><tr><th>Project</th><th>Version</th><th>Status</th><th>Created</th><th>Open</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td>%s</td><td>v%s</td><td>%s</td><td class='meta'>%s</td><td><a href='/p/%s/report/%s'>open</a> · <a href='/p/%s/report/%s/download'>md</a></td></tr>" % (
+            ui.esc(p["name"]), ui.esc(r.get("version")), ui.status_tag(r.get("status") or "draft"),
+            ui.esc(str(r.get("created_at") or "")[:19].replace("T", " ")), ui.esc(p["project_id"]), ui.esc(r.get("version")),
+            ui.esc(p["project_id"]), ui.esc(r.get("version"))) for p, r in rows)
+        or "<tr><td colspan='5'>No report versions.</td></tr>")
+    return page("Reports", body, active="/reports")
+
+
+def tasks_page(conn):
+    rows = conn.execute("""SELECT id,task_type,status,attempts,max_attempts,created_by,created_at,finished_at,
+                                  error_class,error_message_redacted FROM task_runs ORDER BY created_at DESC LIMIT 200""").fetchall()
+    body = ui.page_head("Task Center", "Task Center", "解析、提取、研究、备份等任务的统一运行记录；失败和待人工状态不隐藏。")
+    body += "<div class='status-strip'>%s</div>" % "".join("<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (
+        sum(1 for r in rows if r[2] == s), s) for s in ("running", "succeeded", "failed", "needs_review"))
+    body += "<table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td class='meta'>%s</td><td class='meta'>%s</td></tr>" % (
+            ui.esc(r[0]), ui.esc(r[1]), ui.status_tag(r[2]), ui.esc(r[3]), ui.esc(r[4]),
+            ui.esc(str(r[6])[:19].replace("T", " ")), ui.esc(r[8] or r[9] or "")) for r in rows)
+        or "<tr><td colspan='6'>No task records.</td></tr>")
+    return page("Task Center", body, active="/tasks")
+
+
+def ai_gateway_page(conn):
+    calls = conn.execute("""SELECT request_id,provider,model,status,http_status,total_tokens,
+                                   cost_estimated,cost_currency,price_version,started_at,finished_at,error_code
+                            FROM model_calls ORDER BY started_at DESC LIMIT 100""").fetchall()
+    budget = conn.execute("""SELECT scope,period_kind,cap_usd,reserved_usd,spent_usd,period_start
+                             FROM budget_periods ORDER BY period_start DESC,scope LIMIT 50""").fetchall()
+    body = ui.page_head("AI Gateway", "AI / Model Gateway", "DeepSeek 调用、Token、费用估算、预算和审计；估算不是账单。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>calls</div></div><div class='item'><div class='n'>%s</div><div class='l'>unknown</div></div><div class='item'><div class='n'>%s</div><div class='l'>budget rows</div></div><div class='item'><div class='n'>%s</div><div class='l'>audit files</div></div></div>" % (
+        len(calls), sum(1 for c in calls if c[3] == "outcome_unknown"), len(budget),
+        len([x for x in os.listdir(os.environ.get("UNSHELTERED_AI_AUDIT_DIR", "data/ai_audit")) if x.endswith(".json")]) if os.path.isdir(os.environ.get("UNSHELTERED_AI_AUDIT_DIR", "data/ai_audit")) else 0)
+    body += "<div class='grid'><section class='panel col-8'><h2>Recent calls</h2><table><thead><tr><th>Request</th><th>Model</th><th>Status</th><th>Tokens</th><th>Est. USD</th><th>Price</th><th>When</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s/%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
+            ui.esc(c[0]), ui.esc(c[1]), ui.esc(c[2]), ui.status_tag(c[3]), ui.esc(c[5]),
+            ui.esc(c[6]), ui.esc(c[8]), ui.esc(str(c[9])[:19].replace("T", " "))) for c in calls)
+        or "<tr><td colspan='7'>No model calls. Configure a key and use the candidate path; no mock spend is created here.</td></tr>")
+    body += "</section><aside class='panel col-4'><h2>Budget</h2><table><thead><tr><th>Scope</th><th>Cap</th><th>Reserved</th><th>Spent</th></tr></thead><tbody>%s</tbody></table><p class='meta'>Prices: 2026-12-official-docs. Costs are program estimates, not invoices. Unknown calls remain held until manual resolution.</p></aside></div>" % (
+        "".join("<tr><td class='mono'>%s<br>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (ui.esc(b[0]), ui.esc(b[1]), ui.esc(b[2]), ui.esc(b[3]), ui.esc(b[4])) for b in budget)
+        or "<tr><td colspan='4'>No budget periods.</td></tr>")
+    return page("AI Gateway", body, active="/ai")
+
+
+def tools_page(conn):
+    tools = [
+        ("PyMuPDF", "PDF parsing", "installed", "mupdf / local library"),
+        ("pdfplumber", "PDF layout", "installed", "local library"),
+        ("pypdf", "PDF fallback", "available", "not wired in current parser"),
+        ("Docling", "structured PDF", "evaluated", "adapter not enabled"),
+        ("Trafilatura", "web extraction", "evaluated", "adapter not enabled"),
+        ("Playwright", "web capture", "evaluated", "not enabled"),
+        ("APScheduler", "scheduling", "evaluated", "DB task_runs used"),
+        ("Tenacity", "retry", "evaluated", "bounded retry in Gateway"),
+        ("pgvector", "vector index", "extension", "migration 009 only; no embeddings"),
+        ("Instructor", "structured LLM", "evaluated", "JSON schema validated in service"),
+        ("LangExtract", "structured LLM", "evaluated", "not enabled"),
+    ]
+    body = ui.page_head("Tools", "Tool management", "工具优先作为依赖库/适配器接入现有业务链；不复制完整产品，不建平行管线。")
+    body += "<table><thead><tr><th>Tool</th><th>Function</th><th>Status</th><th>Integration note</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td><strong>%s</strong></td><td>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
+            ui.esc(t), ui.esc(f), ui.tag(s, "ok" if s == "installed" else "pending"), ui.esc(n)) for t, f, s, n in tools))
+    body += "<div class='notice warn'><strong>No credentials or license claims are inferred.</strong> Installed libraries are used through existing adapters; evaluated tools require a separate install/license review.</div>"
+    return page("Tools", body, active="/tools")
+
+
+def monitoring_page(conn, projects):
+    counts = {}
+    for t in ("sources","documents","chunks","knowledge_units","knowledge_evidence","evidence_spans","evidence_reviews","model_calls","task_runs","extraction_candidates"):
+        try: counts[t] = conn.execute("SELECT count(*) FROM " + t).fetchone()[0]
+        except Exception: counts[t] = "n/a"
+    mig = conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0]
+    body = ui.page_head("System", "Monitoring", "本地运行、数据库、迁移和审计边界。")
+    body += "<div class='grid'><section class='panel col-6'><h2>Database</h2><dl class='kv'>%s</dl></section><aside class='panel col-6'><h2>Boundary</h2><dl class='kv'><dt>Mode</dt><dd>local single workstation</dd><dt>Real AI</dt><dd>Gateway + BudgetGuard + AuditStore</dd><dt>Persistent DB writes</dt><dd>UI only through services; this page is read-only</dd><dt>Migrations</dt><dd>%s</dd></dl></aside></div>" % (
+        "".join("<dt>%s</dt><dd>%s</dd>" % (ui.esc(k), ui.esc(v)) for k, v in counts.items()), mig)
+    body += "<h2>Projects</h2><table><thead><tr><th>Project</th><th>Status</th><th>Sources</th><th>Evidence</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (ui.esc(p["name"]), ui.status_tag(p.get("status")), len(p.get("sources", [])), len(_evidence_rows(conn, p)) if _source_ids(p) else 0) for p in projects)
+        or "<tr><td colspan='4'>No projects.</td></tr>")
+    return page("Monitoring", body, active="/monitoring")
+
+
+def project_knowledge(conn, p):
+    sids = _source_ids(p)
+    rows = conn.execute("""SELECT u.code,u.kind,u.statement,s.title,u.locator,u.review_state,u.evidence_status,
+                                  (SELECT count(*) FROM knowledge_evidence e WHERE e.knowledge_unit_id=u.id)
+                           FROM knowledge_units u JOIN sources s ON s.id=u.source_id
+                           WHERE u.source_id=ANY(%s) AND u.deleted_at IS NULL ORDER BY u.code""", (sids,)).fetchall() if sids else []
+    body = ui.page_head("Knowledge", "Knowledge cards", "当前项目的事实/概念/方法卡；审核状态与 Evidence 数量。")
+    body += "<table><thead><tr><th>Code</th><th>Kind</th><th>Statement</th><th>Source / locator</th><th>Review</th><th>Evidence</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s<br><span class='meta'>%s</span></td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(r[0]), ui.esc(r[1]), ui.esc(r[2]), ui.esc(r[3]), ui.esc(r[4]),
+            ui.status_tag(r[5]), ui.esc(r[7])) for r in rows) or "<tr><td colspan='6'>No knowledge cards.</td></tr>")
+    return page("Knowledge", body, project=p, project_active="knowledge")
+
+
+def project_tasks(conn, p):
+    sids = _source_ids(p)
+    rows = conn.execute("""SELECT id,task_type,status,attempts,created_at,error_class FROM task_runs
+                           WHERE task_type IN ('parse','extract','research','backup')
+                           ORDER BY created_at DESC LIMIT 100""").fetchall()
+    body = ui.page_head("Task Center", "Project tasks", "当前本地任务记录；失败/需人工状态不被隐藏。")
+    body += "<table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='meta'>%s</td><td>%s</td></tr>" % (
+            ui.esc(r[0]), ui.esc(r[1]), ui.status_tag(r[2]), ui.esc(r[3]), ui.esc(str(r[4])[:19]), ui.esc(r[5] or "")) for r in rows)
+        or "<tr><td colspan='6'>No task records.</td></tr>")
+    return page("Task Center", body, project=p, project_active="tasks")
+
+
+def project_ai(conn, p):
+    calls = conn.execute("""SELECT request_id,model,status,total_tokens,cost_estimated,price_version,started_at
+                            FROM model_calls ORDER BY started_at DESC LIMIT 50""").fetchall()
+    body = ui.page_head("AI Gateway", "Project AI", "所有调用都经 Gateway；估算费用、价格版本和 unknown 状态可审计。")
+    body += "<table><thead><tr><th>Request</th><th>Model</th><th>Status</th><th>Tokens</th><th>Est. USD</th><th>Price</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(c[0]), ui.esc(c[1]), ui.status_tag(c[2]), ui.esc(c[3]), ui.esc(c[4]), ui.esc(c[5])) for c in calls)
+        or "<tr><td colspan='6'>No model calls.</td></tr>")
+    body += "<p class='meta'>No key value is displayed. Real calls require explicit provider authorization; mock tests never become billed calls.</p>"
+    return page("AI Gateway", body, project=p, project_active="ai")
+
+
+def project_findings(conn, p):
+    body = ui.page_head("Findings", "Project findings", "Findings are research artifacts, not Evidence. verified_fact requires human confirmation and supporting evidence.")
+    body += "<div class='notice warn'>Findings are produced in the Research workspace. This view intentionally does not auto-promote findings from Evidence.</div><p><a class='button' href='/research'>Open Research</a></p>"
+    return page("Findings", body, project=p, project_active="findings")
+
+
+def project_research(conn, p):
+    body = ui.page_head("Research", "Project research", "项目级研究入口：资料、Evidence、冲突、报告通过现有项目工作区串联。")
+    body += "<div class='module-grid'>%s</div>" % "".join(
+        "<a class='module' href='%s'><div class='kicker'>%s</div><strong>%s</strong></a>" % (href, ui.esc(k), ui.esc(k)) for k, href in (
+            ("Sources", "/p/%s/sources" % p["project_id"]), ("Documents", "/p/%s/documents" % p["project_id"]),
+            ("Evidence", "/p/%s/review" % p["project_id"]), ("Analysis", "/p/%s/analysis" % p["project_id"]),
+            ("Conflicts", "/p/%s/conflicts" % p["project_id"]), ("Reports", "/p/%s/report" % p["project_id"]),
+            ("Tasks", "/p/%s/tasks" % p["project_id"]), ("AI Gateway", "/p/%s/ai" % p["project_id"])))
+    return page("Research", body, project=p, project_active="overview")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "UNSHELTERED/1.0"
 
@@ -738,6 +1100,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(settings_page(conn, proj.list_projects(PROJECTS_ROOT)))
             finally:
                 conn.close()
+        global_pages = {
+            "inbox": lambda c, ps: inbox_page(c, ps),
+            "sources": lambda c, ps: global_sources(c, ps),
+            "documents": lambda c, ps: global_documents(c, ps),
+            "reader": lambda c, ps: global_reader(c, ps),
+            "evidence": lambda c, ps: global_evidence(c, ps),
+            "knowledge": lambda c, ps: global_knowledge(c, ps),
+            "research": lambda c, ps: research_page(c, ps),
+            "findings": lambda c, ps: findings_page(c, ps),
+            "conflicts": lambda c, ps: conflicts_page(c, ps),
+            "reports": lambda c, ps: reports_page_global(c, ps),
+            "tasks": lambda c, ps: tasks_page(c),
+            "ai": lambda c, ps: ai_gateway_page(c),
+            "tools": lambda c, ps: tools_page(c),
+            "monitoring": lambda c, ps: monitoring_page(c, ps),
+        }
+        if len(parts) == 1 and parts[0] in global_pages:
+            conn = conn_ctx()
+            try:
+                return self._send(global_pages[parts[0]](conn, proj.list_projects(PROJECTS_ROOT)))
+            finally:
+                conn.close()
         if len(parts) >= 2 and parts[0] == "p":
             pid = parts[1]
             try:
@@ -749,8 +1133,18 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(dashboard(conn, p))
                     if parts[2] == "sources":
                         return self._send(sources_page(p))
-                    if parts[2] == "reader":
+                    if parts[2] in ("reader", "documents"):
                         return self._send(reader_index(conn, p))
+                    if parts[2] == "knowledge":
+                        return self._send(project_knowledge(conn, p))
+                    if parts[2] == "tasks":
+                        return self._send(project_tasks(conn, p))
+                    if parts[2] == "ai":
+                        return self._send(project_ai(conn, p))
+                    if parts[2] == "findings":
+                        return self._send(project_findings(conn, p))
+                    if parts[2] == "research":
+                        return self._send(project_research(conn, p))
                     if parts[2] == "review":
                         return self._send(review_page(conn, p, (q.get("evidence_id") or [None])[0]))
                     if parts[2] in ("analysis", "conflicts"):
@@ -772,6 +1166,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(r.get("markdown", ""), 200, "text/markdown; charset=utf-8")
                     if parts[2] == "doc" and len(parts) == 4:
                         return self._send(reader(conn, p, parts[3], (q.get("chunk") or [None])[0]))
+                    if parts[2] == "file" and len(parts) == 4:
+                        conn.close()
+                        return self._source_file(pid, parts[3])
                 finally:
                     conn.close()
             except Exception as exc:  # noqa: BLE001
@@ -858,6 +1255,37 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             return self._error(exc)
         return self._error("Not found", 404)
+
+    def _source_file(self, pid, source_file_id):
+        p = proj.get_project(pid, PROJECTS_ROOT)
+        conn = conn_ctx()
+        try:
+            row = conn.execute("""SELECT f.storage_path,f.mime,f.size_bytes
+                                  FROM source_files f JOIN sources s ON s.id=f.source_id
+                                  WHERE f.id=%s""", (source_file_id,)).fetchone()
+            if not row:
+                raise ValueError("source file 不存在")
+            if not any(str(s.get("source_id")) == str(conn.execute(
+                    "SELECT source_id FROM source_files WHERE id=%s", (source_file_id,)).fetchone()[0])
+                       for s in p.get("sources", [])):
+                raise ValueError("source file 不属于本项目")
+            path = os.path.realpath(row[0])
+            allowed = [os.path.realpath(STORAGE_ROOT), os.path.realpath("managed_storage")]
+            if not any(path == root or path.startswith(root + os.sep) for root in allowed):
+                raise ValueError("文件路径不在受控存储目录")
+            if not os.path.isfile(path):
+                raise ValueError("原始文件不存在")
+            ctype = row[1] or "application/octet-stream"
+            with open(path, "rb") as fh:
+                data = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", "inline; filename=%s" % os.path.basename(path))
+            self.end_headers()
+            self.wfile.write(data)
+        finally:
+            conn.close()
 
     def _redirect(self, path):
         self.send_response(303)
