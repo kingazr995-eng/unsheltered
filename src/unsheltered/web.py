@@ -46,6 +46,19 @@ MAX_BODY = 40 * 1024 * 1024
 CSRF_TOKEN = secrets.token_urlsafe(32)
 ALLOWED_HOSTS = set()
 
+
+class MultiForm(dict):
+    """URL-encoded form that preserves repeated fields but keeps fget() compatible."""
+    def getfirst(self, key, default=""):
+        value = self.get(key, default)
+        if isinstance(value, list):
+            return value[0] if value else default
+        return value
+
+    def getlist(self, key):
+        value = self.get(key, [])
+        return list(value) if isinstance(value, list) else ([value] if value else [])
+
 CSS = """
 :root{--ink:#111;--paper:#f4f1e8;--accent:#d6211f;--muted:#666;--line:#111}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -530,6 +543,18 @@ def reports_page(conn, p):
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div><div class='item'><div class='n'>%s</div><div class='l'>versions</div></div></div>" % (
         len(accepted), len(pending), len(p.get("conflicts", [])), len(p.get("report_versions", [])))
     body += "<div class='grid'><section class='panel col-8'><h2>Report structure</h2><ol><li>研究问题与方法</li><li>来源目录</li><li>已接受证据与引用</li><li>待审核与拒绝证据</li><li>跨来源争议</li><li>未解决问题</li><li>限制与适用范围</li></ol><p class='meta'>The generated report contains only accepted Evidence as findings; pending/rejected remain visibly separate.</p><form method='post' action='/p/%s/report'><button>Generate report version</button></form></section>" % p["project_id"]
+    finding_rows = []
+    try:
+        from .services.findings import list_findings
+        finding_rows = [f for f in list_findings(conn, research_id=p["project_id"], limit=100)
+                        if f["status"] == "confirmed"]
+    except Exception:
+        finding_rows = []
+    checkboxes = "".join("<label class='check'><input type='checkbox' name='finding_id' value='%s'> %s <span class='meta'>%s</span></label>" % (
+        ui.esc(f["id"]), ui.esc(f["statement"][:100]), ui.esc(f["finding_type"])) for f in finding_rows)
+    body += "<div class='panel'><h2>Findings → Report</h2><form method='post' action='/p/%s/report/findings'>%s<label>Report title<input name='title' value='%s'></label><button>Generate findings snapshot</button></form><p class='meta'>Only confirmed Findings with supporting Evidence are accepted. The snapshot freezes finding statements and evidence quotes.</p></div>" % (
+        p["project_id"], checkboxes or "<p class='meta'>No confirmed Findings for this research ID.</p>",
+        ui.esc(p["name"]))
     body += "<aside class='panel col-4'><h2>Versions</h2>%s</aside></div>" % (
         "".join("<p><a href='/p/%s/report/%s'>v%s</a> %s <span class='meta'>%s</span> · <a href='/p/%s/report/%s/download'>download</a></p>" % (
             p["project_id"], x.get("version"), x.get("version"), ui.status_tag(x.get("status") or "draft"), ui.esc(str(x.get("created_at") or "")[:19].replace("T", " ")), p["project_id"], x.get("version")) for x in p.get("report_versions", [])) or "<p class='meta'>No report versions.</p>")
@@ -540,13 +565,35 @@ def reports_page(conn, p):
     return page("Report Studio", body, project=p, project_active="reports")
 
 
+def report_impact_page(conn, p, version):
+    from .services.research_report import impact_analysis
+    try:
+        data = impact_analysis(conn, p["project_id"], version, root=PROJECTS_ROOT)
+    except Exception as exc:
+        return page("Impact analysis", "<h1>Impact analysis</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 400
+    rows = "".join("<tr><td class='mono'>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
+        ui.esc(x.get("finding_id")), ui.esc(", ".join(x.get("reasons") or [x.get("reason", "")])),
+        ui.esc(x.get("section") or "")) for x in data.get("affected", []))
+    body = ui.page_head("Report impact", "Impact analysis / v%s" % version, "比较报告快照中的 Finding 与当前 Finding；旧报告文件不静默修改。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>snapshot findings</div></div><div class='item'><div class='n'>%s</div><div class='l'>affected</div></div><div class='item'><div class='n'>%s</div><div class='l'>snapshot hash</div></div></div>" % (
+        data.get("finding_count", 0), data.get("affected_count", 0), ui.esc(str(data.get("report_snapshot_sha256", ""))[:16]))
+    body += "<table><thead><tr><th>Finding</th><th>Reason</th><th>Section</th></tr></thead><tbody>%s</tbody></table>" % (
+        rows or "<tr><td colspan='3'>No affected Finding.</td></tr>")
+    body += "<p><a class='button ghost' href='/p/%s/report/%s'>← Report v%s</a></p>" % (p["project_id"], version, version)
+    return page("Impact analysis", body, project=p, project_active="reports")
+
+
 def report_view(conn, p, version):
     r = proj.get_report(p["project_id"], version, PROJECTS_ROOT)
     status = r.get("structured", {}).get("status", "draft")
     body = ui.page_head("Report Studio", "%s / v%s" % (p["name"], version), "系统汇总版本；不是正式审批成果。")
     body += "<div class='notice warn'><strong>%s</strong> · This is not an approved report. Only accepted Evidence appears as findings; pending/rejected/needs_revision are listed separately.</div>" % ui.status_tag(status)
-    body += "<div class='toolbar'><a class='button alt' href='/p/%s/report/%s/download'>Download Markdown</a><a class='button ghost' href='/p/%s/report'>← Reports</a></div>" % (
-        p["project_id"], version, p["project_id"])
+    structured = r.get("structured", {})
+    body += "<div class='toolbar'><a class='button alt' href='/p/%s/report/%s/download'>Download Markdown</a><a class='button ghost' href='/p/%s/report/%s/impact'>Impact analysis</a><a class='button ghost' href='/p/%s/report'>← Reports</a></div>" % (
+        p["project_id"], version, p["project_id"], version, p["project_id"])
+    if structured.get("kind") == "findings_report":
+        body += "<div class='notice'><strong>Findings snapshot</strong> · %s findings · sha256 %s</div>" % (
+            len(structured.get("finding_snapshot", [])), ui.esc(structured.get("snapshot_sha256", ""))[:16])
     body += "<article class='panel serif' style='font-size:16px;line-height:1.7'>%s</article>" % md_html(r.get("markdown", ""))
     return page("Report v%s" % version, body, project=p, project_active="reports")
 
@@ -891,11 +938,12 @@ def conflicts_page(conn, projects):
         for c in p.get("conflicts", []):
             rows.append((p, c))
     body = ui.page_head("Conflicts", "Conflicts", "冲突是研究材料的一部分，不自动合并；每个冲突保留双方陈述、类型和解决状态。")
-    body += "<table><thead><tr><th>Project</th><th>Issue</th><th>Claim A</th><th>Claim B</th><th>Type</th><th>Status</th></tr></thead><tbody>%s</tbody></table>" % (
-        "".join("<tr><td><a href='/p/%s/analysis'>%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+    body += "<table><thead><tr><th>Project</th><th>Issue</th><th>Claim A</th><th>Claim B</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td><a href='/p/%s/analysis'>%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><form method='post' action='/conflicts/%s/resolve' style='display:inline'><input type='hidden' name='project_id' value='%s'><select name='status'><option>retained</option><option>resolved</option><option>needs_investigation</option></select><input name='reviewer' placeholder='reviewer' required><input name='reason' placeholder='reason' required><button class='small'>Adjudicate</button></form></td></tr>" % (
             ui.esc(p["project_id"]), ui.esc(p["name"]), ui.esc(c.get("issue")), ui.esc(c.get("claim_a")),
-            ui.esc(c.get("claim_b")), ui.esc(c.get("type")), ui.status_tag(c.get("status"))) for p, c in rows)
-        or "<tr><td colspan='6'>No recorded conflicts.</td></tr>")
+            ui.esc(c.get("claim_b")), ui.esc(c.get("type")), ui.status_tag(c.get("status")),
+            ui.esc(c.get("id")), ui.esc(p["project_id"])) for p, c in rows)
+        or "<tr><td colspan='7'>No recorded conflicts.</td></tr>")
     return page("Conflicts", body, active="/conflicts")
 
 
@@ -1303,6 +1351,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(operations_page(conn, p))
                     if parts[2] in ("report", "reports") and len(parts) == 3:
                         return self._send(reports_page(conn, p))
+                    if parts[2] == "report" and len(parts) == 4 and parts[3] == "findings":
+                        return self._send(reports_page(conn, p))
+                    if parts[2] == "report" and len(parts) == 5 and parts[4] == "impact":
+                        return self._send(report_impact_page(conn, p, int(parts[3])))
                     if parts[2] == "report" and len(parts) == 4:
                         if parts[3] == "compare":
                             return self._send(report_compare(conn, p,
@@ -1337,11 +1389,20 @@ class Handler(BaseHTTPRequestHandler):
                                                  "CONTENT_TYPE": self.headers.get("Content-Type")})
             else:
                 raw = self.rfile.read(length).decode("utf-8")
-                form = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+                form = MultiForm(parse_qs(raw, keep_blank_values=True))
             if not self._origin_ok():
                 return self._error("非法 Origin。拒绝跨站请求。", 403)
             if not self._csrf_ok(form):
                 return self._error("CSRF 校验失败。请刷新页面后重试。", 403)
+            if len(parts) == 3 and parts[0] == "conflicts" and parts[2] == "resolve":
+                from .services.research_report import resolve_conflict
+                pid = fget(form, "project_id", "")
+                resolve_conflict(pid, parts[1], status=fget(form, "status", "retained"),
+                                 resolution=fget(form, "resolution", fget(form, "reason", "")),
+                                 reviewer=fget(form, "reviewer", ""),
+                                 reason=fget(form, "reason", ""), actor="web",
+                                 root=PROJECTS_ROOT)
+                return self._redirect("/conflicts")
             if parts == ["findings"]:
                 from .services.findings import create_finding
                 conn = conn_ctx()
@@ -1445,6 +1506,14 @@ class Handler(BaseHTTPRequestHandler):
                                           status=fget(form, "status", "unresolved"),
                                           note=fget(form, "note", ""), root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/analysis" % pid)
+                    if len(parts) == 4 and parts[2] == "report" and parts[3] == "findings":
+                        from .services.research_report import build_findings_report
+                        ids = form.getlist("finding_id") if hasattr(form, "getlist") else [fget(form, "finding_id")]
+                        ids = [x for x in ids if x]
+                        result = build_findings_report(conn, pid, research_id=pid,
+                                                       title=fget(form, "title", p["name"]),
+                                                       finding_ids=ids, actor="web", root=PROJECTS_ROOT)
+                        return self._redirect("/p/%s/report/%s" % (pid, result["version"]))
                     if parts[2] == "report":
                         md, structured = compose_report(conn, p)
                         proj.save_report(pid, markdown=md, structured=structured, root=PROJECTS_ROOT)
