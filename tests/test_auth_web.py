@@ -182,3 +182,12 @@ def test_retrieval_candidate_accept_reject_http(authweb):
     page = alice.get("/p/%s/retrieval" % p)
     assert page["status"] == 200
     assert b"accepted" in page["body"] and b"rejected" in page["body"]
+    conn = open_guarded(authweb["settings"], authweb["pgdata"], autocommit=True)
+    try:
+        reviewer = conn.execute("""SELECT reviewer FROM evidence_reviews er
+                                   JOIN knowledge_evidence e ON e.id=er.evidence_id
+                                   WHERE e.knowledge_unit_id=(SELECT id FROM knowledge_units
+                                       WHERE code='HTTP-CAND') ORDER BY er.created_at DESC LIMIT 1""").fetchone()
+        assert reviewer and reviewer[0] == "user:alice"
+    finally:
+        conn.close()

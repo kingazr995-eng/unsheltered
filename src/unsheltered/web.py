@@ -1479,6 +1479,11 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return local_auth.is_admin(user["username"])
 
+    def _reviewer(self, user):
+        if user is None:
+            return current_reviewer()["reviewer"]
+        return "user:" + user["username"]
+
     def _projects(self, user):
         projects = proj.list_projects(PROJECTS_ROOT)
         if user is None:
@@ -1859,7 +1864,7 @@ class Handler(BaseHTTPRequestHandler):
                         else:
                             from .services.evidence_store import promote_candidate
                             promote_candidate(conn, parts[3], unit_code=fget(form, "unit_code", ""),
-                                              reviewer=current_reviewer()["reviewer"],
+                                              reviewer=self._reviewer(user),
                                               reason=fget(form, "reason", ""))
                             set_candidate_status(conn, pid, parts[3], "accepted")
                             proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
@@ -1910,13 +1915,13 @@ class Handler(BaseHTTPRequestHandler):
                         if current and current.get("decision") == fget(form, "decision") and current.get("reason") == fget(form, "reason"):
                             return self._redirect("/p/%s/review" % pid)
                         record_review(conn, fget(form, "evidence_id"), fget(form, "decision"),
-                                      current_reviewer()["reviewer"], fget(form, "reason", ""))
+                                      self._reviewer(user), fget(form, "reason", ""))
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/review" % pid)
                     if parts[2] == "revise":
                         _assert_evidence_project(conn, p, fget(form, "evidence_id"))
                         revised = revise_evidence(conn, fget(form, "evidence_id"), quote=fget(form, "quote", ""),
-                                                   reviewer=current_reviewer()["reviewer"],
+                                                   reviewer=self._reviewer(user),
                                                    reason=fget(form, "reason", ""))
                         old_meta = dict(p.get("evidence_meta", {}).get(fget(form, "evidence_id"), {}))
                         if old_meta:
@@ -1987,7 +1992,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 4 and parts[2] == "candidate" and parts[3] == "promote":
                         _assert_candidate_project(conn, p, fget(form, "candidate_key"))
                         promoted = promote_candidate(conn, fget(form, "candidate_key"), unit_code=fget(form, "unit_code"),
-                                                     reviewer=current_reviewer()["reviewer"],
+                                                     reviewer=self._reviewer(user),
                                                      reason=fget(form, "reason", ""))
                         from .services.retrieval_candidates import set_candidate_status
                         try:
