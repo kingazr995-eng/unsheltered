@@ -55,48 +55,62 @@ def validate_url(url: str) -> str:
     return url
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def _peer_public(resp) -> None:
-    """Reject a connection whose actual peer is private, even after DNS lookup."""
-    try:
-        sock = resp.fp.raw._sock
-        peer = sock.getpeername()[0]
-        ip = ipaddress.ip_address(peer)
-        if os.environ.get("UNSHELTERED_ALLOW_LOOPBACK_FETCH") == "1" and (ip.is_loopback or peer == "::1"):
-            return
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            raise FeedError("SSRF 拒绝：实际连接地址为私有/本机")
-    except FeedError:
-        raise
-    except Exception:
-        # Socket introspection is not available on every Python/SSL build;
-        # initial URL validation and per-redirect validation still apply.
-        return
+def _resolve_public(host: str, port: int):
+    """Resolve all A/AAAA addresses and require every address to be allowed."""
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    ips = []
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        allowed_loop = (os.environ.get("UNSHELTERED_ALLOW_LOOPBACK_FETCH") == "1"
+                        and (ip.is_loopback or info[4][0] == "::1"))
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast) and not allowed_loop:
+            raise FeedError("SSRF 拒绝：解析结果包含私有/本机地址")
+        ips.append(str(ip))
+    if not ips:
+        raise FeedError("DNS 无可用地址")
+    return ips[0]
 
 
 def _fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: int = TIMEOUT,
            max_redirects: int = 5) -> bytes:
+    """Pin the connection to a validated DNS result; revalidate every redirect.
+
+    We do not rely on urllib's implicit resolution/redirect because that would
+    allow a second DNS lookup after validation (DNS rebinding).
+    """
+    import http.client, ssl
     current = validate_url(url)
-    opener = urllib.request.build_opener(_NoRedirect)
     for _ in range(max_redirects + 1):
-        req = urllib.request.Request(current, headers={"User-Agent": UA, "Accept": "*/*"})
+        p = urllib.parse.urlparse(current)
+        host = p.hostname
+        port = p.port or (443 if p.scheme == "https" else 80)
+        ip = _resolve_public(host, port)
+        host_header = p.netloc.split("@")[-1]
+        path = urllib.parse.urlunparse(("", "", p.path or "/", p.params, p.query, ""))
+        if p.scheme == "https":
+            ctx = ssl.create_default_context()
+            conn = http.client.HTTPSConnection(ip, port, timeout=timeout,
+                                               context=ctx, server_hostname=host)
+        else:
+            conn = http.client.HTTPConnection(ip, port, timeout=timeout)
         try:
-            resp = opener.open(req, timeout=timeout)
-        except urllib.error.HTTPError as exc:
-            if exc.code in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
-                current = validate_url(urllib.parse.urljoin(current, exc.headers["Location"]))
+            conn.request("GET", path, headers={"Host": host_header, "User-Agent": UA,
+                                               "Accept": "*/*"})
+            resp = conn.getresponse()
+            location = resp.getheader("Location")
+            status = resp.status
+            if status in (301, 302, 303, 307, 308) and location:
+                current = validate_url(urllib.parse.urljoin(current, location))
                 continue
-            raise
-        with resp:
-            _peer_public(resp)
+            if status >= 400:
+                raise FeedError("HTTP %s" % status)
             data = resp.read(max_bytes + 1)
             if len(data) > max_bytes:
                 raise FeedError("响应超过 %d bytes 上限" % max_bytes)
             return data
+        finally:
+            conn.close()
     raise FeedError("重定向次数超过上限")
 
 

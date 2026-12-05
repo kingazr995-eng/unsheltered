@@ -124,3 +124,61 @@ def test_client_cannot_forge_identity(authweb):
     fake = Client(authweb["port"], "admin", "wrongpassword")
     assert fake.get("/p/%s" % p)["status"] == 401
     assert fake.get("/api/projects")["status"] == 401
+
+
+def test_feed_embedding_retrieval_http_acl(authweb):
+    admin = Client(authweb["port"], "admin", "adminpass123")
+    alice = Client(authweb["port"], "alice", "alicepass123")
+    viewer = Client(authweb["port"], "viewer", "viewerpass123")
+    p = _project(admin, "R5 ACL")
+    auth.grant_project("admin", p, "alice", "researcher", path=authweb["auth_file"])
+    auth.grant_project("admin", p, "viewer", "viewer", path=authweb["auth_file"])
+    anon = Client(authweb["port"])
+    for suffix in ("feeds", "embeddings", "retrieval"):
+        assert anon.get("/p/%s/%s" % (p, suffix))["status"] == 401
+        assert alice.get("/p/%s/%s" % (p, suffix))["status"] == 200
+        assert viewer.get("/p/%s/%s" % (p, suffix))["status"] == 200
+    # Viewer cannot mutate feed / embedding index.
+    viewer.token = json.loads(viewer.get("/api/csrf")["body"])["csrf_token"]
+    assert viewer.post("/p/%s/feeds" % p, {"url": "file:///etc/passwd"})["status"] == 403
+    assert viewer.post("/p/%s/embeddings/sync" % p, {})["status"] == 403
+    # Researcher can add a feed (no fetch is performed here).
+    alice.token = json.loads(alice.get("/api/csrf")["body"])["csrf_token"]
+    # Invalid URL is rejected by the feed validator after passing project ACL.
+    assert alice.post("/p/%s/feeds" % p, {"url": "file:///etc/passwd"})["status"] == 400
+    assert alice.post("/p/%s/embeddings/sync" % p, {})["status"] == 303
+
+
+def test_retrieval_candidate_accept_reject_http(authweb):
+    from dbtest import open_guarded
+    from test_b2_knowledge_brief import _seed
+    from unsheltered.services.project_sources import bind_source
+    from unsheltered.services.retrieval_candidates import create_retrieval_candidate
+    admin = Client(authweb["port"], "admin", "adminpass123")
+    alice = Client(authweb["port"], "alice", "alicepass123")
+    p = _project(admin, "Candidate UI")
+    auth.grant_project("admin", p, "alice", "researcher", path=authweb["auth_file"])
+    conn = open_guarded(authweb["settings"], authweb["pgdata"], autocommit=True)
+    try:
+        seed = _seed(conn)
+        bind_source(conn, p, str(seed["sid"]), actor="test")
+        chunk = conn.execute("""SELECT c.id,c.body,d.id,d.source_id FROM chunks c
+                               JOIN documents d ON d.id=c.document_id
+                               WHERE c.document_id=%s LIMIT 1""", (seed["did"],)).fetchone()
+        hit = {"chunk_id": str(chunk[0]), "source_id": str(chunk[3]),
+               "document_id": str(chunk[2]), "source_title": "seed",
+               "locator": "p.1", "distance": 0.1}
+        c1 = create_retrieval_candidate(conn, project_id=p, query="accept", hit=hit, rank=1)
+        c2 = create_retrieval_candidate(conn, project_id=p, query="reject", hit=hit, rank=2)
+    finally:
+        conn.close()
+    alice.token = json.loads(alice.get("/api/csrf")["body"])["csrf_token"]
+    accept = alice.post("/p/%s/retrieval/%s/accept" % (p, c1["candidate_key"]),
+                        {"unit_code": "HTTP-CAND", "reason": "reviewed"})
+    assert accept["status"] == 303, accept
+    reject = alice.post("/p/%s/retrieval/%s/reject" % (p, c2["candidate_key"]),
+                        {"reason": "not relevant"})
+    assert reject["status"] == 303, reject
+    page = alice.get("/p/%s/retrieval" % p)
+    assert page["status"] == 200
+    assert b"accepted" in page["body"] and b"rejected" in page["body"]

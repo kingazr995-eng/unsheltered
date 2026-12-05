@@ -11,6 +11,8 @@ MODEL_REVISION = "ac6781cd1cf88b8306a536d7c9d18a5bd57cc14b"
 MODEL_ONNX_SHA256 = "0cf1883fee81c63819a44e2ba0efa51d4043d9759685a4ebebbde97e0623d15c"
 CACHE_DIR = os.environ.get("UNSHELTERED_EMBEDDING_CACHE", ".models/fastembed")
 DIM = 1024
+MANIFEST_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))))), "benchmarks", "embedding_model_manifest.json")
 # Retrieval is pinned to exactly this model + revision. Vectors with another
 # model/revision are never mixed into the default result set.
 CURRENT_MODEL = MODEL_NAME
@@ -25,19 +27,55 @@ class EmbeddingError(RuntimeError):
     pass
 
 
+def _snapshot_dir() -> str:
+    import glob
+    snapshots = glob.glob(os.path.join(
+        CACHE_DIR, "models--qdrant--multilingual-e5-large-onnx", "snapshots", "*"))
+    if not snapshots:
+        raise EmbeddingError("模型快照不存在：%s" % CACHE_DIR)
+    return snapshots[0]
+
+
+def verify_model(snapshot: Optional[str] = None, *,
+                 expected_sha256: Optional[str] = None,
+                 expected_revision: Optional[str] = None) -> Dict[str, Any]:
+    """Verify model revision and ONNX data SHA without modifying files."""
+    snapshot = snapshot or _snapshot_dir()
+    expected_revision = expected_revision or MODEL_REVISION
+    expected_sha256 = expected_sha256 or MODEL_ONNX_SHA256
+    if os.path.basename(os.path.realpath(snapshot)) != expected_revision:
+        raise EmbeddingError("模型 revision 不匹配：%s != %s" % (
+            os.path.basename(os.path.realpath(snapshot)), expected_revision))
+    if os.path.exists(MANIFEST_PATH):
+        with open(MANIFEST_PATH, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        if manifest.get("revision") != expected_revision:
+            raise EmbeddingError("manifest revision 与运行时 revision 不一致")
+        if manifest.get("onnx_sha256") != expected_sha256:
+            raise EmbeddingError("manifest SHA-256 与运行时期望不一致")
+    data = os.path.realpath(os.path.join(snapshot, "model.onnx_data"))
+    if not os.path.isfile(data):
+        raise EmbeddingError("模型 ONNX 数据文件不存在：%s" % data)
+    h = hashlib.sha256()
+    with open(data, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(block)
+    actual = h.hexdigest()
+    if actual != expected_sha256:
+        raise EmbeddingError("模型 SHA-256 校验失败：%s != %s" % (actual, expected_sha256))
+    return {"snapshot": snapshot, "revision": expected_revision,
+            "sha256": actual, "path": data}
+
+
 def get_model():
     global _MODEL
     if _MODEL is None:
+        verify_model(_snapshot_dir())
         try:
             from fastembed import TextEmbedding
-            import glob
-            snapshots = glob.glob(os.path.join(
-                CACHE_DIR, "models--qdrant--multilingual-e5-large-onnx", "snapshots", "*"))
-            if not snapshots:
-                raise EmbeddingError("模型快照不存在：%s" % CACHE_DIR)
             _MODEL = TextEmbedding(model_name=MODEL_NAME, cache_dir=CACHE_DIR,
                                    providers=["CPUExecutionProvider"],
-                                   specific_model_path=snapshots[0])
+                                   specific_model_path=_snapshot_dir())
         except Exception as exc:  # noqa: BLE001
             raise EmbeddingError("Embedding 模型不可用：%s" % exc) from exc
     return _MODEL

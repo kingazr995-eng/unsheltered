@@ -709,10 +709,12 @@ def retrieval_page(conn, p, q=""):
     body = ui.page_head("Retrieval", "Retrieval → Evidence Review", "模型：%s · revision %s" % (MODEL_NAME, MODEL_REVISION[:12]))
     body += "<form class='toolbar' method='get' action='/p/%s/retrieval'><input name='q' value='%s' placeholder='语义/混合检索'><button>Search</button></form>" % (p["project_id"], ui.esc(q))
     body += "<section class='panel'><h2>Current candidates</h2><table><thead><tr><th>Query</th><th>Source</th><th>Locator</th><th>Quote</th><th>Model</th><th>Score</th><th>Status</th><th>Review</th></tr></thead><tbody>%s</tbody></table></section>" % (
-        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td class='serif'>%s</td><td class='mono'>%s/%s</td><td>%.4f</td><td>%s</td><td><a href='/p/%s/candidates'>candidate queue</a></td></tr>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td class='serif'>%s</td><td class='mono'>%s/%s</td><td>%.4f</td><td>%s</td><td>%s</td></tr>" % (
             ui.esc(r["query"]), ui.esc(r["source_title"]), ui.esc(r["locator"]),
             ui.esc((r["quote"] or "")[:160]), ui.esc(r["model"]), ui.esc(r["model_revision"][:8]),
-            r["score"], ui.status_tag(r["status"]), ui.esc(p["project_id"])) for r in rows)
+            r["score"], ui.status_tag(r["status"]),
+            ("<form method='post' action='/p/%s/retrieval/%s/accept' style='display:inline'><input name='unit_code' placeholder='unit code' required><input name='reason' placeholder='reason' required><button class='small'>Accept → Evidence Review</button></form><form method='post' action='/p/%s/retrieval/%s/reject' style='display:inline'><input name='reason' placeholder='reason' required><button class='ghost small'>Reject</button></form>" % (
+                p["project_id"], ui.esc(r["candidate_key"]), p["project_id"], ui.esc(r["candidate_key"]))) if r["status"] == "pending" else ("<a href='/p/%s/candidates'>candidate queue</a>" % p["project_id"])) for r in rows)
         or "<tr><td colspan='8'>No retrieval candidates.</td></tr>")
     body += "<section class='panel'><h2>Create candidate from hits</h2>%s</section>" % (
         "".join("<form method='post' action='/p/%s/retrieval' style='margin:8px 0'><input type='hidden' name='chunk_id' value='%s'><input type='hidden' name='source_id' value='%s'><input type='hidden' name='document_id' value='%s'><input type='hidden' name='score' value='%s'><input type='hidden' name='rank' value='%s'><input type='hidden' name='q' value='%s'><div class='meta'>%s · %s · %.4f</div><button class='small'>Create pending Evidence candidate</button></form>" % (
@@ -1850,6 +1852,18 @@ class Handler(BaseHTTPRequestHandler):
                         from .services.feeds import poll_all
                         poll_all(FEEDS_ROOT, INBOX_DIR, project_id=pid)
                         return self._redirect("/p/%s/feeds" % pid)
+                    if len(parts) == 5 and parts[2] == "retrieval" and parts[4] in ("accept", "reject"):
+                        from .services.retrieval_candidates import set_candidate_status
+                        if parts[4] == "reject":
+                            set_candidate_status(conn, pid, parts[3], "rejected")
+                        else:
+                            from .services.evidence_store import promote_candidate
+                            promote_candidate(conn, parts[3], unit_code=fget(form, "unit_code", ""),
+                                              reviewer=current_reviewer()["reviewer"],
+                                              reason=fget(form, "reason", ""))
+                            set_candidate_status(conn, pid, parts[3], "accepted")
+                            proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
+                        return self._redirect("/p/%s/retrieval" % pid)
                     if parts[2] == "retrieval":
                         from .services.retrieval_candidates import create_retrieval_candidate
                         hit = {"chunk_id": fget(form, "chunk_id", ""),

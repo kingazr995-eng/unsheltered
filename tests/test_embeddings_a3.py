@@ -87,3 +87,19 @@ def test_db_rejects_embedding_for_unbound_project(conn, tmp_path):
                 VALUES (%s,%s,%s,%s,1024,%s,%s::vector,'current')""",
                 (chunk, p["project_id"], MODEL_NAME, MODEL_REVISION,
                  "b" * 64, "[" + ",".join(["0"] * 1024) + "]"))
+
+
+def test_model_sha_and_revision_integrity(tmp_path):
+    from unsheltered.services.embeddings import verify_model
+    meta = verify_model()
+    assert meta["sha256"] == "0cf1883fee81c63819a44e2ba0efa51d4043d9759685a4ebebbde97e0623d15c"
+    assert meta["revision"]
+    # corrupted small fake snapshot: wrong SHA must fail
+    fake = tmp_path / "fake"; fake.mkdir()
+    (fake / "model.onnx_data").write_bytes(b"not-the-model")
+    with pytest.raises(Exception):
+        verify_model(str(fake), expected_sha256="0" * 64,
+                     expected_revision=fake.name)
+    # revision mismatch must fail
+    with pytest.raises(Exception):
+        verify_model(expected_revision="0" * 40)

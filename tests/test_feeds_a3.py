@@ -150,3 +150,27 @@ def test_scheduler_concurrent_tick_does_not_duplicate(local_site, tmp_path, monk
     created = sum(int(x.get("created", 0)) for r in results for x in r["ran"])
     assert created <= 2
     assert len(list((inbox).glob("feed-*.md"))) == created
+
+
+def test_dns_mixed_public_private_rejected(monkeypatch):
+    from unsheltered.services.feeds import FeedError, _fetch
+    def fake_getaddrinfo(host, port, *a, **k):
+        return [(2, 1, 6, '', ('93.184.216.34', port)),
+                (2, 1, 6, '', ('127.0.0.1', port))]
+    monkeypatch.setattr("socket.getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(FeedError):
+        _fetch("http://example.com/feed.xml")
+
+
+def test_connection_uses_resolved_ip(monkeypatch, local_site):
+    import http.client
+    from unsheltered.services import feeds as feed_mod
+    monkeypatch.setenv("UNSHELTERED_ALLOW_LOOPBACK_FETCH", "1")
+    seen = []
+    real_conn = http.client.HTTPConnection
+    class C(real_conn):
+        def __init__(self, host, port=None, *a, **k):
+            seen.append(host); super().__init__(host, port, *a, **k)
+    monkeypatch.setattr(http.client, "HTTPConnection", C)
+    feed_mod._fetch(local_site + "/feed.xml")
+    assert seen and all(h == "127.0.0.1" for h in seen)

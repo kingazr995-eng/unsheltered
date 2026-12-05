@@ -1,14 +1,309 @@
 {
-  "schema": "unsheltered-retrieval-eval-v1",
+  "schema": "unsheltered-retrieval-eval-v2",
   "marker": "SYNTHETIC",
+  "annotation_note": "40 条人工预标注 synthetic 查询；未根据模型输出反向修改。跨语言与近似查询的语义相关性仍需独立人工复核。",
   "documents": [
-    {"id":"D1","source":"S1","texts":["2024年甲县苹果产量为1200吨。","苹果价格受到运输成本影响。","该县苹果种植面积为一万亩。","苹果富含维生素和膳食纤维。"]},
-    {"id":"D2","source":"S2","texts":["2024年甲县小麦产量为800吨。","小麦价格与降雨量相关。","wheat production increased in 2024.","བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག"]}
+    {
+      "id": "D1",
+      "source": "SD1",
+      "texts": [
+        "2024年甲县苹果产量为1200吨。",
+        "苹果价格受到运输成本影响。",
+        "该县苹果种植面积为一万亩。",
+        "苹果富含维生素和膳食纤维。"
+      ]
+    },
+    {
+      "id": "D2",
+      "source": "SD2",
+      "texts": [
+        "2024年甲县小麦产量为800吨。",
+        "小麦价格与降雨量相关。",
+        "wheat production increased in 2024.",
+        "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག"
+      ]
+    }
   ],
   "queries": [
-    {"id":"CN","query":"苹果产量","relevant_text":"2024年甲县苹果产量为1200吨。"},
-    {"id":"BO","query":"བོད་ཡིག","relevant_text":"བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག"},
-    {"id":"EN","query":"wheat production","relevant_text":"wheat production increased in 2024."},
-    {"id":"MIX","query":"Tibetan 研究","relevant_text":"བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག"}
+    {
+      "id": "C01",
+      "query": "苹果产量",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C02",
+      "query": "苹果价格",
+      "relevant_text": "苹果价格受到运输成本影响。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C03",
+      "query": "苹果种植面积",
+      "relevant_text": "该县苹果种植面积为一万亩。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C04",
+      "query": "苹果营养",
+      "relevant_text": "苹果富含维生素和膳食纤维。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C05",
+      "query": "小麦产量",
+      "relevant_text": "2024年甲县小麦产量为800吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C06",
+      "query": "降雨量 小麦",
+      "relevant_text": "小麦价格与降雨量相关。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C07",
+      "query": "wheat production",
+      "relevant_text": "wheat production increased in 2024.",
+      "scenario": "en-en",
+      "note": ""
+    },
+    {
+      "id": "C08",
+      "query": "བོད་ཡིག",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "bo-bo",
+      "note": ""
+    },
+    {
+      "id": "C09",
+      "query": "Tibetan 研究",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "mix-mix",
+      "note": ""
+    },
+    {
+      "id": "C10",
+      "query": "苹果生产量",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "cn-synonym",
+      "note": ""
+    },
+    {
+      "id": "C11",
+      "query": "苹果汁",
+      "relevant_text": null,
+      "scenario": "cn-irrelevant",
+      "note": ""
+    },
+    {
+      "id": "C12",
+      "query": "运输成本",
+      "relevant_text": "苹果价格受到运输成本影响。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C13",
+      "query": "种植面积",
+      "relevant_text": "该县苹果种植面积为一万亩。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C14",
+      "query": "维生素",
+      "relevant_text": "苹果富含维生素和膳食纤维。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C15",
+      "query": "rainfall wheat",
+      "relevant_text": "小麦价格与降雨量相关。",
+      "scenario": "en-en",
+      "note": ""
+    },
+    {
+      "id": "C16",
+      "query": "barley",
+      "relevant_text": null,
+      "scenario": "en-irrelevant",
+      "note": ""
+    },
+    {
+      "id": "C17",
+      "query": "ཞིབ་འཇུག",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "bo-bo",
+      "note": ""
+    },
+    {
+      "id": "C18",
+      "query": "བོད",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "bo-bo",
+      "note": ""
+    },
+    {
+      "id": "C19",
+      "query": "Tibetan research",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "mix-en",
+      "note": ""
+    },
+    {
+      "id": "C20",
+      "query": "Tibetan 苹果",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "mix-cross",
+      "note": ""
+    },
+    {
+      "id": "C21",
+      "query": "apple",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "en-cross",
+      "note": ""
+    },
+    {
+      "id": "C22",
+      "query": "wheat",
+      "relevant_text": "wheat production increased in 2024.",
+      "scenario": "en-cross",
+      "note": ""
+    },
+    {
+      "id": "C23",
+      "query": "2024",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C24",
+      "query": "产量",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C25",
+      "query": "བོད་ཡིག 研究",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "mix-mix",
+      "note": ""
+    },
+    {
+      "id": "C26",
+      "query": "research",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "en-cross",
+      "note": ""
+    },
+    {
+      "id": "C27",
+      "query": "苹果",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C28",
+      "query": "小麦",
+      "relevant_text": "2024年甲县小麦产量为800吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C29",
+      "query": "降雨",
+      "relevant_text": "小麦价格与降雨量相关。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C30",
+      "query": "2024 苹果",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C31",
+      "query": "2024 小麦",
+      "relevant_text": "2024年甲县小麦产量为800吨。",
+      "scenario": "cn-cn",
+      "note": ""
+    },
+    {
+      "id": "C32",
+      "query": "apple 苹果",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "mix-mix",
+      "note": ""
+    },
+    {
+      "id": "C33",
+      "query": "བོད་ཡིག 研究 Tibetan",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "mix-mix",
+      "note": ""
+    },
+    {
+      "id": "C34",
+      "query": "维生素 价格",
+      "relevant_text": null,
+      "scenario": "cn-irrelevant",
+      "note": ""
+    },
+    {
+      "id": "C35",
+      "query": "苹果 运输",
+      "relevant_text": "苹果价格受到运输成本影响。",
+      "scenario": "cn-near",
+      "note": ""
+    },
+    {
+      "id": "C36",
+      "query": "面积 苹果",
+      "relevant_text": "该县苹果种植面积为一万亩。",
+      "scenario": "cn-near",
+      "note": ""
+    },
+    {
+      "id": "C37",
+      "query": "wheat 2024",
+      "relevant_text": "wheat production increased in 2024.",
+      "scenario": "en-near",
+      "note": ""
+    },
+    {
+      "id": "C38",
+      "query": "apple production",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "en-cross",
+      "note": ""
+    },
+    {
+      "id": "C39",
+      "query": "果",
+      "relevant_text": "2024年甲县苹果产量为1200吨。",
+      "scenario": "cn-near",
+      "note": ""
+    },
+    {
+      "id": "C40",
+      "query": "ཚིག",
+      "relevant_text": "བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག",
+      "scenario": "bo-near",
+      "note": ""
+    }
   ]
 }

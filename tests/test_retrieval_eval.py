@@ -26,7 +26,10 @@ def _ndcg(rels):
 
 def _metrics(ranked_texts, relevant, k=3):
     top = ranked_texts[:k]
-    rels = [1 if t == relevant else 0 for t in top]
+    rels = [1 if relevant is not None and t == relevant else 0 for t in top]
+    if relevant is None:
+        return {"recall@k": 0.0, "precision@k": 1.0 if not top else 0.0,
+                "mrr": 0.0, "ndcg@k": 0.0, "top": top}
     recall = 1.0 if relevant in top else 0.0
     precision = sum(rels) / k
     rr = 0.0
@@ -77,10 +80,12 @@ def test_fixed_retrieval_comparison(conn, tmp_path):
         t = time.perf_counter()
         hy = [x.get("text") or "" for x in hybrid_search(conn, p["project_id"], q["query"], top_k=10)]
         timings["hybrid"].append((time.perf_counter() - t) * 1000)
-        out["cases"].append({"id": q["id"], "query": q["query"],
-                             "lexical": _metrics(lex, relevant),
-                             "vector": _metrics(vec, relevant),
-                             "hybrid": _metrics(hy, relevant)})
+        case = {"id": q["id"], "query": q["query"], "scenario": q["scenario"],
+                "expected_none": relevant is None,
+                "lexical": _metrics(lex, relevant),
+                "vector": _metrics(vec, relevant),
+                "hybrid": _metrics(hy, relevant)}
+        out["cases"].append(case)
     for method in ("lexical", "vector", "hybrid"):
         vals = [c[method] for c in out["cases"]]
         out["methods"][method] = {
@@ -90,7 +95,18 @@ def test_fixed_retrieval_comparison(conn, tmp_path):
             "ndcg@3": sum(v["ndcg@k"] for v in vals) / len(vals),
             "latency_ms_mean": sum(timings[method]) / len(timings[method]),
         }
+    failures = []
+    for c in out["cases"]:
+        for method in ("lexical", "vector", "hybrid"):
+            if c["expected_none"]:
+                if c[method]["top"]:
+                    failures.append({"id": c["id"], "method": method, "type": "false_hit",
+                                     "top": c[method]["top"]})
+            elif c[method]["recall@k"] == 0.0:
+                failures.append({"id": c["id"], "method": method, "type": "miss",
+                                 "top": c[method]["top"]})
+    out["failures"] = failures
     print("RETRIEVAL_RESULTS " + json.dumps(out, ensure_ascii=False))
-    # Assert execution, not that every language reaches a quality threshold.
     assert out["methods"]["vector"]["latency_ms_mean"] > 0
-    assert len(out["cases"]) == 4
+    assert len(out["cases"]) == 40
+    assert all(c["scenario"] for c in out["cases"])
