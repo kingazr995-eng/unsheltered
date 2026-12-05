@@ -12,6 +12,7 @@ Adapter 负责构造请求、解析响应；Transport 只负责把字节发出�
 from __future__ import annotations
 
 import http.client
+import os
 import socket
 import ssl
 from dataclasses import dataclass, field
@@ -66,6 +67,13 @@ class StdlibTransport:
         self.allow_redirects = False
 
     def send(self, request: HTTPRequest) -> HTTPResponse:
+        # 真实 Provider 必须显式授权；测试/普通默认路径在发送前阻断。
+        if os.environ.get("UNSHELTERED_TEST_MODE") == "1":
+            raise TransportError("provider_blocked", False,
+                                  "测试模式禁止真实 Provider 网络请求")
+        if os.environ.get("UNSHELTERED_ALLOW_REAL_PROVIDER") != "1":
+            raise TransportError("provider_blocked", False,
+                                  "未显式授权真实 Provider；设置 UNSHELTERED_ALLOW_REAL_PROVIDER=1")
         parts = urlsplit(request.url)
         if parts.scheme != "https":
             raise TransportError("connect", False, "只允许 https 出站请求")

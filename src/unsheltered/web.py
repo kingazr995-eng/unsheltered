@@ -947,7 +947,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _extract(self, conn, p, form):
         try:
-            gateway = build_gateway(conn, actor="web", project_id=p["project_id"])
+            gateway = build_gateway(conn, actor="web", project_id=p["project_id"],
+                                    audit_dir=os.environ.get("UNSHELTERED_AI_AUDIT_DIR", "data/ai_audit"))
         except ModelConfigError as exc:
             return self._send(page("AI extraction", "<h1>AI extraction unavailable</h1><div class='notice'>%s</div><p class='meta'>No API call was made. Configure DEEPSEEK_API_KEY to enable real extraction.</p><p><a href='/p/%s/candidates'>Back</a></p>" % (esc(exc), p["project_id"])), 503)
         doc = fget(form, "document_id", "")

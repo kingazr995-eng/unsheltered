@@ -13,8 +13,10 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
+from ..audit import AuditStore
 from ..budget import BudgetGuard
 from ..gateway import Gateway
+from ..serialization import json_safe
 from ..ledger import Ledger
 from ..modelconfig import ModelConfigError, load_holidays, load_models_config
 from ..pricing import PriceTable
@@ -61,7 +63,7 @@ def build_gateway(conn, *, actor: str = "evidence-extractor",
                   env: Optional[Dict[str, str]] = None,
                   config_path: str = "config/models.yaml",
                   transport=None, project_id: Optional[str] = None,
-                  enable_budget: bool = True) -> Gateway:
+                  enable_budget: bool = True, audit_dir: Optional[str] = None) -> Gateway:
     """构造 DeepSeek Gateway；Key 缺失时抛 ModelConfigError，不联网。
 
     transport 仅供隔离测试注入 FakeTransport；生产默认 StdlibTransport。
@@ -74,6 +76,8 @@ def build_gateway(conn, *, actor: str = "evidence-extractor",
     budget = (BudgetGuard(conn, budget=cfg.budget, model=model_spec,
                           prices=prices, project_id=project_id, actor=actor)
               if enable_budget else None)
+    audit_path = audit_dir or os.environ.get("UNSHELTERED_AI_AUDIT_DIR")
+    audit = AuditStore(audit_path) if audit_path else None
     gateway = Gateway(
         provider=provider,
         ledger=Ledger(conn),
@@ -83,6 +87,7 @@ def build_gateway(conn, *, actor: str = "evidence-extractor",
         actor=actor,
         conn=conn,
         budget_guard=budget,
+        audit=audit,
     )
     gateway.model_display_name = model_spec.display_name
     return gateway
@@ -493,7 +498,7 @@ def _task_finish(conn, task_id, status, output=None, error_class=None, error_mes
         """UPDATE task_runs SET status=%s, output=%s::jsonb, error_class=%s,
                error_message_redacted=%s, finished_at=now(), heartbeat_at=now()
            WHERE id=%s""",
-        (status, json.dumps(output, ensure_ascii=False) if output is not None else None,
+        (status, json.dumps(json_safe(output), ensure_ascii=False) if output is not None else None,
          error_class, (error_message or "")[:800], task_id))
 
 
@@ -542,3 +547,47 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
             _task_finish(conn, task_id, "failed", None,
                          "ExtractionError", "%s: %s" % (type(exc).__name__, str(exc)[:400]))
         raise
+
+
+def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
+                                  document_id: str, chunk_id: str,
+                                  extraction_run_id: Optional[str] = None,
+                                  prompt_version_id: Optional[str] = None,
+                                  actor: str = "audit-recovery") -> Dict[str, Any]:
+    """从已保存的原始响应恢复候选；绝不调用模型。"""
+    from types import SimpleNamespace
+    from ..audit import AuditStore
+    from .evidence_store import persist_candidates
+
+    audit = AuditStore(audit_dir)
+    record = audit.load(request_id)
+    if record.get("status") not in ("response_persisted", "processed"):
+        raise ValueError("审计状态不是 response_persisted/processed，不能恢复")
+    raw = record.get("raw_response")
+    if not isinstance(raw, str):
+        raise ValueError("审计缺少原始响应文本")
+    chunk = _load_chunks(conn, document_id, [chunk_id])[0]
+    validation = validate_output(raw, chunk["body"])
+    if validation["status"] != "valid":
+        return {"status": "invalid", "validation": validation, "candidates": []}
+    run_id = extraction_run_id or record.get("trace_id")
+    if not run_id:
+        raise ValueError("审计缺少 extraction_run_id/trace_id")
+    exists = conn.execute("SELECT 1 FROM extraction_runs WHERE id=%s", (run_id,)).fetchone()
+    if not exists:
+        run_id = str(conn.execute(
+            """INSERT INTO extraction_runs (document_id, prompt_version_id, status, created_by)
+               VALUES (%s,%s,'running','audit-recovery') RETURNING id""",
+            (document_id, prompt_version_id)).fetchone()[0])
+    fake = SimpleNamespace(model_name=record.get("model"),
+                           model_display_name=record.get("model"))
+    prompt = {"version": record.get("prompt_version_id") or "audit-recovered",
+              "prompt_version_id": record.get("prompt_version_id"),
+              "body": record.get("prompt_sha256") or "audit-recovered-prompt"}
+    candidates = [_candidate(run_id, chunk, item, fake, prompt)
+                  for item in validation["candidates"]]
+    ids = persist_candidates(conn, {"candidates": candidates}, actor=actor)
+    audit.mark(request_id, "processed", recovered_run_id=run_id,
+               recovered_candidate_count=len(candidates))
+    return {"status": "recovered", "extraction_run_id": run_id,
+            "candidates": candidates, "candidate_db_ids": ids}

@@ -25,6 +25,7 @@ class ErrorCode(str, Enum):
     OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"                 # 已发出，无法确定服务端是否处理
     MODEL_IDENTITY_MISMATCH = "MODEL_IDENTITY_MISMATCH" # 响应模型与请求模型不一致（失败关闭）
     BUDGET_EXCEEDED = "BUDGET_EXCEEDED"                 # 调用前预算不足，请求未发出
+    AUDIT_UNAVAILABLE = "AUDIT_UNAVAILABLE"             # 本地审计不可写，请求未发出
 
 
 # HTTP 状态码 → 错误分类
@@ -63,6 +64,7 @@ NOT_RETRYABLE_ALWAYS = {
     ErrorCode.OUTCOME_UNKNOWN,
     ErrorCode.MODEL_IDENTITY_MISMATCH,
     ErrorCode.BUDGET_EXCEEDED,
+    ErrorCode.AUDIT_UNAVAILABLE,
 }
 
 MAX_MESSAGE_CHARS = 300

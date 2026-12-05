@@ -35,6 +35,7 @@ from .modelconfig import Holidays, PricingConfig
 from .pricing import CostEstimate, PriceTable, estimate, time_band
 from .providers.base import ChatCompletion, ChatProvider, Message, Usage
 from .budget import BudgetExceeded, BudgetGuard
+from .audit import AuditError, AuditStore
 
 log = logging.getLogger("unsheltered.gateway")
 
@@ -78,6 +79,7 @@ class Gateway:
         conn: Any,
         clock: Optional[Callable[[], datetime]] = None,
         budget_guard: Optional[BudgetGuard] = None,
+        audit: Optional[AuditStore] = None,
     ) -> None:
         if not getattr(conn, "autocommit", False):
             raise ValueError(
@@ -93,6 +95,7 @@ class Gateway:
         self._conn = conn
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._budget = budget_guard
+        self._audit = audit
 
     @property
     def provider_name(self) -> str:
@@ -175,11 +178,37 @@ class Gateway:
                     budget_status="blocked",
                 )
 
-        # ③ 提交之后才发请求
+        # ③ 发请求前先写本地审计标记；不可写则绝不发请求。
+        if self._audit is not None:
+            try:
+                self._audit.prepare(request_id, provider=self.provider_name,
+                                    model=self.model_name, trace_id=trace_id,
+                                    prompt_sha256=prompt_sha256,
+                                    prompt_version_id=prompt_version_id)
+            except AuditError as exc:
+                if reservation is not None:
+                    self._budget.release(reservation)
+                self._ledger.finish_failed(
+                    request_id,
+                    ProviderError(ErrorCode.AUDIT_UNAVAILABLE, str(exc)),
+                    0, attempt_count=0)
+                return CallResult(request_id=request_id, status="failed",
+                                  error=ProviderError(ErrorCode.AUDIT_UNAVAILABLE, str(exc)),
+                                  budget_status="released")
+
+        # ④ 提交之后才发请求
         started = time.monotonic()
         try:
             completion = self._provider.chat(messages, params)
         except ProviderError as exc:
+            if self._audit is not None:
+                try:
+                    self._audit.error(request_id, error_code=exc.code.value,
+                                      http_status=exc.http_status, message=exc.safe_message,
+                                      outcome_unknown=exc.outcome_unknown)
+                except AuditError as audit_exc:
+                    log.warning("model call %s: audit error write failed: %s", request_id,
+                                type(audit_exc).__name__)
             return self._finalise_error(request_id, exc, started, reservation)
         except Exception as exc:  # noqa: BLE001
             log.warning("model call %s 发生未预期异常：%s", request_id, type(exc).__name__)
@@ -217,6 +246,18 @@ class Gateway:
             return self._finalise_error(request_id, err, started, reservation)
 
         cost = self._estimate(usage)
+        if self._audit is not None:
+            try:
+                self._audit.response(
+                    request_id, status=completion.http_status,
+                    request_model=completion.model,
+                    response_model=completion.response_model,
+                    text=completion.text, usage=usage, cost=cost,
+                    finish_reason=completion.finish_reason,
+                    latency_ms=latency_ms, truncated=completion.truncated)
+            except AuditError as exc:
+                log.warning("model call %s: audit response write failed: %s",
+                            request_id, type(exc).__name__)
         warnings = self._warnings(completion)
         for warning in warnings:
             log.warning("model call %s: %s", request_id, warning)
