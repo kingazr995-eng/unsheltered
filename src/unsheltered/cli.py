@@ -265,7 +265,64 @@ def cmd_knowledge_review(args) -> int:
     return 0
 
 
+def cmd_workbench(args) -> int:
+    from .services.reviewer_identity import ReviewerIdentityError, current_reviewer
+    from .services.workbench import (
+        EvidenceStoreError, decide_brief, decide_evidence, list_briefs,
+        load_brief_reviews, queue, revise, show_brief, show_evidence,
+    )
+
+    if args.workbench_action == "identity":
+        print(json.dumps({"status": "ok", "identity": current_reviewer()},
+                         ensure_ascii=False, indent=2))
+        return 0
+    settings, conn = _g2a_conn()
+    try:
+        if args.workbench_action == "queue":
+            result = {"status": "ok", "items": queue(conn, args.limit)}
+        elif args.workbench_action == "show":
+            result = {"status": "ok", "evidence": show_evidence(conn, args.evidence_id)}
+        elif args.workbench_action == "decide":
+            result = {"status": "ok", "review": decide_evidence(
+                conn, args.evidence_id, args.decision, args.reason,
+                args.replacement_evidence_id)}
+        elif args.workbench_action == "revise":
+            result = {"status": "ok", "revision": revise(
+                conn, args.evidence_id, args.quote, args.reason)}
+        elif args.workbench_action == "brief-list":
+            reviews = load_brief_reviews(args.out, args.research_id).get("reviews", [])
+            versions = list_briefs(conn, args.research_id)
+            for version in versions:
+                approvals = [r for r in reviews if r.get("version") == version["version"]]
+                version["approval_history"] = approvals
+                version["latest_approval"] = approvals[-1] if approvals else None
+            result = {"status": "ok", "versions": versions}
+        elif args.workbench_action == "brief-show":
+            brief = show_brief(conn, args.research_id, args.version)
+            reviews = load_brief_reviews(args.out, args.research_id).get("reviews", [])
+            brief["approval_history"] = [r for r in reviews
+                                         if r.get("version") == args.version]
+            result = {"status": "ok", "brief": brief}
+        elif args.workbench_action == "brief-decide":
+            result = {"status": "ok", "approval": decide_brief(
+                conn, out_root=args.out, research_id=args.research_id,
+                version=args.version, decision=args.decision, reason=args.reason)}
+        elif args.workbench_action == "brief-reviews":
+            result = load_brief_reviews(args.out, args.research_id)
+            result["status"] = "ok"
+        else:
+            raise EvidenceStoreError("未知 workbench action")
+    except (EvidenceStoreError, ReviewerIdentityError, OSError, ValueError) as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
+        return 2
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_evidence(args) -> int:
+    from .services.reviewer_identity import ReviewerIdentityError, current_reviewer, require_reviewer
     from .services.evidence_store import (
         EvidenceStoreError, evidence_detail, latest_review, list_brief_versions,
         list_candidates, persist_candidates, promote_candidate, record_review,
@@ -275,6 +332,9 @@ def cmd_evidence(args) -> int:
     settings, conn = _g2a_conn()
     try:
         action = args.evidence_action
+        reviewer = current_reviewer()["reviewer"]
+        if getattr(args, "reviewer", None):
+            reviewer = require_reviewer(args.reviewer)
         if action == "candidate-list":
             result = {"status": "ok", "candidates": list_candidates(conn, args.limit)}
         elif action == "candidate-persist":
@@ -285,24 +345,24 @@ def cmd_evidence(args) -> int:
         elif action == "candidate-promote":
             result = promote_candidate(
                 conn, args.candidate_key, unit_code=args.unit_code,
-                reviewer=args.reviewer, reason=args.reason, actor=args.actor)
+                reviewer=reviewer, reason=args.reason, actor=args.actor)
         elif action == "show":
             result = evidence_detail(conn, args.evidence_id)
         elif action == "review":
-            rid = record_review(conn, args.evidence_id, args.decision, args.reviewer,
+            rid = record_review(conn, args.evidence_id, args.decision, reviewer,
                                 args.reason, args.replacement_evidence_id)
             result = {"status": "ok", "review_id": rid,
                       "latest_review": latest_review(conn, args.evidence_id)}
         elif action == "revise":
             result = revise_evidence(conn, args.evidence_id, quote=args.quote,
-                                     reviewer=args.reviewer, reason=args.reason,
+                                     reviewer=reviewer, reason=args.reason,
                                      actor=args.actor)
         elif action == "brief-versions":
             result = {"status": "ok", "research_id": args.research_id,
                       "versions": list_brief_versions(conn, args.research_id)}
         else:
             raise EvidenceStoreError("未知 evidence action")
-    except (EvidenceStoreError, OSError, ValueError, json.JSONDecodeError) as exc:
+    except (EvidenceStoreError, ReviewerIdentityError, OSError, ValueError, json.JSONDecodeError) as exc:
         print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
         return 2
     finally:
@@ -341,13 +401,17 @@ def cmd_research_workflow(args) -> int:
                 source_publication_notes=notes,
                 reprint_unit_codes=args.reprint_units)
         elif args.research_action == "evidence-review":
+            from .services.reviewer_identity import current_reviewer, require_reviewer
             from .services.research_task import ensure_evidence_review, set_evidence_review
             if args.review_action == "list":
                 result = ensure_evidence_review(args.out, args.research_id, conn=conn)
             else:
+                reviewer = current_reviewer()["reviewer"]
+                if getattr(args, "reviewer", None):
+                    reviewer = require_reviewer(args.reviewer)
                 result = set_evidence_review(
                     args.out, args.research_id, evidence_id=args.evidence_id,
-                    status=args.status, reviewer=args.reviewer, reason=args.reason or "",
+                    status=args.status, reviewer=reviewer, reason=args.reason or "",
                     conn=conn)
         elif args.research_action == "list":
             from .services.research_task import list_research
@@ -742,7 +806,7 @@ def main(argv=None) -> int:
     er_dec.add_argument("--evidence-id", required=True)
     er_dec.add_argument("--status", required=True,
                         choices=["pending_review", "accepted", "rejected", "needs_revision"])
-    er_dec.add_argument("--reviewer", required=True)
+    er_dec.add_argument("--reviewer")
     er_dec.add_argument("--reason")
     er_dec.set_defaults(func=cmd_research_workflow)
 
@@ -814,6 +878,48 @@ def main(argv=None) -> int:
     rp_hist.add_argument("--out", default="data/research")
     rp_hist.set_defaults(func=cmd_research_workflow)
 
+    wb = sub.add_parser("workbench", help="G4：研究审核与成果审批工作台")
+    wb_sub = wb.add_subparsers(dest="workbench_action", required=True)
+    wb_id = wb_sub.add_parser("identity")
+    wb_id.set_defaults(func=cmd_workbench)
+    wb_q = wb_sub.add_parser("queue")
+    wb_q.add_argument("--limit", type=int, default=50)
+    wb_q.set_defaults(func=cmd_workbench)
+    wb_s = wb_sub.add_parser("show")
+    wb_s.add_argument("--evidence-id", required=True)
+    wb_s.set_defaults(func=cmd_workbench)
+    wb_d = wb_sub.add_parser("decide")
+    wb_d.add_argument("--evidence-id", required=True)
+    wb_d.add_argument("--decision", required=True,
+                      choices=["accepted", "rejected", "needs_revision"])
+    wb_d.add_argument("--reason", required=True)
+    wb_d.add_argument("--replacement-evidence-id")
+    wb_d.set_defaults(func=cmd_workbench)
+    wb_r = wb_sub.add_parser("revise")
+    wb_r.add_argument("--evidence-id", required=True)
+    wb_r.add_argument("--quote", required=True)
+    wb_r.add_argument("--reason", required=True)
+    wb_r.set_defaults(func=cmd_workbench)
+    wb_bl = wb_sub.add_parser("brief-list")
+    wb_bl.add_argument("--research-id", required=True)
+    wb_bl.set_defaults(func=cmd_workbench)
+    wb_bs = wb_sub.add_parser("brief-show")
+    wb_bs.add_argument("--research-id", required=True)
+    wb_bs.add_argument("--version", type=int, required=True)
+    wb_bs.set_defaults(func=cmd_workbench)
+    wb_bd = wb_sub.add_parser("brief-decide")
+    wb_bd.add_argument("--research-id", required=True)
+    wb_bd.add_argument("--version", type=int, required=True)
+    wb_bd.add_argument("--decision", required=True,
+                       choices=["approved", "rejected", "changes_requested"])
+    wb_bd.add_argument("--reason", required=True)
+    wb_bd.add_argument("--out", default="data/research")
+    wb_bd.set_defaults(func=cmd_workbench)
+    wb_br = wb_sub.add_parser("brief-reviews")
+    wb_br.add_argument("--research-id", required=True)
+    wb_br.add_argument("--out", default="data/research")
+    wb_br.set_defaults(func=cmd_workbench)
+
     evidence = sub.add_parser("evidence", help="G3：Evidence 数据库业务入口")
     evidence_sub = evidence.add_subparsers(dest="evidence_action", required=True)
 
@@ -829,7 +935,7 @@ def main(argv=None) -> int:
     ec_promote = evidence_sub.add_parser("candidate-promote")
     ec_promote.add_argument("--candidate-key", required=True)
     ec_promote.add_argument("--unit-code", required=True)
-    ec_promote.add_argument("--reviewer", required=True)
+    ec_promote.add_argument("--reviewer")
     ec_promote.add_argument("--reason", required=True)
     ec_promote.add_argument("--actor", default="evidence-store")
     ec_promote.set_defaults(func=cmd_evidence)
@@ -842,7 +948,7 @@ def main(argv=None) -> int:
     ev_review.add_argument("--evidence-id", required=True)
     ev_review.add_argument("--decision", required=True,
                            choices=["accepted", "rejected", "needs_revision"])
-    ev_review.add_argument("--reviewer", required=True)
+    ev_review.add_argument("--reviewer")
     ev_review.add_argument("--reason", required=True)
     ev_review.add_argument("--replacement-evidence-id")
     ev_review.set_defaults(func=cmd_evidence)
@@ -850,7 +956,7 @@ def main(argv=None) -> int:
     ev_revise = evidence_sub.add_parser("revise")
     ev_revise.add_argument("--evidence-id", required=True)
     ev_revise.add_argument("--quote", required=True)
-    ev_revise.add_argument("--reviewer", required=True)
+    ev_revise.add_argument("--reviewer")
     ev_revise.add_argument("--reason", required=True)
     ev_revise.add_argument("--actor", default="evidence-store")
     ev_revise.set_defaults(func=cmd_evidence)
