@@ -315,7 +315,7 @@ def test_web_real_gateway_construction_path(e2e, monkeypatch, tmp_path):
 def test_full_product_global_navigation(e2e):
     c = Client(e2e["port"])
     paths = ["/", "/inbox", "/sources", "/documents", "/reader", "/evidence",
-             "/knowledge", "/research", "/findings", "/conflicts", "/reports",
+             "/search", "/knowledge", "/research", "/findings", "/conflicts", "/reports",
              "/tasks", "/ai", "/tools", "/settings", "/monitoring", "/design"]
     for path in paths:
         r = c.get(path)

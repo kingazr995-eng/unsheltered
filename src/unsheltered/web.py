@@ -685,6 +685,13 @@ def _project_index(projects):
     return by_source, docs
 
 
+def _project_for_source(projects, source_id):
+    for p in projects:
+        if any(str(x.get("source_id")) == str(source_id) for x in p.get("sources", [])):
+            return p["project_id"]
+    return ""
+
+
 def _project_link(p, path, label):
     return "<a href='/p/%s/%s'>%s</a>" % (ui.esc(p["project_id"]), path, ui.esc(label))
 
@@ -695,6 +702,7 @@ def _module_grid():
         ("/sources", "02 / SOURCES", "Rights, files, provenance"),
         ("/documents", "03 / DOCUMENTS", "Parsed documents"),
         ("/reader", "04 / READER", "Text, chunks, locators"),
+        ("/search", "04b / SEARCH", "Cross-source lexical retrieval"),
         ("/evidence", "05 / EVIDENCE", "Review queue and history"),
         ("/knowledge", "06 / KNOWLEDGE", "Cards and evidence status"),
         ("/research", "07 / RESEARCH", "Projects and workspaces"),
@@ -721,11 +729,19 @@ def inbox_page(conn, projects):
                 files.append((name, os.path.getsize(path), os.path.getmtime(path)))
     body = ui.page_head("Intake", "INBOX", "未登记文件先在这里可见；登记、哈希、去重和解析仍由统一 ingest 服务完成。")
     body += _module_grid()
-    body += "<div class='grid'><section class='panel col-8'><h2>Files in inbox</h2><table><thead><tr><th>File</th><th>Size</th><th>Modified</th><th>Action</th></tr></thead><tbody>%s</tbody></table></section>" % (
+    body += "<div class='grid'><section class='panel col-7'><h2>Files in inbox</h2><table><thead><tr><th>File</th><th>Size</th><th>Modified</th><th>Action</th></tr></thead><tbody>%s</tbody></table></section>" % (
         "".join("<tr><td class='mono'>%s</td><td>%s</td><td class='meta'>%s</td><td><a href='/sources'>register via Sources</a></td></tr>" % (
             ui.esc(n), ui.esc(sz), ui.esc(__import__('datetime').datetime.fromtimestamp(mt).isoformat(timespec='seconds'))) for n, sz, mt in files)
-        or "<tr><td colspan='4'>INBOX is empty. Use Sources to upload a rights-clear file.</td></tr>")
-    body += "</section><aside class='panel col-4'><h2>Intake rules</h2><p>No automatic registration from this page. Each source requires title, kind, language and rights status. Unauthorized material must remain blocked.</p></aside></div>"
+        or "<tr><td colspan='4'>INBOX is empty. Use the form on the right to register a rights-clear file.</td></tr>")
+    options = "".join("<option value='%s'>%s</option>" % (ui.esc(p["project_id"]), ui.esc(p["name"])) for p in projects)
+    body += "</section><aside class='panel col-5'><h2>Register into project</h2><form method='post' action='/inbox' enctype='multipart/form-data'>" \
+            "<label>Project<select name='project_id' required>%s</select></label>" \
+            "<label>File<input type='file' name='file' required></label><label>Title<input name='title' required></label>" \
+            "<div class='form-row'><div><label>Kind<select name='kind'><option>report</option><option>book</option><option>paper</option><option>news</option><option>data</option><option>video</option><option>interview</option></select></label></div>" \
+            "<div><label>Language<input name='language' value='zh'></label></div></div>" \
+            "<label>Parse now<select name='parse'><option value='1'>yes</option><option value='0'>no</option></select></label>" \
+            "<button>Register and parse</button></form><p class='meta'>No automatic registration without an explicit project. A1 remains blocked.</p></aside></div>" % (
+                options or "<option value=''>No project — create one first</option>")
     return page("INBOX", body, active="/inbox")
 
 
@@ -850,7 +866,22 @@ def findings_page(conn, projects):
             ui.esc(t.get("research_id")), ui.status_tag(t.get("status")), ui.esc(d.get("findings_count", 0)),
             ui.esc(d.get("comparison_count", 0)), ui.esc(d.get("review_statuses", {}))) for t, d in rows)
         or "<tr><td colspan='5'>No findings.</td></tr>")
+    detail_rows = []
+    for t, d in rows:
+        fpath = os.path.join(RESEARCH_ROOT, t.get("research_id", ""), "findings.json")
+        try:
+            with open(fpath, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            for f in doc.get("findings", []):
+                detail_rows.append((t.get("research_id"), f))
+        except (OSError, ValueError):
+            pass
     body += "</section><aside class='panel col-4'><h2>Rule</h2><p>A finding is not accepted because it exists. verified_fact requires reviewer, human note and non-empty supporting Evidence. AI candidates remain separate.</p></aside></div>"
+    body += "<div class='panel'><h2>Finding detail</h2><table><thead><tr><th>Research</th><th>Type</th><th>Status</th><th>Statement</th><th>Supporting Evidence</th></tr></thead><tbody>%s</tbody></table></div>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='mono'>%s</td></tr>" % (
+            ui.esc(rid), ui.esc(f.get("finding_type")), ui.esc(f.get("status")),
+            ui.esc(f.get("statement")), ui.esc(", ".join(f.get("supporting_evidence_ids") or []))) for rid, f in detail_rows)
+        or "<tr><td colspan='5'>No finding detail files.</td></tr>")
     return page("Findings", body, active="/findings")
 
 
@@ -935,6 +966,35 @@ def tools_page(conn):
             ui.esc(t), ui.esc(f), ui.tag(s, "ok" if s == "installed" else "pending"), ui.esc(n)) for t, f, s, n in tools))
     body += "<div class='notice warn'><strong>No credentials or license claims are inferred.</strong> Installed libraries are used through existing adapters; evaluated tools require a separate install/license review.</div>"
     return page("Tools", body, active="/tools")
+
+
+
+
+def search_page(conn, projects, query=""):
+    from .services.search import search_chunks
+    from .services.knowledge_search import search_knowledge
+    q = (query or "").strip()
+    body = ui.page_head("Retrieval", "Search", "全文检索 Chunk 与 Knowledge；这是确定性的 LIKE 检索，不是向量语义检索。")
+    body += "<form class='toolbar' method='get' action='/search'><input name='q' value='%s' placeholder='汉字 / 数字 / 术语' style='min-width:360px'><button>Search</button><span class='meta'>跨全部当前文档与知识卡</span></form>" % ui.esc(q)
+    if q:
+        try:
+            chunks = search_chunks(conn, q, limit=80)
+        except Exception:
+            chunks = []
+        k = search_knowledge(conn, query=q, limit=80)
+        rows = "".join("<tr><td><a href='/p/%s/doc/%s'>%s</a></td><td>%s</td><td>%s</td><td class='serif'>%s</td></tr>" % (
+            _project_for_source(projects, c["source_id"]), ui.esc(c["document_id"]),
+            ui.esc(c["locator"]), ui.esc(c["obj_type"]), ui.esc(c["document_id"][:8]),
+            ui.esc(c["quote"][:300])) for c in chunks)
+        body += "<div class='grid'><section class='panel col-7'><h2>Chunk hits / %d</h2><table><thead><tr><th>Locator</th><th>Type</th><th>Document</th><th>Text</th></tr></thead><tbody>%s</tbody></table></section>" % (
+            len(chunks), rows or "<tr><td colspan='4'>No chunk hit.</td></tr>")
+        krows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(r.get("code")), ui.esc(r.get("kind")), ui.esc(r.get("review_state")), ui.esc(r.get("statement"))) for r in k.get("records", []))
+        body += "<aside class='panel col-5'><h2>Knowledge hits / %d</h2><table><thead><tr><th>Code</th><th>Kind</th><th>Review</th><th>Statement</th></tr></thead><tbody>%s</tbody></table></aside></div>" % (
+            len(k.get("records", [])), krows or "<tr><td colspan='4'>No knowledge hit.</td></tr>")
+    else:
+        body += "<div class='empty'>输入检索词。结果只来自已登记、已解析的本地材料。</div>"
+    return page("Search", body, active="/search")
 
 
 def monitoring_page(conn, projects):
@@ -1115,6 +1175,7 @@ class Handler(BaseHTTPRequestHandler):
             "ai": lambda c, ps: ai_gateway_page(c),
             "tools": lambda c, ps: tools_page(c),
             "monitoring": lambda c, ps: monitoring_page(c, ps),
+            "search": lambda c, ps: search_page(c, ps, (parse_qs(urlparse(self.path).query).get("q") or [""])[0]),
         }
         if len(parts) == 1 and parts[0] in global_pages:
             conn = conn_ctx()
@@ -1194,6 +1255,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error("非法 Origin。拒绝跨站请求。", 403)
             if not self._csrf_ok(form):
                 return self._error("CSRF 校验失败。请刷新页面后重试。", 403)
+            if parts == ["inbox"]:
+                pid = fget(form, "project_id", "")
+                p = proj.get_project(pid, PROJECTS_ROOT)
+                conn = conn_ctx()
+                try:
+                    return self._upload(conn, p, form)
+                finally:
+                    conn.close()
             if parts == ["projects"]:
                 p = proj.create_project(name=fget(form, "name", ""), research_question=fget(form, "research_question", ""),
                                         goals=fget(form, "goals", ""), scope=fget(form, "scope", ""),

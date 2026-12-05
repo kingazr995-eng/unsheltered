@@ -158,6 +158,7 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
         ("/sources", "Sources"),
         ("/documents", "Documents"),
         ("/reader", "Reader"),
+        ("/search", "Search"),
         ("/evidence", "Evidence"),
         ("/knowledge", "Knowledge"),
         ("/research", "Research"),
