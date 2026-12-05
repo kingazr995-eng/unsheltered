@@ -559,7 +559,7 @@ def reports_page(conn, p):
     argrows = "".join("<li><strong>%s</strong> <span class='meta'>%s · findings=%s · evidence=%s</span></li>" % (
         ui.esc(a.get("claim")), ui.esc(a.get("relation")),
         ui.esc(", ".join(a.get("finding_ids") or [])), ui.esc(", ".join(a.get("evidence_ids") or []))) for a in args)
-    body += "<div class='panel'><h2>Argument Structure</h2><ul>%s</ul><form method='post' action='/p/%s/arguments'><label>Claim<input name='claim' required></label><label>Relation<select name='relation'><option>supports</option><option>refutes</option><option>premise</option><option>condition</option><option>inference</option></select></label><label>Finding IDs (comma)<input name='finding_ids'></label><label>Evidence IDs (comma)<input name='evidence_ids'></label><button class='small'>Add argument node</button></form></div>" % (
+    body += "<div class='panel'><h2>Argument Structure</h2><ul>%s</ul><form method='post' action='/p/%s/arguments'><label>Claim<input name='claim' required></label><label>Relation<select name='relation'><option>supports</option><option>refutes</option><option>premise</option><option>condition</option><option>inference</option></select></label><label>Parent argument ID<input name='parent_id'></label><label>Finding IDs (comma)<input name='finding_ids'></label><label>Evidence IDs (comma)<input name='evidence_ids'></label><label>Uncertainty<input name='uncertainty'></label><button class='small'>Add argument node</button></form></div>" % (
         argrows or "<li class='meta'>No argument nodes.</li>", p["project_id"])
     body += "<aside class='panel col-4'><h2>Versions</h2>%s</aside></div>" % (
         "".join("<p><a href='/p/%s/report/%s'>v%s</a> %s <span class='meta'>%s</span> · <a href='/p/%s/report/%s/download'>download</a></p>" % (
@@ -577,14 +577,15 @@ def report_impact_page(conn, p, version):
         data = impact_analysis(conn, p["project_id"], version, root=PROJECTS_ROOT)
     except Exception as exc:
         return page("Impact analysis", "<h1>Impact analysis</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 400
-    rows = "".join("<tr><td class='mono'>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
-        ui.esc(x.get("finding_id")), ui.esc(", ".join(x.get("reasons") or [x.get("reason", "")])),
+    rows = "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
+        ui.esc(x.get("finding_id")), ui.esc(x.get("section_id") or ""),
+        ui.esc(", ".join(x.get("reasons") or [x.get("reason", "")])),
         ui.esc(x.get("section") or "")) for x in data.get("affected", []))
     body = ui.page_head("Report impact", "Impact analysis / v%s" % version, "比较报告快照中的 Finding 与当前 Finding；旧报告文件不静默修改。")
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>snapshot findings</div></div><div class='item'><div class='n'>%s</div><div class='l'>affected</div></div><div class='item'><div class='n'>%s</div><div class='l'>snapshot hash</div></div></div>" % (
         data.get("finding_count", 0), data.get("affected_count", 0), ui.esc(str(data.get("report_snapshot_sha256", ""))[:16]))
-    body += "<table><thead><tr><th>Finding</th><th>Reason</th><th>Section</th></tr></thead><tbody>%s</tbody></table>" % (
-        rows or "<tr><td colspan='3'>No affected Finding.</td></tr>")
+    body += "<table><thead><tr><th>Finding</th><th>Section ID</th><th>Reason</th><th>Section</th></tr></thead><tbody>%s</tbody></table>" % (
+        rows or "<tr><td colspan='4'>No affected Finding.</td></tr>")
     body += "<p><a class='button ghost' href='/p/%s/report/%s'>← Report v%s</a></p>" % (p["project_id"], version, version)
     return page("Impact analysis", body, project=p, project_active="reports")
 
@@ -655,7 +656,16 @@ def compose_report(conn, p):
 def report_compare(conn, p, a, b):
     ra = proj.get_report(p["project_id"], a, PROJECTS_ROOT)
     rb = proj.get_report(p["project_id"], b, PROJECTS_ROOT)
-    body = ui.page_head("Report Studio", "Compare v%s / v%s" % (a, b), "版本并排；不做自动语义 diff。")
+    from .services.research_report import compare_report_versions
+    diff = compare_report_versions(p["project_id"], a, b, root=PROJECTS_ROOT)
+    body = ui.page_head("Report Studio", "Compare v%s / v%s" % (a, b), "章节/段落/Finding 快照差异；不做自动语义裁决。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>sections added</div></div><div class='item'><div class='n'>%s</div><div class='l'>sections removed</div></div><div class='item'><div class='n'>%s</div><div class='l'>paragraph changes</div></div><div class='item'><div class='n'>%s</div><div class='l'>finding changes</div></div></div>" % (
+        len(diff["sections"]["added"]), len(diff["sections"]["removed"]),
+        len(diff["paragraphs"]), len(diff["findings"]["changed"]))
+    body += "<div class='panel'><h2>Section / paragraph diff</h2><table><thead><tr><th>Section</th><th>Before</th><th>After</th></tr></thead><tbody>%s</tbody></table></div>" % (
+        "".join("<tr><td>%s</td><td class='serif'>%s</td><td class='serif'>%s</td></tr>" % (
+            ui.esc(x["section"]), ui.esc(x["before"] or ""), ui.esc(x["after"] or "")) for x in diff["paragraphs"])
+        or "<tr><td colspan='3'>No paragraph change.</td></tr>")
     body += "<div class='grid'><article class='panel col-6'><h3>v%s</h3>%s</article><article class='panel col-6'><h3>v%s</h3>%s</article></div><p><a href='/p/%s/report'>← Reports</a></p>" % (
         a, md_html(ra.get("markdown", "")), b, md_html(rb.get("markdown", "")), p["project_id"])
     return page("Report compare", body, project=p, project_active="reports")
@@ -1498,7 +1508,9 @@ class Handler(BaseHTTPRequestHandler):
                                      finding_ids=[x.strip() for x in fget(form, "finding_ids", "").split(",") if x.strip()],
                                      evidence_ids=[x.strip() for x in fget(form, "evidence_ids", "").split(",") if x.strip()],
                                      relation=fget(form, "relation", "supports"),
-                                     root=PROJECTS_ROOT, actor="web")
+                                     parent_id=fget(form, "parent_id", "") or None,
+                                     uncertainty=fget(form, "uncertainty", ""),
+                                     root=PROJECTS_ROOT, actor="web", conn=conn)
                         return self._redirect("/p/%s/report" % pid)
                     if parts[2] == "sources":
                         return self._upload(conn, p, form)
@@ -1531,8 +1543,9 @@ class Handler(BaseHTTPRequestHandler):
                                           note=fget(form, "note", ""), root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/analysis" % pid)
                     if len(parts) == 5 and parts[2] == "report" and parts[4] == "edit":
-                        proj.edit_report(pid, int(parts[3]), markdown=fget(form, "markdown", ""),
-                                         actor="web", root=PROJECTS_ROOT)
+                        from .services.research_report import edit_report_markdown
+                        edit_report_markdown(pid, int(parts[3]), markdown=fget(form, "markdown", ""),
+                                             actor="web", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/report" % pid)
                     if len(parts) == 4 and parts[2] == "report" and parts[3] == "findings":
                         from .services.research_report import build_findings_report

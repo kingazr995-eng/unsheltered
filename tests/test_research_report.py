@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -151,3 +152,125 @@ def test_r4_two_source_research_chain(conn, tmp_path):
     assert impact["affected_count"] >= 1
     assert revised["supersedes_finding_id"] == f1["id"]
     assert sid2 and did2 and ev2
+
+
+def test_report_edit_and_structured_compare(conn, tmp_path):
+    from unsheltered.services.research_report import (compare_report_versions,
+                                                      edit_report_markdown)
+    p = _project(tmp_path)
+    f = _confirmed(conn, p["project_id"])
+    built = build_findings_report(conn, p["project_id"], research_id=p["project_id"],
+                                  title="compare", finding_ids=[f["id"]], root=str(tmp_path))
+    edited_md = built["markdown"].replace("## 限制", "## 限制与人工补充\n\n人工编辑段落。\n\n## 限制")
+    edit_report_markdown(p["project_id"], built["version"], markdown=edited_md,
+                         actor="alice", root=str(tmp_path))
+    v2 = len(proj.get_project(p["project_id"], str(tmp_path))["report_versions"])
+    diff = compare_report_versions(p["project_id"], built["version"], v2, root=str(tmp_path))
+    assert diff["sections"]["added"] == ["限制与人工补充"]
+    assert diff["paragraphs"]
+    assert diff["findings"]["added"] == [] and diff["findings"]["removed"] == []
+
+
+def test_argument_rejects_cross_project_finding(conn, tmp_path):
+    from unsheltered.services.research_report import ReportBuildError
+    p = _project(tmp_path)
+    other = "OTHER-RESEARCH"
+    f = create_finding(conn, research_id=other, statement="other", finding_type="evidence_lead")
+    with pytest.raises(ReportBuildError):
+        add_argument(p["project_id"], claim="bad", finding_ids=[f["id"]],
+                     evidence_ids=[], root=str(tmp_path), conn=conn)
+
+
+def test_r4_real_two_source_ingest_parse_report_chain(conn, tmp_path):
+    """两个真实 PDF 经过 ingest + parse，再走 Evidence/Finding/Report。"""
+    import shutil
+    from unsheltered.services.ingest import ExternalId, SourceSpec, ingest
+    from unsheltered.services.parse import parse_document
+    from unsheltered.services.evidence_store import persist_candidates, promote_candidate
+    from unsheltered.services.research_report import build_findings_report, edit_report_markdown, compare_report_versions
+    p = _project(tmp_path)
+    pdf = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "tests", "fixtures", "p1", "P1.pdf")
+    storage = tmp_path / "storage"; storage.mkdir()
+    source_ids, evidence_ids = [], []
+    for i in range(2):
+        path = tmp_path / ("r4-%d.pdf" % i)
+        shutil.copy(pdf, path)
+        with open(path, "ab") as fh:
+            fh.write(("\n%% r4-%d %s" % (i, "x" * i * 10)).encode())
+        spec = SourceSpec(kind="report", title="R4 real source %d" % i, year=2025,
+                          language="zh", access="public",
+                          external_ids=[ExternalId("other", "r4-%d" % i)])
+        result = ingest(conn, str(storage), str(path), spec, actor="test")
+        source_ids.append(result["source_id"])
+        doc = parse_document(conn, result["source_file_id"], parser="pymupdf", actor="test")
+        did = doc["document_id"]
+        chunk = conn.execute("""SELECT id,body FROM chunks WHERE document_id=%s
+                                ORDER BY ordinal LIMIT 1""", (did,)).fetchone()
+        run = conn.execute("""INSERT INTO extraction_runs (document_id,status,created_by)
+                              VALUES (%s,'running','test') RETURNING id""", (did,)).fetchone()[0]
+        cid = "R4-REAL-%d" % i
+        persist_candidates(conn, {"extraction_run_id": str(run), "candidates": [{
+            "candidate_id": cid, "document_id": str(did), "chunk_id": str(chunk[0]),
+            "source_id": str(result["source_id"]), "quote": chunk[1],
+            "statement": "真实来源 %d 的证据" % i, "evidence_type": "direct",
+            "temporal": {}, "subjects": [], "uncertainty": "low"}]})
+        promoted = promote_candidate(conn, cid, unit_code="R4-REAL-UNIT-%d" % i,
+                                     reviewer="alice", reason="two-source E2E")
+        evidence_ids.append(promoted["evidence_id"])
+    assert len(set(source_ids)) == 2
+    findings = []
+    for i, eid in enumerate(evidence_ids):
+        f = create_finding(conn, research_id=p["project_id"],
+                           statement="真实来源 %d 的研究发现" % i,
+                           finding_type="evidence_lead", evidence_ids=[eid])
+        findings.append(confirm_finding(conn, f["id"], reviewer="alice", human_note="两来源核对"))
+    p = proj.add_conflict(p["project_id"], issue="来源口径", claim_a="来源 0",
+                          claim_b="来源 1", conflict_type="source_quality", root=str(tmp_path))
+    resolve_conflict(p["project_id"], p["conflicts"][0]["id"], status="retained",
+                     resolution="来源质量差异，保留", reviewer="alice", reason="source quality",
+                     root=str(tmp_path))
+    built = build_findings_report(conn, p["project_id"], research_id=p["project_id"],
+                                  title="真实两来源报告", finding_ids=[f["id"] for f in findings],
+                                  root=str(tmp_path))
+    edited = edit_report_markdown(p["project_id"], built["version"],
+                                  markdown=built["markdown"] + "\n\n人工审阅补充。",
+                                  actor="alice", root=str(tmp_path))
+    v2 = edited["report_versions"][-1]["version"]
+    diff = compare_report_versions(p["project_id"], built["version"], v2, root=str(tmp_path))
+    assert any(x["after"] == "人工审阅补充。" for x in diff["paragraphs"])
+    # 旧快照不变
+    old = proj.get_report(p["project_id"], built["version"], str(tmp_path))
+    assert old["markdown"] == built["markdown"]
+    # 本地 Markdown 导出内容可追溯
+    assert evidence_ids[0] in built["markdown"] or evidence_ids[0] in str(
+        built["structured"]["finding_snapshot"])
+    assert len(built["structured"]["finding_snapshot"]) == 2
+
+
+def test_concurrent_report_save_allocates_unique_versions(tmp_path):
+    import threading
+    p = _project(tmp_path)
+    results = []
+    def worker(i):
+        results.append(proj.save_report(p["project_id"], markdown="# v%d" % i,
+                                        structured={"i": i}, actor="test", root=str(tmp_path)))
+    ts = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    after = proj.get_project(p["project_id"], str(tmp_path))
+    versions = [x["version"] for x in after["report_versions"]]
+    assert versions == list(range(1, 7))
+    assert len(results) == 6
+
+
+def test_empty_report_edit_does_not_create_version(conn, tmp_path):
+    from unsheltered.services.research_report import ReportBuildError, edit_report_markdown
+    p = _project(tmp_path)
+    f = _confirmed(conn, p["project_id"])
+    built = build_findings_report(conn, p["project_id"], research_id=p["project_id"],
+                                  title="x", finding_ids=[f["id"]], root=str(tmp_path))
+    with pytest.raises(ReportBuildError):
+        edit_report_markdown(p["project_id"], built["version"], markdown="  ",
+                             actor="alice", root=str(tmp_path))
+    assert len(proj.get_project(p["project_id"], str(tmp_path))["report_versions"]) == 1

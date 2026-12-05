@@ -8,9 +8,11 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -21,6 +23,35 @@ STATUSES = ("created", "collecting", "parsing", "extracting", "reviewing",
 
 class ProjectError(RuntimeError):
     pass
+
+
+_REPORT_LOCKS = {}
+_REPORT_LOCKS_GUARD = threading.Lock()
+
+
+@contextlib.contextmanager
+def _report_lock(base: str):
+    key = os.path.abspath(base)
+    with _REPORT_LOCKS_GUARD:
+        lock = _REPORT_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        os.makedirs(base, exist_ok=True)
+        lock_path = os.path.join(base, ".report.lock")
+        fh = open(lock_path, "a+")
+        try:
+            try:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
+            yield
+        finally:
+            try:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except (ImportError, OSError):
+                pass
+            fh.close()
 
 
 def _now() -> str:
@@ -197,24 +228,25 @@ def add_unresolved(project_id: str, text: str, actor: str = "web") -> Dict[str, 
 
 def save_report(project_id: str, *, markdown: str, structured: Dict[str, Any],
                 actor: str = "web", root: Optional[str] = None) -> Dict[str, Any]:
-    p = get_project(project_id, root)
     base = _path(root, project_id)
-    version = len(p.get("report_versions", [])) + 1
-    report_dir = os.path.join(base, "reports")
-    os.makedirs(report_dir, exist_ok=True)
-    md_path = os.path.join(report_dir, "v%d.md" % version)
-    json_path = os.path.join(report_dir, "v%d.json" % version)
-    with open(md_path, "w", encoding="utf-8") as fh:
-        fh.write(markdown)
-    _write_json(json_path, {"version": version, "markdown": markdown,
-                            "structured": structured, "created_at": _now(),
-                            "created_by": actor})
-    p.setdefault("report_versions", []).append({
-        "version": version, "markdown_path": md_path, "json_path": json_path,
-        "created_at": _now(), "status": "draft"})
-    p["status"] = "reporting"
-    _append_event(p, "project.report.saved", actor, {"version": version})
-    return save_project(p, root)
+    with _report_lock(base):
+        p = get_project(project_id, root)
+        version = len(p.get("report_versions", [])) + 1
+        report_dir = os.path.join(base, "reports")
+        os.makedirs(report_dir, exist_ok=True)
+        md_path = os.path.join(report_dir, "v%d.md" % version)
+        json_path = os.path.join(report_dir, "v%d.json" % version)
+        with open(md_path, "w", encoding="utf-8") as fh:
+            fh.write(markdown)
+        _write_json(json_path, {"version": version, "markdown": markdown,
+                                "structured": structured, "created_at": _now(),
+                                "created_by": actor})
+        p.setdefault("report_versions", []).append({
+            "version": version, "markdown_path": md_path, "json_path": json_path,
+            "created_at": _now(), "status": "draft"})
+        p["status"] = "reporting"
+        _append_event(p, "project.report.saved", actor, {"version": version})
+        return save_project(p, root)
 
 
 def get_report(project_id: str, version: int, root: Optional[str] = None) -> Dict[str, Any]:
