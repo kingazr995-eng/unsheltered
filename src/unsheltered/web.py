@@ -114,6 +114,12 @@ def md_html(markdown: str) -> str:
 def conn_ctx():
     return connect(load_settings(), autocommit=True)
 
+
+def _reviewer_label(value=None):
+    """UI 只显示角色，不展示本机账号名；审计记录仍保留真实 reviewer。"""
+    value = value or current_reviewer()["reviewer"]
+    return "local:researcher" if str(value).startswith("local:") else str(value)
+
 def _source_ids(project):
     return [x["source_id"] for x in project.get("sources", []) if x.get("source_id")]
 
@@ -410,7 +416,7 @@ def review_page(conn, p, evidence_id=None):
         ui.esc(e["code"]), ui.esc(e["source_title"]), ui.esc(e["locator"]), ui.esc(e["decision"])) for e in rows)
     body = ui.page_head("Evidence Review", "Review queue", "审核者必须同时看到原文、来源、产生方式和审核历史。")
     body += "<div class='split'><aside><p class='meta'>%s pending · reviewer %s</p>%s</aside>" % (
-        len(rows), ui.esc(current_reviewer()["reviewer"]), left or ui.empty("Queue empty."))
+        len(rows), ui.esc(_reviewer_label()), left or ui.empty("Queue empty."))
     if selected:
         history = conn.execute("""SELECT decision,reviewer,reason,created_at FROM evidence_reviews
                                    WHERE evidence_id=%s ORDER BY created_at,review_seq""", (selected["evidence_id"],)).fetchall()
@@ -422,7 +428,7 @@ def review_page(conn, p, evidence_id=None):
             ui.esc(selected["locator"]), ui.esc(selected["evidence_id"]))
         if selected.get("supersedes"):
             body += "<p class='meta'>Revision of Evidence: <span class='mono'>%s</span></p>" % ui.esc(selected["supersedes"])
-        body += "<p class='meta'>Review history:</p>%s" % ("".join("<p class='meta'>%s · %s · %s</p>" % (ui.esc(r[0]), ui.esc(r[1]), ui.esc(r[2])) for r in history) or "<p class='meta'>No decisions yet.</p>")
+        body += "<p class='meta'>Review history:</p>%s" % ("".join("<p class='meta'>%s · %s · %s</p>" % (ui.esc(r[0]), ui.esc(_reviewer_label(r[1])), ui.esc(r[2])) for r in history) or "<p class='meta'>No decisions yet.</p>")
         body += "</article><div class='grid'><form class='panel col-6' method='post' action='/p/%s/review'><input type='hidden' name='evidence_id' value='%s'><h3>Decide</h3><label>Decision<select name='decision'><option>accepted</option><option>rejected</option><option>needs_revision</option></select></label><label>Reason<input name='reason' required></label><button>Record review</button></form>" % (p["project_id"], ui.esc(selected["evidence_id"]))
         body += "<form class='panel col-6' method='post' action='/p/%s/revise'><input type='hidden' name='evidence_id' value='%s'><h3>Revise Evidence</h3><label>Revision quote (exact)<input name='quote' maxlength='200' required></label><label>Reason<input name='reason' required></label><button class='alt'>Create revision</button></form></div></section>" % (p["project_id"], ui.esc(selected["evidence_id"]))
     else:
@@ -592,7 +598,7 @@ def settings_page(conn, projects):
     body += "<p><a href='/design'>Open live design system →</a></p><div class='grid'><section class='panel col-6'><h2>Workspace</h2><table><tr><th>Key</th><th>Value</th></tr><tr><td>Projects root</td><td class='mono'>%s</td></tr><tr><td>Storage root</td><td class='mono'>%s</td></tr><tr><td>Persistence</td><td>project metadata: JSON; sources/evidence: PostgreSQL</td></tr></table></section>" % (
         ui.esc(os.path.abspath(PROJECTS_ROOT)), ui.esc(os.path.abspath(STORAGE_ROOT)))
     body += "<aside class='panel col-6'><h2>Runtime</h2><table><tr><th>Key</th><th>Value</th></tr><tr><td>Reviewer</td><td>%s</td></tr><tr><td>DeepSeek key</td><td>%s</td></tr><tr><td>Version</td><td>UNSHELTERED v1</td></tr></table><p class='meta'>Editing is planned; no secret is displayed.</p></aside></div>" % (
-        ui.esc(current_reviewer()["reviewer"]), ui.tag("CONFIGURED" if os.environ.get("DEEPSEEK_API_KEY") else "MISSING", "ok" if os.environ.get("DEEPSEEK_API_KEY") else "bad"))
+        ui.esc(_reviewer_label()), ui.tag("CONFIGURED" if os.environ.get("DEEPSEEK_API_KEY") else "MISSING", "ok" if os.environ.get("DEEPSEEK_API_KEY") else "bad"))
     body += "<h2>Database counts</h2><table><tr><th>Table</th><th>Rows</th></tr>%s</table>" % "".join("<tr><td>%s</td><td>%s</td></tr>" % (ui.esc(k), v) for k, v in counts.items())
     return page("Settings", body, active="/settings")
 
