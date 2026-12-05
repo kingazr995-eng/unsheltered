@@ -29,11 +29,11 @@ def persist_candidates(conn, result: Dict[str, Any], *, actor: str = "extractor"
     """把 C-02A 返回的候选持久化；只写候选，不写正式 Evidence。"""
     if not table_exists(conn, "extraction_candidates"):
         raise EvidenceStoreError("extraction_candidates 不存在：需要先应用 026")
-    run_id = result.get("extraction_run_id")
-    if not run_id:
-        raise EvidenceStoreError("缺少 extraction_run_id")
     inserted = []
     for cand in result.get("candidates", []):
+        run_id = cand.get("extraction_run_id") or result.get("extraction_run_id")
+        if not run_id:
+            raise EvidenceStoreError("候选缺少 extraction_run_id")
         key = cand.get("candidate_id")
         if not key:
             raise EvidenceStoreError("候选缺少 candidate_id")
@@ -80,35 +80,38 @@ def _chunk_info(conn, chunk_id: str):
 def _quote_span(chunk, quote: str):
     """在单页 chunk 的正文/ranges 中定位 quote，返回页内字符范围。
 
-    chunking 约定 body = "\n".join(page_text[r[0]:r[1]])；
-    因此只有当 ranges 与 body 的分段可一一对应时，才返回 page_char。
+    chunking 约定 body = "\n".join(page_text[r0:r1] for r in ranges)。
+    ranges 片段内部可能仍有换行，不能简单用 body.split("\n") 对齐；
+    这里用 ranges 的长度重建 body 边界。
     """
     body = chunk[1] or ""
     ranges = chunk[7] or []
     if quote not in body:
         return None
-    pos = body.find(quote)
-    if pos < 0 or chunk[3] != (chunk[4] if chunk[4] is not None else chunk[3]):
+    if chunk[3] != (chunk[4] if chunk[4] is not None else chunk[3]):
         return None
-    pieces = body.split("\n")
-    if len(pieces) != len(ranges):
+    if not ranges:
         return None
-    # 将 body 偏移映射到 ranges；quote 可跨多个分段。
+    lengths = [int(r[1]) - int(r[0]) for r in ranges]
+    if any(n <= 0 for n in lengths):
+        return None
+    if len(body) != sum(lengths) + max(0, len(lengths) - 1):
+        return None
     starts = []
-    offset = 0
-    for piece, rng in zip(pieces, ranges):
-        starts.append((offset, offset + len(piece), int(rng[0]), int(rng[1])))
-        offset += len(piece) + 1
+    boff = 0
+    for length, rng in zip(lengths, ranges):
+        starts.append((boff, boff + length, int(rng[0]), int(rng[1])))
+        boff += length + 1
+    pos = body.find(quote)
     end = pos + len(quote)
     mapped = []
-    for b0, b1, c0, c1 in starts:
+    for b0, b1, c0, _c1 in starts:
         a, b = max(pos, b0), min(end, b1)
         if a < b:
             mapped.append([c0 + (a - b0), c0 + (b - b0)])
     if not mapped:
         return None
     return mapped[0][0], mapped[-1][1], mapped
-
 
 def _insert_span(conn, evidence_id: str, chunk, quote: str,
                  precision: str = "chunk") -> str:
@@ -149,6 +152,8 @@ def promote_candidate(conn, candidate_key: str, *, unit_code: str,
     if existing:
         return {"status": "already_promoted", "evidence_id": str(existing[0])}
     chunk = _chunk_info(conn, str(cand[4]))
+    if cand[6] not in (chunk[1] or ""):
+        raise EvidenceStoreError("候选 quote 不在 chunk.body 中，拒绝 promotion")
     kind = {"direct": "fact", "derived": "fact",
             "model_interpretation": "opinion", "uncertain": "concept"}[cand[8]]
     stance = "supports" if cand[8] == "direct" else "context"
@@ -220,6 +225,8 @@ def revise_evidence(conn, evidence_id: str, *, quote: str, reviewer: str,
     if not old:
         raise EvidenceStoreError("Evidence 不存在：%s" % evidence_id)
     chunk = _chunk_info(conn, str(old[1]))
+    if quote not in (chunk[1] or ""):
+        raise EvidenceStoreError("修订 quote 不在 chunk.body 中，拒绝插入")
     new_id = conn.execute(
         """INSERT INTO knowledge_evidence
            (knowledge_unit_id,chunk_id,stance,locator,quote,extraction_run_id,
@@ -242,6 +249,75 @@ def revise_evidence(conn, evidence_id: str, *, quote: str, reviewer: str,
     return {"status": "revised", "evidence_id": str(new_id),
             "supersedes": evidence_id}
 
+
+
+def list_candidates(conn, limit: int = 50) -> List[Dict[str, Any]]:
+    if not table_exists(conn, "extraction_candidates"):
+        return []
+    limit = max(1, min(int(limit), 200))
+    rows = conn.execute(
+        """SELECT id,candidate_key,extraction_run_id,document_id,chunk_id,source_id,
+                  quote,statement,evidence_type,uncertainty,validation_status,created_at
+           FROM extraction_candidates ORDER BY created_at DESC, id DESC LIMIT %s""",
+        (limit,)).fetchall()
+    return [{"id": str(r[0]), "candidate_key": r[1], "extraction_run_id": str(r[2]),
+             "document_id": str(r[3]), "chunk_id": str(r[4]), "source_id": str(r[5]),
+             "quote": r[6], "statement": r[7], "evidence_type": r[8],
+             "uncertainty": r[9], "validation_status": r[10],
+             "created_at": r[11].isoformat()} for r in rows]
+
+
+def evidence_detail(conn, evidence_id: str) -> Dict[str, Any]:
+    row = conn.execute(
+        """SELECT e.id,e.knowledge_unit_id,e.chunk_id,e.stance,e.locator,e.quote,
+                  e.extraction_run_id,e.supersedes_evidence_id,e.created_at,
+                  u.code,u.statement,u.source_id,u.review_state
+           FROM knowledge_evidence e JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+           WHERE e.id=%s""", (evidence_id,)).fetchone()
+    if not row:
+        raise EvidenceStoreError("Evidence 不存在：%s" % evidence_id)
+    attrs = conn.execute(
+        """SELECT evidence_type,temporal,subjects,uncertainty
+           FROM evidence_attributes WHERE evidence_id=%s""", (evidence_id,)).fetchone()
+    spans = conn.execute(
+        """SELECT page_start,page_end,char_start,char_end,ranges,bbox,precision,
+                  quote_sha256,validation_status
+           FROM evidence_spans WHERE evidence_id=%s ORDER BY created_at""",
+        (evidence_id,)).fetchall()
+    reviews = conn.execute(
+        """SELECT decision,reviewer,reason,replacement_evidence_id,created_at
+           FROM evidence_reviews WHERE evidence_id=%s ORDER BY created_at,review_seq""",
+        (evidence_id,)).fetchall()
+    return {
+        "evidence_id": str(row[0]), "knowledge_unit_id": str(row[1]),
+        "chunk_id": str(row[2]), "stance": row[3], "locator": row[4],
+        "quote": row[5], "extraction_run_id": str(row[6]) if row[6] else None,
+        "supersedes_evidence_id": str(row[7]) if row[7] else None,
+        "created_at": row[8].isoformat(), "unit_code": row[9],
+        "statement": row[10], "source_id": str(row[11]), "unit_review_state": row[12],
+        "attributes": ({"evidence_type": attrs[0], "temporal": attrs[1],
+                        "subjects": attrs[2], "uncertainty": attrs[3]} if attrs else None),
+        "spans": [{"page_start": r[0], "page_end": r[1], "char_start": r[2],
+                   "char_end": r[3], "ranges": r[4], "bbox": r[5],
+                   "precision": r[6], "quote_sha256": r[7],
+                   "validation_status": r[8]} for r in spans],
+        "reviews": [{"decision": r[0], "reviewer": r[1], "reason": r[2],
+                     "replacement_evidence_id": str(r[3]) if r[3] else None,
+                     "created_at": r[4].isoformat()} for r in reviews],
+        "latest_review": latest_review(conn, evidence_id),
+    }
+
+
+def list_brief_versions(conn, research_id: str) -> List[Dict[str, Any]]:
+    if not table_exists(conn, "research_brief_versions"):
+        return []
+    rows = conn.execute(
+        """SELECT id,version,status,created_by,created_at,markdown
+           FROM research_brief_versions WHERE research_id=%s ORDER BY version DESC""",
+        (research_id,)).fetchall()
+    return [{"id": str(r[0]), "version": r[1], "status": r[2],
+             "created_by": r[3], "created_at": r[4].isoformat(),
+             "markdown_sha256": _sha(r[5])} for r in rows]
 
 def review_map(conn, evidence_ids: List[str]) -> Dict[str, Dict[str, Any]]:
     if not table_exists(conn, "v_evidence_latest_review"):

@@ -90,3 +90,16 @@ def test_brief_version_snapshot(conn):
     rows = conn.execute("SELECT version,status FROM research_brief_versions WHERE research_id=%s ORDER BY version",
                         ("RES-C04-TEST",)).fetchall()
     assert rows == [(1, "generated"), (2, "generated")]
+
+
+def test_failed_revision_does_not_insert_invalid_evidence(conn):
+    seed, cid, chunk_id, body = _setup_candidate(conn)
+    promoted = promote_candidate(conn, "CAND-TEST-1", unit_code="TEST-C04-BADREV",
+                                 reviewer="test-reviewer", reason="ok")
+    before_items = conn.execute("SELECT count(*) FROM knowledge_evidence").fetchone()[0]
+    before_reviews = conn.execute("SELECT count(*) FROM evidence_reviews").fetchone()[0]
+    with pytest.raises(EvidenceStoreError):
+        revise_evidence(conn, promoted["evidence_id"], quote="不在原文中的引用",
+                        reviewer="test-reviewer", reason="bad")
+    assert conn.execute("SELECT count(*) FROM knowledge_evidence").fetchone()[0] == before_items
+    assert conn.execute("SELECT count(*) FROM evidence_reviews").fetchone()[0] == before_reviews

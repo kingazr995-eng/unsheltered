@@ -265,6 +265,52 @@ def cmd_knowledge_review(args) -> int:
     return 0
 
 
+def cmd_evidence(args) -> int:
+    from .services.evidence_store import (
+        EvidenceStoreError, evidence_detail, latest_review, list_brief_versions,
+        list_candidates, persist_candidates, promote_candidate, record_review,
+        revise_evidence,
+    )
+
+    settings, conn = _g2a_conn()
+    try:
+        action = args.evidence_action
+        if action == "candidate-list":
+            result = {"status": "ok", "candidates": list_candidates(conn, args.limit)}
+        elif action == "candidate-persist":
+            with open(args.result_file, encoding="utf-8") as fh:
+                payload = json.load(fh)
+            result = {"status": "ok", "candidate_ids": persist_candidates(
+                conn, payload, actor=args.actor)}
+        elif action == "candidate-promote":
+            result = promote_candidate(
+                conn, args.candidate_key, unit_code=args.unit_code,
+                reviewer=args.reviewer, reason=args.reason, actor=args.actor)
+        elif action == "show":
+            result = evidence_detail(conn, args.evidence_id)
+        elif action == "review":
+            rid = record_review(conn, args.evidence_id, args.decision, args.reviewer,
+                                args.reason, args.replacement_evidence_id)
+            result = {"status": "ok", "review_id": rid,
+                      "latest_review": latest_review(conn, args.evidence_id)}
+        elif action == "revise":
+            result = revise_evidence(conn, args.evidence_id, quote=args.quote,
+                                     reviewer=args.reviewer, reason=args.reason,
+                                     actor=args.actor)
+        elif action == "brief-versions":
+            result = {"status": "ok", "research_id": args.research_id,
+                      "versions": list_brief_versions(conn, args.research_id)}
+        else:
+            raise EvidenceStoreError("未知 evidence action")
+    except (EvidenceStoreError, OSError, ValueError, json.JSONDecodeError) as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
+        return 2
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_research_workflow(args) -> int:
     if args.research_action == "pack":
         return cmd_research_pack(args)
@@ -767,6 +813,51 @@ def main(argv=None) -> int:
     rp_hist.add_argument("--research-id", required=True)
     rp_hist.add_argument("--out", default="data/research")
     rp_hist.set_defaults(func=cmd_research_workflow)
+
+    evidence = sub.add_parser("evidence", help="G3：Evidence 数据库业务入口")
+    evidence_sub = evidence.add_subparsers(dest="evidence_action", required=True)
+
+    ec_list = evidence_sub.add_parser("candidate-list")
+    ec_list.add_argument("--limit", type=int, default=50)
+    ec_list.set_defaults(func=cmd_evidence)
+
+    ec_persist = evidence_sub.add_parser("candidate-persist")
+    ec_persist.add_argument("--result-file", required=True)
+    ec_persist.add_argument("--actor", default="extractor")
+    ec_persist.set_defaults(func=cmd_evidence)
+
+    ec_promote = evidence_sub.add_parser("candidate-promote")
+    ec_promote.add_argument("--candidate-key", required=True)
+    ec_promote.add_argument("--unit-code", required=True)
+    ec_promote.add_argument("--reviewer", required=True)
+    ec_promote.add_argument("--reason", required=True)
+    ec_promote.add_argument("--actor", default="evidence-store")
+    ec_promote.set_defaults(func=cmd_evidence)
+
+    ev_show = evidence_sub.add_parser("show")
+    ev_show.add_argument("--evidence-id", required=True)
+    ev_show.set_defaults(func=cmd_evidence)
+
+    ev_review = evidence_sub.add_parser("review")
+    ev_review.add_argument("--evidence-id", required=True)
+    ev_review.add_argument("--decision", required=True,
+                           choices=["accepted", "rejected", "needs_revision"])
+    ev_review.add_argument("--reviewer", required=True)
+    ev_review.add_argument("--reason", required=True)
+    ev_review.add_argument("--replacement-evidence-id")
+    ev_review.set_defaults(func=cmd_evidence)
+
+    ev_revise = evidence_sub.add_parser("revise")
+    ev_revise.add_argument("--evidence-id", required=True)
+    ev_revise.add_argument("--quote", required=True)
+    ev_revise.add_argument("--reviewer", required=True)
+    ev_revise.add_argument("--reason", required=True)
+    ev_revise.add_argument("--actor", default="evidence-store")
+    ev_revise.set_defaults(func=cmd_evidence)
+
+    ev_versions = evidence_sub.add_parser("brief-versions")
+    ev_versions.add_argument("--research-id", required=True)
+    ev_versions.set_defaults(func=cmd_evidence)
 
     verify = sub.add_parser("verify-blobs", help="G2-A：巡检已登记 Blob 的完整性")
     verify.add_argument("--storage")
