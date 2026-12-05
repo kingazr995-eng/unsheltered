@@ -52,8 +52,18 @@ def _load(root: str) -> Dict[str, Any]:
     path = _path(root)
     if not os.path.exists(path):
         return {"feeds": []}
-    with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (ValueError, OSError):
+        # Never run on a corrupt state file: quarantine it and fail closed.
+        corrupt = path + ".corrupt." + uuid.uuid4().hex
+        try:
+            os.replace(path, corrupt)
+        except OSError:
+            pass
+        return {"feeds": [], "state_error": "corrupt", "quarantined": corrupt}
+    return data
 
 
 def _save(root: str, data: Dict[str, Any]) -> None:

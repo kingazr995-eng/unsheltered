@@ -72,6 +72,21 @@ def _resolve_public(host: str, port: int):
     return ips[0]
 
 
+class _PinnedHTTPSConnection(__import__("http.client").client.HTTPSConnection):
+    """HTTPS connection to a pinned IP while SNI/证书主机名 remain the URL host."""
+    def __init__(self, host, port=None, **kwargs):
+        self._server_hostname = kwargs.pop("server_hostname")
+        super().__init__(host, port, **kwargs)
+
+    def connect(self):
+        self.sock = self._create_connection((self.host, self.port), self.timeout,
+                                            self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+        self.sock = self._context.wrap_socket(self.sock,
+                                              server_hostname=self._server_hostname)
+
+
 def _fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: int = TIMEOUT,
            max_redirects: int = 5) -> bytes:
     """Pin the connection to a validated DNS result; revalidate every redirect.
@@ -89,9 +104,10 @@ def _fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: int = TIMEOUT,
         host_header = p.netloc.split("@")[-1]
         path = urllib.parse.urlunparse(("", "", p.path or "/", p.params, p.query, ""))
         if p.scheme == "https":
-            ctx = ssl.create_default_context()
-            conn = http.client.HTTPSConnection(ip, port, timeout=timeout,
-                                               context=ctx, server_hostname=host)
+            ca_file = os.environ.get("UNSHELTERED_TLS_CA_BUNDLE")
+            ctx = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
+            conn = _PinnedHTTPSConnection(ip, port, timeout=timeout,
+                                          context=ctx, server_hostname=host)
         else:
             conn = http.client.HTTPConnection(ip, port, timeout=timeout)
         try:

@@ -174,3 +174,47 @@ def test_connection_uses_resolved_ip(monkeypatch, local_site):
     monkeypatch.setattr(http.client, "HTTPConnection", C)
     feed_mod._fetch(local_site + "/feed.xml")
     assert seen and all(h == "127.0.0.1" for h in seen)
+
+
+def test_scheduler_restart_and_corrupt_state(local_site, tmp_path, monkeypatch):
+    from unsheltered.services.feed_scheduler import feed_status, tick
+    from unsheltered.services.feeds import add_feed
+    monkeypatch.setenv("UNSHELTERED_ALLOW_LOOPBACK_FETCH", "1")
+    root = tmp_path / "feeds"; inbox = tmp_path / "inbox"
+    add_feed(str(root), local_site + "/feed.xml", project_id="P1", title="local")
+    assert tick(str(root), str(inbox), now=1000.0)["ran"]
+    # new scheduler/process creates no memory state: due persisted state is reloaded
+    second = tick(str(root), str(inbox), now=999999.0)
+    assert second["ran"] or second["skipped"]
+    # corrupt state is quarantined, not parsed/executed
+    (root / "feeds.json").write_text("{broken", encoding="utf-8")
+    out = tick(str(root), str(inbox), now=1000000.0)
+    assert out["ran"] == [] and out["failed"] == []
+    assert list(root.glob("feeds.json.corrupt.*"))
+
+
+def _child_tick(root, inbox, now):
+    from unsheltered.services.feed_scheduler import tick
+    tick(root, inbox, now=now)
+
+
+def test_scheduler_process_restart_and_multiprocess(local_site, tmp_path, monkeypatch):
+    import multiprocessing
+    from unsheltered.services.feeds import add_feed
+    monkeypatch.setenv("UNSHELTERED_ALLOW_LOOPBACK_FETCH", "1")
+    root = str(tmp_path / "feeds"); inbox = str(tmp_path / "inbox")
+    add_feed(root, local_site + "/feed.xml", project_id="P1", title="local")
+    # a fresh process can see and run persisted state
+    p = multiprocessing.Process(target=_child_tick, args=(root, inbox, 1000.0))
+    p.start(); p.join(20); assert p.exitcode == 0
+    assert list((tmp_path / "inbox").glob("feed-*.md"))
+    # two independent processes share the fcntl lock
+    (tmp_path / "feeds.json")
+    import json
+    data = json.load(open(tmp_path / "feeds" / "feeds.json"))
+    data["feeds"][0]["next_due"] = 0
+    open(tmp_path / "feeds" / "feeds.json", "w").write(json.dumps(data))
+    ps = [multiprocessing.Process(target=_child_tick, args=(root, inbox, 1100.0)) for _ in range(2)]
+    for p in ps: p.start()
+    for p in ps: p.join(20); assert p.exitcode == 0
+    assert len(list((tmp_path / "inbox").glob("feed-*.md"))) <= 2
