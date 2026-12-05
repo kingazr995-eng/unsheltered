@@ -145,6 +145,15 @@ class Ledger:
             "结束调用（failed）",
         )
 
+    def finish_budget_blocked(self, request_id: str, message: str) -> None:
+        """预算不足，供应商请求从未发出；这不是 provider 失败。"""
+        self._update_one(
+            """UPDATE model_calls SET status='budget_blocked', finished_at=now(),
+                   error_class='BUDGET_EXCEEDED', error_code='budget_exceeded',
+                   error_message_redacted=%s
+               WHERE request_id=%s AND status='in_flight'""",
+            (message[:300], request_id), "结束调用（budget_blocked）")
+
     def finish_unknown(
         self, request_id: str, error: ProviderError, latency_ms: int, attempt_count: int = 1
     ) -> None:

@@ -256,15 +256,25 @@ def list_candidates(conn, limit: int = 50) -> List[Dict[str, Any]]:
         return []
     limit = max(1, min(int(limit), 200))
     rows = conn.execute(
-        """SELECT id,candidate_key,extraction_run_id,document_id,chunk_id,source_id,
-                  quote,statement,evidence_type,uncertainty,validation_status,created_at
-           FROM extraction_candidates ORDER BY created_at DESC, id DESC LIMIT %s""",
+        """SELECT c.id,c.candidate_key,c.extraction_run_id,c.document_id,c.chunk_id,c.source_id,
+                  c.quote,c.statement,c.evidence_type,c.uncertainty,c.validation_status,c.created_at,
+                  oc.model, er.prompt_version_id, oc.prompt_sha256
+           FROM extraction_candidates c
+           LEFT JOIN LATERAL (
+               SELECT mc.model, mc.prompt_sha256 FROM extraction_run_calls erc
+               JOIN model_calls mc ON mc.request_id=erc.model_call_request_id
+               WHERE erc.extraction_run_id=c.extraction_run_id
+               ORDER BY erc.call_order LIMIT 1
+           ) oc ON true
+           LEFT JOIN extraction_runs er ON er.id=c.extraction_run_id
+           ORDER BY c.created_at DESC, c.id DESC LIMIT %s""",
         (limit,)).fetchall()
     return [{"id": str(r[0]), "candidate_key": r[1], "extraction_run_id": str(r[2]),
              "document_id": str(r[3]), "chunk_id": str(r[4]), "source_id": str(r[5]),
              "quote": r[6], "statement": r[7], "evidence_type": r[8],
              "uncertainty": r[9], "validation_status": r[10],
-             "created_at": r[11].isoformat()} for r in rows]
+             "created_at": r[11].isoformat(), "model": r[12],
+             "prompt_version_id": str(r[13]) if r[13] else None} for r in rows]
 
 
 def evidence_detail(conn, evidence_id: str) -> Dict[str, Any]:

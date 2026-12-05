@@ -24,6 +24,7 @@ class ErrorCode(str, Enum):
     RESPONSE_INVALID = "RESPONSE_INVALID"               # 有响应但无法解析/结构不符
     OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"                 # 已发出，无法确定服务端是否处理
     MODEL_IDENTITY_MISMATCH = "MODEL_IDENTITY_MISMATCH" # 响应模型与请求模型不一致（失败关闭）
+    BUDGET_EXCEEDED = "BUDGET_EXCEEDED"                 # 调用前预算不足，请求未发出
 
 
 # HTTP 状态码 → 错误分类
@@ -61,6 +62,7 @@ NOT_RETRYABLE_ALWAYS = {
     ErrorCode.RESPONSE_INVALID,
     ErrorCode.OUTCOME_UNKNOWN,
     ErrorCode.MODEL_IDENTITY_MISMATCH,
+    ErrorCode.BUDGET_EXCEEDED,
 }
 
 MAX_MESSAGE_CHARS = 300

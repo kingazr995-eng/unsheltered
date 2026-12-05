@@ -60,6 +60,7 @@ class ModelSpec:
     max_output: int
     supports_json: bool
     default_params: Dict[str, Any]
+    display_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,8 @@ class BudgetConfig:
     monthly_usd: float
     on_exceed: str
     reservation_ttl_minutes: int
+    project_daily_usd: float = 1.0
+    project_monthly_usd: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -281,6 +284,7 @@ def _parse_provider(name: str, data: Dict[str, Any]) -> ProviderConfig:
             max_output=max_output,
             supports_json=supports_json,
             default_params=dict(default_params),
+            display_name=str(spec.get("display_name") or model_name),
         )
 
     unknown_outcome = data.get("unknown_outcome_on", []) or []
@@ -309,6 +313,10 @@ def _parse_budget(data: Dict[str, Any]) -> BudgetConfig:
     monthly = _positive(_require(data, "monthly_usd", "budget"), "budget.monthly_usd")
     if monthly < daily:
         raise ModelConfigError("budget.monthly_usd 不能小于 daily_usd")
+    project_daily = _positive(data.get("project_daily_usd", 1.0), "budget.project_daily_usd")
+    project_monthly = _positive(data.get("project_monthly_usd", 15.0), "budget.project_monthly_usd")
+    if project_monthly < project_daily:
+        raise ModelConfigError("budget.project_monthly_usd 不能小于 project_daily_usd")
     return BudgetConfig(
         scope=str(data.get("scope", "default")),
         daily_usd=daily,
@@ -316,6 +324,8 @@ def _parse_budget(data: Dict[str, Any]) -> BudgetConfig:
         on_exceed=_choice(_require(data, "on_exceed", "budget"), "budget.on_exceed", ALLOWED_ON_EXCEED),
         reservation_ttl_minutes=_int_in(
             data.get("reservation_ttl_minutes", 30), "budget.reservation_ttl_minutes", 1, 1440),
+        project_daily_usd=project_daily,
+        project_monthly_usd=project_monthly,
     )
 
 

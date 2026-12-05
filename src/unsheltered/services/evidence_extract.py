@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
+from ..budget import BudgetGuard
 from ..gateway import Gateway
 from ..ledger import Ledger
 from ..modelconfig import ModelConfigError, load_holidays, load_models_config
@@ -21,7 +22,7 @@ from ..providers import build_provider
 from ..transport import StdlibTransport
 from .evidence_validate import validate_output, validation_summary
 
-BUILTIN_PROMPT_VERSION = "evidence-extract-v1"
+BUILTIN_PROMPT_VERSION = "evidence-extract-v2"
 BUILTIN_PROMPT = """你是资料证据提取器。只根据用户给出的 chunk 原文提取候选 Evidence。
 不得编造、不得补全、不得返回 source/document/chunk/evidence/page/locator 等数据库字段。
 返回严格 JSON，不要 Markdown：
@@ -49,23 +50,40 @@ class ExtractOptions:
     max_chunks: Optional[int] = None
     retry_failed: bool = True
     provider_kind: str = "real"
+    max_chunk_chars: int = 16000
+    max_output_tokens: int = 4096
+    persist_candidates: bool = False
 
 
 def build_gateway(conn, *, actor: str = "evidence-extractor",
                   env: Optional[Dict[str, str]] = None,
-                  config_path: str = "config/models.yaml") -> Gateway:
-    """构造真实 DeepSeek Gateway；Key 缺失时抛 ModelConfigError，不联网。"""
+                  config_path: str = "config/models.yaml",
+                  transport=None, project_id: Optional[str] = None,
+                  enable_budget: bool = True) -> Gateway:
+    """构造 DeepSeek Gateway；Key 缺失时抛 ModelConfigError，不联网。
+
+    transport 仅供隔离测试注入 FakeTransport；生产默认 StdlibTransport。
+    """
     cfg = load_models_config(config_path)
-    provider = build_provider(cfg, StdlibTransport(), env=env)
-    return Gateway(
+    provider = build_provider(cfg, transport or StdlibTransport(), env=env)
+    active = cfg.resolve_active(env)
+    model_spec = cfg.model(active.provider, active.model)
+    prices = PriceTable.load(conn, provider.name, provider.model_name)
+    budget = (BudgetGuard(conn, budget=cfg.budget, model=model_spec,
+                          prices=prices, project_id=project_id, actor=actor)
+              if enable_budget else None)
+    gateway = Gateway(
         provider=provider,
         ledger=Ledger(conn),
-        prices=PriceTable.load(conn, provider.name, provider.model_name),
+        prices=prices,
         pricing=cfg.pricing,
         holidays=load_holidays(cfg.pricing.holidays_file),
         actor=actor,
         conn=conn,
+        budget_guard=budget,
     )
+    gateway.model_display_name = model_spec.display_name
+    return gateway
 
 
 def _sha256(text: str) -> str:
@@ -125,9 +143,17 @@ def _messages(prompt: str, chunk: Dict[str, Any]) -> List[Dict[str, str]]:
     ]
 
 
-def _candidate(extraction_run_id: str, chunk: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, Any]:
-    cid = "CAND-%s" % _sha256("%s|%s|%s" % (extraction_run_id, chunk["chunk_id"], item["quote"]))[:20]
+def _candidate(extraction_run_id: str, chunk: Dict[str, Any], item: Dict[str, Any],
+               gateway=None, prompt=None) -> Dict[str, Any]:
+    # 稳定键：同一来源/同一 chunk/同一 quote+statement 在不同任务重试时不重复写入。
+    cid = "CAND-%s" % _sha256("%s|%s|%s|%s" % (
+        chunk["source_id"], chunk["chunk_id"], item["quote"], item["statement"]))[:20]
     return {
+        "model": getattr(gateway, "model_name", None),
+        "model_display_name": getattr(gateway, "model_display_name", None),
+        "prompt_version": (prompt or {}).get("version"),
+        "prompt_version_id": (prompt or {}).get("prompt_version_id"),
+        "prompt_sha256": _sha256((prompt or {}).get("body", "")),
         "candidate_id": cid,
         "extraction_run_id": extraction_run_id,
         "chunk_id": chunk["chunk_id"],
@@ -155,15 +181,17 @@ def _candidate(extraction_run_id: str, chunk: Dict[str, Any], item: Dict[str, An
 
 
 def _call_once(gateway: Gateway, chunk: Dict[str, Any], prompt: Dict[str, Any],
-               extraction_run_id: str, attempt: int) -> Any:
+               extraction_run_id: str, attempt: int, max_output_tokens: int = 4096) -> Any:
     params = dict(prompt.get("params") or {})
     params.setdefault("response_format", {"type": "json_object"})
+    params.setdefault("max_tokens", max_output_tokens)
     key = "evidence_extract:%s:%s:%s" % (extraction_run_id, chunk["chunk_id"], attempt)
     return gateway.call(
         _messages(prompt["body"], chunk),
         params=params,
         idempotency_key=key,
         idempotency_scope="evidence_extraction",
+        trace_id=extraction_run_id,
         prompt_version_id=prompt.get("prompt_version_id"),
         prompt_sha256=_sha256(prompt["body"]),
     )
@@ -181,7 +209,7 @@ def _record_call(conn, *, extraction_run_id: str, call_order: int,
          status, result_count, error_class))
 
 
-def extract_evidence(conn, gateway: Gateway, *, document_id: str,
+def _extract_impl(conn, gateway: Gateway, *, document_id: str,
                      prompt_version_id: Optional[str] = None,
                      chunk_ids: Optional[Sequence[str]] = None,
                      options: Optional[ExtractOptions] = None,
@@ -204,6 +232,11 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
         raise ValueError("没有可提取的 chunk")
     if not (1 <= opts.batch_size <= 100):
         raise ValueError("batch_size 必须在 1–100")
+    if opts.max_chunk_chars < 100:
+        raise ValueError("max_chunk_chars 必须 >= 100")
+    too_long = [c["chunk_id"] for c in chunks if len(c["body"] or "") > opts.max_chunk_chars]
+    if too_long:
+        raise ValueError("chunk 超过单 chunk 输入上限 %d：%s" % (opts.max_chunk_chars, ",".join(too_long[:5])))
 
     run_id = str(conn.execute(
         """INSERT INTO extraction_runs (document_id, prompt_version_id, status, created_by)
@@ -222,11 +255,13 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
         batch = chunks[batch_start:batch_start + opts.batch_size]
         for chunk in batch:
             call_order += 1
-            result = _call_once(gateway, chunk, prompt, run_id, 0)
+            result = _call_once(gateway, chunk, prompt, run_id, 0, opts.max_output_tokens)
             # 局部重试只针对调用失败/未知，不重试已成功但校验失败的响应。
-            if not result.ok and opts.retry_failed:
+            if (not result.ok and opts.retry_failed
+                    and getattr(getattr(result, "error", None), "code", None) is not None
+                    and getattr(result.error.code, "value", "") != "BUDGET_EXCEEDED"):
                 call_order += 1
-                result = _call_once(gateway, chunk, prompt, run_id, 1)
+                result = _call_once(gateway, chunk, prompt, run_id, 1, opts.max_output_tokens)
             if not result.ok:
                 error_class = (result.error.code.value if getattr(result, "error", None) else "ProviderError")
                 status = "unknown" if result.status == "outcome_unknown" else "failed"
@@ -234,7 +269,10 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
                              request_id=result.request_id, status=status,
                              result_count=0, error_class=error_class, chunk=chunk)
                 calls.append({"chunk_id": chunk["chunk_id"], "status": status,
-                              "error_class": error_class, "request_id": result.request_id})
+                              "error_class": error_class, "request_id": result.request_id,
+                              "budget_estimated_usd": (str(result.budget_estimated_usd)
+                                                       if getattr(result, "budget_estimated_usd", None) is not None else None),
+                              "budget_status": getattr(result, "budget_status", None)})
                 failures.append({"chunk_id": chunk["chunk_id"], "reason": error_class})
                 continue
 
@@ -243,7 +281,7 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
             if validation["status"] == "valid":
                 kept += len(validation["candidates"])
                 for item in validation["candidates"]:
-                    candidates.append(_candidate(run_id, chunk, item))
+                    candidates.append(_candidate(run_id, chunk, item, gateway, prompt))
                 status = "succeeded"
                 error_class = None
                 succeeded += 1
@@ -266,6 +304,9 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
                           "emitted": validation["emitted"],
                           "kept": len(validation["candidates"]),
                           "request_id": result.request_id,
+                          "budget_estimated_usd": (str(result.budget_estimated_usd)
+                                                   if getattr(result, "budget_estimated_usd", None) is not None else None),
+                          "budget_status": getattr(result, "budget_status", None),
                           "validation": validation_summary(validation)})
 
     total_calls = len(calls)
@@ -287,12 +328,37 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
     row = conn.execute(
         """SELECT status,candidates_emitted,candidates_kept,calls_total,calls_succeeded,
                   error_class,finished_at FROM extraction_runs WHERE id=%s""", (run_id,)).fetchone()
+    usage_row = conn.execute(
+        """SELECT coalesce(sum(total_tokens),0), coalesce(sum(cost_estimated),0),
+                  min(cost_currency), min(price_version),
+                  count(*) FILTER (WHERE status IN ('failed','outcome_unknown')),
+                  count(*) FILTER (WHERE status='outcome_unknown')
+           FROM model_calls WHERE trace_id=%s""", (run_id,)).fetchone()
+    budget_rows = conn.execute(
+        """SELECT br.scope, br.state, sum(br.amount_usd), sum(br.actual_usd)
+           FROM budget_reservations br JOIN model_calls mc ON mc.request_id=br.request_id
+           WHERE mc.trace_id=%s GROUP BY br.scope,br.state ORDER BY br.scope,br.state""",
+        (run_id,)).fetchall()
+    cost_summary = {
+        "tokens_total": int(usage_row[0] or 0),
+        "cost_estimated": str(usage_row[1] or 0),
+        "currency": usage_row[2] or "USD",
+        "price_version": usage_row[3] or "unknown",
+        "cost_basis": "price_sheet_estimate_not_bill",
+        "failed_calls": int(usage_row[4] or 0),
+        "unconfirmed_calls": int(usage_row[5] or 0),
+        "budget_reservations": [
+            {"scope": r[0], "state": r[1], "reserved_usd": str(r[2] or 0),
+             "actual_usd": str(r[3]) if r[3] is not None else None} for r in budget_rows],
+    }
     return {
         "status": run_status,
         "extraction_run_id": run_id,
+        "cost_summary": cost_summary,
         "document_id": document_id,
         "provider": gateway.provider_name,
         "model": gateway.model_name,
+        "model_display_name": getattr(gateway, "model_display_name", gateway.model_name),
         "provider_kind": provider_kind,
         "prompt_version": prompt["version"],
         "prompt_version_id": prompt.get("prompt_version_id"),
@@ -322,3 +388,102 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
             "本轮未实现 Page-level Evidence；page_start/page_end/locator 继承真实 Chunk。",
         ],
     }
+
+
+def _task_get(conn, key):
+    return conn.execute(
+        """SELECT id,status,output,attempts,max_attempts,
+                  coalesce(started_at,created_at) FROM task_runs
+           WHERE idempotency_key=%s""", (key,)).fetchone()
+
+
+def _task_start(conn, key, input_data, actor):
+    row = _task_get(conn, key)
+    if row:
+        task_id, status, output, attempts, max_attempts, created_at = row
+        if status in ("succeeded", "partial") and output:
+            out = dict(output)
+            out["idempotent"] = True
+            out["task_id"] = str(task_id)
+            return str(task_id), out
+        if status == "running":
+            from datetime import datetime, timedelta, timezone
+            started = created_at
+            if started is None or started > datetime.now(timezone.utc) - timedelta(minutes=30):
+                raise ValueError("AI 提取任务正在运行，请稍后查看：%s" % task_id)
+            # 进程崩溃/中断后留下的运行中任务：超过 30 分钟才允许重试。
+            conn.execute(
+                """UPDATE task_runs SET status='failed', finished_at=now(),
+                       error_class='StaleTask', error_message_redacted='stale running task recovered'
+                   WHERE id=%s AND status='running'""", (task_id,))
+            status = "failed"
+        if attempts >= max_attempts:
+            raise ValueError("AI 提取任务重试次数已达上限：%s" % task_id)
+        conn.execute(
+            """UPDATE task_runs SET status='running', attempts=attempts+1,
+                   started_at=now(), finished_at=NULL, error_class=NULL,
+                   error_message_redacted=NULL, heartbeat_at=now() WHERE id=%s""",
+            (task_id,))
+        return str(task_id), None
+    task_id = str(conn.execute(
+        """INSERT INTO task_runs (task_type,status,idempotency_key,input,created_by,
+                                  started_at,heartbeat_at)
+           VALUES ('extract','running',%s,%s::jsonb,%s,now(),now()) RETURNING id""",
+        (key, json.dumps(input_data, ensure_ascii=False), actor)).fetchone()[0])
+    return task_id, None
+
+
+def _task_finish(conn, task_id, status, output=None, error_class=None, error_message=None):
+    conn.execute(
+        """UPDATE task_runs SET status=%s, output=%s::jsonb, error_class=%s,
+               error_message_redacted=%s, finished_at=now(), heartbeat_at=now()
+           WHERE id=%s""",
+        (status, json.dumps(output, ensure_ascii=False) if output is not None else None,
+         error_class, (error_message or "")[:800], task_id))
+
+
+def extract_evidence(conn, gateway: Gateway, *, document_id: str,
+                     prompt_version_id: Optional[str] = None,
+                     chunk_ids: Optional[Sequence[str]] = None,
+                     options: Optional[ExtractOptions] = None,
+                     provider_kind: str = "real",
+                     task_key: Optional[str] = None) -> Dict[str, Any]:
+    """AI-1 包装：稳定 task key + 候选持久化 + 任务状态。
+
+    无 task_key 时保持原有行为。task_key 有值时：
+    - succeeded/partial 重复提交返回已有输出，不发请求、不重复候选；
+    - running 明确拒绝；
+    - failed 可在 max_attempts 内重新运行。
+    """
+    opts = options or ExtractOptions(provider_kind=provider_kind)
+    task_id = None
+    if task_key:
+        existing = None
+        task_id, existing = _task_start(conn, task_key, {
+            "document_id": document_id, "chunk_ids": list(chunk_ids or []),
+            "prompt_version_id": prompt_version_id, "actor": opts.actor,
+            "model": gateway.model_name,
+        }, opts.actor)
+        if existing is not None:
+            return existing
+    try:
+        result = _extract_impl(conn, gateway, document_id=document_id,
+                               prompt_version_id=prompt_version_id, chunk_ids=chunk_ids,
+                               options=opts, provider_kind=provider_kind)
+        if opts.persist_candidates:
+            from .evidence_store import persist_candidates
+            result["candidate_db_ids"] = persist_candidates(conn, result, actor=opts.actor)
+        if task_id:
+            result["task_id"] = task_id
+            result["task_key"] = task_key
+            status = result.get("status")
+            task_status = "succeeded" if status == "succeeded" else ("partial" if status == "partial" else "failed")
+            _task_finish(conn, task_id, task_status, result,
+                         None if task_status != "failed" else result.get("extraction_run", {}).get("error_class"),
+                         None)
+        return result
+    except Exception as exc:
+        if task_id:
+            _task_finish(conn, task_id, "failed", None,
+                         "ExtractionError", "%s: %s" % (type(exc).__name__, str(exc)[:400]))
+        raise

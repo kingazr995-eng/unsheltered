@@ -34,6 +34,7 @@ from .ledger import Ledger, LedgerError, new_request_id
 from .modelconfig import Holidays, PricingConfig
 from .pricing import CostEstimate, PriceTable, estimate, time_band
 from .providers.base import ChatCompletion, ChatProvider, Message, Usage
+from .budget import BudgetExceeded, BudgetGuard
 
 log = logging.getLogger("unsheltered.gateway")
 
@@ -50,6 +51,10 @@ class CallResult:
     warnings: Tuple[str, ...] = field(default_factory=tuple)
     replayed: bool = False                   # True = 命中已有调用，本次没有发请求
     attempt_ids: Tuple[int, ...] = field(default_factory=tuple)
+    budget_estimated_usd: Optional[Decimal] = None
+    budget_scope: Optional[str] = None
+    budget_price_version: Optional[str] = None
+    budget_status: str = "not_reserved"     # not_reserved | reserved | settled | released | held_unconfirmed
 
     @property
     def call_id(self) -> str:
@@ -72,6 +77,7 @@ class Gateway:
         actor: str,
         conn: Any,
         clock: Optional[Callable[[], datetime]] = None,
+        budget_guard: Optional[BudgetGuard] = None,
     ) -> None:
         if not getattr(conn, "autocommit", False):
             raise ValueError(
@@ -86,6 +92,7 @@ class Gateway:
         self._actor = actor
         self._conn = conn
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._budget = budget_guard
 
     @property
     def provider_name(self) -> str:
@@ -146,19 +153,41 @@ class Gateway:
                     prompt_sha256=prompt_sha256,
                 )
 
-        # ② 提交之后才发请求
+        # ② 预算预留必须在发请求之前；预算不足时请求绝不发出。
+        reservation = None
+        if self._budget is not None:
+            try:
+                max_output = int((params or {}).get("max_tokens") or 8192)
+                reservation = self._budget.reserve(messages, max_output=max_output,
+                                                   request_id=request_id)
+            except BudgetExceeded as exc:
+                self._ledger.finish_budget_blocked(request_id, str(exc))
+                return CallResult(
+                    request_id=request_id, status="budget_blocked",
+                    error=ProviderError(ErrorCode.BUDGET_EXCEEDED, str(exc)),
+                    budget_status="blocked",
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._ledger.finish_budget_blocked(request_id, "budget_error:%s" % type(exc).__name__)
+                return CallResult(
+                    request_id=request_id, status="budget_blocked",
+                    error=ProviderError(ErrorCode.BUDGET_EXCEEDED, "预算检查失败"),
+                    budget_status="blocked",
+                )
+
+        # ③ 提交之后才发请求
         started = time.monotonic()
         try:
             completion = self._provider.chat(messages, params)
         except ProviderError as exc:
-            return self._finalise_error(request_id, exc, started)
+            return self._finalise_error(request_id, exc, started, reservation)
         except Exception as exc:  # noqa: BLE001
             log.warning("model call %s 发生未预期异常：%s", request_id, type(exc).__name__)
             wrapped = ProviderError(
                 ErrorCode.OUTCOME_UNKNOWN,
                 "未预期异常：%s（无法确认服务端是否处理）" % type(exc).__name__,
             )
-            return self._finalise_error(request_id, wrapped, started)
+            return self._finalise_error(request_id, wrapped, started, reservation)
 
         # 模型身份失败关闭：响应回显的模型与请求不一致时，不交付内容。
         # missing（响应未回显模型）按已批准策略：保留未验证警告，允许交付。
@@ -177,7 +206,7 @@ class Gateway:
                     "thinking": completion.thinking_effective,
                 },
             )
-            return self._finalise_error(request_id, identity_error, started)
+            return self._finalise_error(request_id, identity_error, started, reservation)
 
         latency_ms = _elapsed_ms(started)
         usage: Optional[Usage] = completion.usage
@@ -185,7 +214,7 @@ class Gateway:
             err = ProviderError(ErrorCode.RESPONSE_INVALID,
                                 "成功响应缺少 usage，无法计量",
                                 http_status=completion.http_status)
-            return self._finalise_error(request_id, err, started)
+            return self._finalise_error(request_id, err, started, reservation)
 
         cost = self._estimate(usage)
         warnings = self._warnings(completion)
@@ -214,9 +243,22 @@ class Gateway:
                 latency_ms=latency_ms, http_status=completion.http_status, attempt_count=1,
             )
 
+        budget_status = "not_reserved"
+        if reservation is not None:
+            try:
+                self._budget.settle(reservation, cost.amount)
+                budget_status = "settled"
+            except Exception as exc:  # noqa: BLE001
+                log.warning("model call %s: budget settle failed: %s", request_id, type(exc).__name__)
+                budget_status = "held_unconfirmed"
+                warnings = warnings + ("budget_settle_failed",)
         return CallResult(request_id=request_id, status="success", completion=completion,
                           cost=cost, latency_ms=latency_ms, attempts=1,
-                          warnings=warnings, attempt_ids=(attempt_id,))
+                          warnings=warnings, attempt_ids=(attempt_id,),
+                          budget_estimated_usd=(reservation.estimated_usd if reservation else None),
+                          budget_scope=(reservation.scope if reservation else None),
+                          budget_price_version=(reservation.price_version if reservation else None),
+                          budget_status=budget_status)
 
     # ---------------------------------------------------------------- 命中
 
@@ -258,7 +300,7 @@ class Gateway:
     # ---------------------------------------------------------------- 收尾
 
     def _finalise_error(self, request_id: str, error: ProviderError,
-                        started: float) -> CallResult:
+                        started: float, reservation=None) -> CallResult:
         latency_ms = _elapsed_ms(started)
         unknown = error.outcome_unknown
         attempt_status = "unknown" if unknown else "failed"
@@ -306,11 +348,25 @@ class Gateway:
         for warning in warnings:
             log.warning("model call %s: %s", request_id, warning)
 
+        budget_status = "not_reserved"
+        if reservation is not None:
+            if unknown:
+                budget_status = "held_unconfirmed"
+            else:
+                try:
+                    self._budget.release(reservation)
+                    budget_status = "released"
+                except Exception:  # noqa: BLE001
+                    budget_status = "held_unconfirmed"
         return CallResult(
             request_id=request_id,
             status="outcome_unknown" if unknown else "failed",
             error=error, cost=cost, latency_ms=latency_ms, attempts=1,
             warnings=warnings, attempt_ids=(attempt_id,),
+            budget_estimated_usd=(reservation.estimated_usd if reservation else None),
+            budget_scope=(reservation.scope if reservation else None),
+            budget_price_version=(reservation.price_version if reservation else None),
+            budget_status=budget_status,
         )
 
     # ---------------------------------------------------------------- 辅助

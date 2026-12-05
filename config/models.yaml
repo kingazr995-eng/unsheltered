@@ -40,6 +40,7 @@ providers:
     models:
       # 模型标识来自官方文档（Models & Pricing），改动需要同步价格表
       deepseek-flash:
+        display_name: DeepSeek-V4.1-Flash-1017
         context_limit: 1000000
         max_output: 384000
         supports_json: true
@@ -51,6 +52,8 @@ budget:
   scope: default
   daily_usd: 2.00
   monthly_usd: 30.00
+  project_daily_usd: 1.00
+  project_monthly_usd: 15.00
   on_exceed: block            # block | warn（决策 4：默认阻断）
   # 预留有效期：超过这个时间未结算的 held 记录可被释放
   reservation_ttl_minutes: 30

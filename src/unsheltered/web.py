@@ -237,12 +237,21 @@ def _candidates(conn, project):
     sids = _source_ids(project)
     if not sids: return []
     rows = conn.execute(
-        """SELECT candidate_key,quote,statement,evidence_type,validation_status,created_at
-           FROM extraction_candidates WHERE source_id = ANY(%s)
-           ORDER BY created_at DESC""", (sids,)).fetchall()
+        """SELECT c.candidate_key,c.quote,c.statement,c.evidence_type,c.validation_status,c.created_at,
+                  oc.model, er.prompt_version_id
+           FROM extraction_candidates c
+           LEFT JOIN LATERAL (
+               SELECT mc.model FROM extraction_run_calls erc
+               JOIN model_calls mc ON mc.request_id=erc.model_call_request_id
+               WHERE erc.extraction_run_id=c.extraction_run_id
+               ORDER BY erc.call_order LIMIT 1
+           ) oc ON true
+           LEFT JOIN extraction_runs er ON er.id=c.extraction_run_id
+           WHERE c.source_id = ANY(%s) ORDER BY c.created_at DESC""", (sids,)).fetchall()
     return [{"candidate_key": r[0], "quote": r[1], "statement": r[2],
              "evidence_type": r[3], "validation_status": r[4],
-             "created_at": r[5].isoformat() if r[5] else ""} for r in rows]
+             "created_at": r[5].isoformat() if r[5] else "",
+             "model": r[6], "prompt_version_id": str(r[7]) if r[7] else None} for r in rows]
 
 
 def _next_action(s, p):
@@ -497,8 +506,10 @@ def candidates_page(conn, p):
         "ok" if key_present else "warn", "API key configured" if key_present else "API key missing",
         "Extraction can call the configured gateway; candidates remain pending." if key_present else "No API call is made. Use manual evidence in the reader to continue the workflow.")
     body += "<section class='panel'><h2>Run extraction</h2><form method='post' action='/p/%s/extract'><label>Document ID<input name='document_id' required></label><label>Max chunks<input name='max_chunks' type='number' value='3'></label><button>Run AI extraction</button></form></section>" % p["project_id"]
-    rows = "".join("<article class='evidence-item'><div>%s %s</div><blockquote>%s</blockquote><p>%s</p><form method='post' action='/p/%s/candidate/promote'><input type='hidden' name='candidate_key' value='%s'><div class='form-row'><div><label>Unit code<input name='unit_code' required></label></div><div><label>Reason<input name='reason' required></label></div></div><button class='small'>Promote after review</button></form></article>" % (
-        ui.status_tag(x["validation_status"]), ui.tag(x["evidence_type"]), ui.esc(x["quote"]), ui.esc(x["statement"]),
+    rows = "".join("<article class='evidence-item'><div>%s %s %s</div><blockquote>%s</blockquote><p>%s</p><form method='post' action='/p/%s/candidate/promote'><input type='hidden' name='candidate_key' value='%s'><div class='form-row'><div><label>Unit code<input name='unit_code' required></label></div><div><label>Reason<input name='reason' required></label></div></div><button class='small'>Promote after review</button></form></article>" % (
+        ui.status_tag(x["validation_status"]), ui.tag(x["evidence_type"]),
+        ui.tag((x.get("model") or "model?") + " / " + (x.get("prompt_version_id") or "builtin")[:8]),
+        ui.esc(x["quote"]), ui.esc(x["statement"]),
         p["project_id"], ui.esc(x["candidate_key"])) for x in candidates)
     body += "<h2>Candidate queue</h2>%s" % (rows or ui.empty("No AI candidates."))
     return page("AI candidates", body, project=p, project_active="operations")
@@ -935,14 +946,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _extract(self, conn, p, form):
         try:
-            gateway = build_gateway(conn, actor="web")
+            gateway = build_gateway(conn, actor="web", project_id=p["project_id"])
         except ModelConfigError as exc:
             return self._send(page("AI extraction", "<h1>AI extraction unavailable</h1><div class='notice'>%s</div><p class='meta'>No API call was made. Configure DEEPSEEK_API_KEY to enable real extraction.</p><p><a href='/p/%s/candidates'>Back</a></p>" % (esc(exc), p["project_id"])), 503)
         doc = fget(form, "document_id", "")
         max_chunks = int(fget(form, "max_chunks") or 3)
-        result = extract_evidence(conn, gateway, document_id=doc,
-                                  options=ExtractOptions(actor="web", max_chunks=max_chunks))
-        persist_candidates(conn, result, actor="web")
+        task_key = "ai_extract:%s:%s:%s:%s" % (
+            p["project_id"], doc, gateway.model_name, max_chunks)
+        result = extract_evidence(
+            conn, gateway, document_id=doc,
+            options=ExtractOptions(actor="web", max_chunks=max_chunks,
+                                   persist_candidates=True),
+            task_key=task_key)
         proj.update_status(p["project_id"], "extracting", root=PROJECTS_ROOT)
         return self._redirect("/p/%s/candidates" % p["project_id"])
 
