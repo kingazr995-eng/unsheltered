@@ -145,7 +145,9 @@ def build_findings_report(conn, project_id: str, *, research_id: str,
         except ProjectBindingError as exc:
             raise ReportBuildError(str(exc)) from None
         snapshots.append(snap)
-    conflicts = [dict(c) for c in p.get("conflicts", [])]
+    from .conflicts import get_conflict, list_conflicts
+    conflicts = [get_conflict(conn, c["id"], project_id=project_id)
+                 for c in list_conflicts(conn, project_id)]
     unresolved = [c for c in conflicts if c.get("status") == "unresolved"]
     lines = ["# " + (title or p["name"]), "", "## 研究问题", p["research_question"], "",
              "## 方法与范围", p.get("method") or "Findings → Evidence → Report", p.get("scope") or "", "",
@@ -179,19 +181,19 @@ def build_findings_report(conn, project_id: str, *, research_id: str,
         lines += ["", "### [%s] %s" % (c.get("id"), c.get("issue")),
                   "- claim_a: %s" % c.get("claim_a"),
                   "- claim_b: %s" % c.get("claim_b"),
-                  "- type: %s" % c.get("type"),
+                  "- type: %s" % (c.get("conflict_type") or c.get("type")),
                   "- status: %s" % c.get("status"),
                   "- source_a: %s" % (c.get("source_a") or ""),
                   "- source_b: %s" % (c.get("source_b") or ""),
-                  "- evidence_a: %s" % (c.get("evidence_a_id") or ""),
-                  "- evidence_b: %s" % (c.get("evidence_b_id") or ""),
+                  "- evidence_a: %s" % (c.get("evidence_a_id") or ((c.get("evidence") or [{}])[0].get("evidence_id") if c.get("evidence") else "")),
+                  "- evidence_b: %s" % (c.get("evidence_b_id") or ((c.get("evidence") or [{}, {}])[1].get("evidence_id") if len(c.get("evidence") or []) > 1 else "")),
                   "- resolution: %s" % (c.get("resolution") or ""),
                   "- reviewer: %s" % (c.get("resolved_by") or ""),
                   "- reason: %s" % (c.get("resolution_reason") or c.get("note") or "")]
         for h in c.get("history", []):
             lines.append("- history: %s → %s · %s · %s · %s" % (
-                h.get("from"), h.get("to"), h.get("resolution"),
-                h.get("reviewer"), h.get("reason")))
+                h.get("from_status") or h.get("from"), h.get("to_status") or h.get("to"),
+                h.get("resolution"), h.get("reviewer") or h.get("actor"), h.get("reason")))
     lines += ["", "## 限制", "- 报告只使用 confirmed Finding；未审核/拒绝内容不合并。",
               "- 引用由程序从 Evidence 快照生成；无 Evidence 的 Finding 不得进入报告。",
               "- 未解决冲突保留在报告中，不静默消除。"]
@@ -290,30 +292,6 @@ def compare_report_versions(project_id: str, a: int, b: int, *,
     diff["snapshot_sha256"] = {"a": (ra.get("structured") or {}).get("snapshot_sha256"),
                                "b": (rb.get("structured") or {}).get("snapshot_sha256")}
     return diff
-
-
-def resolve_conflict(project_id: str, conflict_id: str, *, status: str,
-                     resolution: str, reviewer: str, reason: str,
-                     actor: str = "human", root: Optional[str] = None) -> Dict[str, Any]:
-    if status not in ("resolved", "retained", "needs_investigation", "unresolved"):
-        raise ReportBuildError("非法 conflict status")
-    if not reviewer.strip() or not reason.strip():
-        raise ReportBuildError("reviewer 与 reason 不能为空")
-    with proj.mutate_project(project_id, root) as p:
-        target = next((c for c in p.get("conflicts", []) if c.get("id") == conflict_id), None)
-        if not target:
-            raise ReportBuildError("冲突不存在：%s" % conflict_id)
-        history = target.setdefault("history", [])
-        history.append({"at": __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc).isoformat(),
-            "from": target.get("status"), "to": status, "resolution": resolution,
-            "reviewer": reviewer, "reason": reason, "actor": actor})
-        target["status"] = status
-        target["resolution"] = resolution
-        target["resolution_reason"] = reason
-        target["resolved_by"] = reviewer
-        target["resolved_at"] = history[-1]["at"]
-    return target
 
 
 def add_argument(project_id: str, *, claim: str, finding_ids: List[str],

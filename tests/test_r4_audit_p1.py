@@ -69,13 +69,12 @@ def test_p1_03_supports_refutes_context_are_separate(conn, tmp_path):
 
 def test_p1_04_conflict_full_history_in_report(conn, tmp_path):
     p, ev, f = _confirmed(conn, None, tmp_path)
-    p = proj.add_conflict(p["project_id"], issue="口径", claim_a="A 值", claim_b="B 值",
-                          conflict_type="statistical_scope", source_a="S1", source_b="S2",
-                          root=str(tmp_path))
-    from unsheltered.services.research_report import resolve_conflict
-    cid = p["conflicts"][0]["id"]
-    resolve_conflict(p["project_id"], cid, status="retained", resolution="口径不同",
-                     reviewer="alice", reason="范围不同", root=str(tmp_path))
+    from unsheltered.services.conflicts import create_conflict, resolve_conflict
+    c = create_conflict(conn, project_id=p["project_id"], issue="口径",
+                        claim_a="A 值", claim_b="B 值", conflict_type="statistical_scope",
+                        actor="alice")
+    resolve_conflict(conn, c["id"], status="retained", resolution="口径不同",
+                     reviewer="alice", reason="范围不同", project_id=p["project_id"])
     report = build_findings_report(conn, p["project_id"], research_id=p["project_id"],
                                    title="conflict", finding_ids=[f["id"]], root=str(tmp_path))
     md = report["markdown"]

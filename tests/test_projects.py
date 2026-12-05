@@ -15,8 +15,7 @@ def test_project_lifecycle_and_report_versioning(tmp_path):
     pid = p["project_id"]
     assert projects.get_project(pid, root)["status"] == "created"
     projects.add_source(pid, source_id="s1", source_file_id="f1", title="资料一", root=root)
-    projects.add_conflict(pid, issue="口径", claim_a="A", claim_b="B", root=root)
-    assert projects.get_project(pid, root)["status"] == "cross_checking"
+    assert projects.get_project(pid, root)["status"] == "collecting"
     projects.save_report(pid, markdown="# 报告\n", structured={"status": "draft"}, root=root)
     projects.save_report(pid, markdown="# 报告 v2\n", structured={"status": "draft"}, root=root)
     assert len(projects.get_project(pid, root)["report_versions"]) == 2

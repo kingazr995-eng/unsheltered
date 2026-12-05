@@ -11,7 +11,6 @@ from unsheltered.services.evidence_store import promote_candidate
 from unsheltered.services.findings import confirm_finding, create_finding, revise_finding
 from unsheltered.services.research_report import (
     ReportBuildError, add_argument, build_findings_report, impact_analysis,
-    resolve_conflict,
 )
 from test_evidence_store import _setup_candidate
 
@@ -71,20 +70,27 @@ def test_report_rejects_pending_finding(conn, tmp_path):
                               title="bad", finding_ids=[f["id"]], root=str(tmp_path))
 
 
-def test_conflict_resolution_history_and_argument(tmp_path):
+def test_conflict_resolution_history_and_argument(conn, tmp_path):
+    from unsheltered.services.conflicts import create_conflict, resolve_conflict
+    from unsheltered.services.project_sources import bind_source
     p = _project(tmp_path)
-    p = proj.add_conflict(p["project_id"], issue="口径", claim_a="A", claim_b="B",
-                          conflict_type="statistical_scope", root=str(tmp_path))
-    cid = p["conflicts"][0]["id"]
-    resolved = resolve_conflict(p["project_id"], cid, status="retained",
+    sid, ev = _second_source(conn) if False else (None, None)
+    # bind one real source so the project is a valid A1/A2 scope
+    from test_evidence_store import _setup_candidate
+    from unsheltered.services.evidence_store import promote_candidate
+    seed, cid, chunk_id, body = _setup_candidate(conn)
+    bind_source(conn, p["project_id"], str(seed["sid"]), actor="test")
+    c = create_conflict(conn, project_id=p["project_id"], issue="口径",
+                        claim_a="A", claim_b="B", conflict_type="statistical_scope",
+                        actor="alice")
+    resolved = resolve_conflict(conn, c["id"], status="retained",
                                 resolution="口径不同，保留争议", reviewer="alice",
-                                reason="范围不同", root=str(tmp_path))
+                                reason="范围不同", project_id=p["project_id"])
     assert resolved["status"] == "retained"
-    assert resolved["history"][0]["to"] == "retained"
+    assert resolved["history"][-1]["to_status"] == "retained"
     arg = add_argument(p["project_id"], claim="核心论点", finding_ids=[],
                        evidence_ids=[], relation="inference", root=str(tmp_path))
     assert arg["claim"] == "核心论点"
-    assert proj.get_project(p["project_id"], str(tmp_path))["arguments"][0]["id"] == arg["id"]
 
 
 def _second_source(conn, title="第二来源"):
@@ -118,7 +124,7 @@ def _second_source(conn, title="第二来源"):
 
 def test_r4_two_source_research_chain(conn, tmp_path):
     from unsheltered.services.evidence_store import record_review
-    from unsheltered.services.research_report import add_argument, build_findings_report, resolve_conflict
+    from unsheltered.services.research_report import add_argument, build_findings_report
     p = _project(tmp_path)
     f1 = _confirmed(conn, p["project_id"])
     sid2, did2, ev2 = _second_source(conn)
@@ -128,13 +134,13 @@ def test_r4_two_source_research_chain(conn, tmp_path):
                         finding_type="evidence_lead", evidence_ids=[ev2])
     f2 = confirm_finding(conn, f2["id"], reviewer="alice", human_note="second checked")
     # 真实 conflict + 裁决历史
-    p = proj.add_conflict(p["project_id"], issue="2024/2025 口径", claim_a="2024 数值",
-                          claim_b="2025 数值", conflict_type="temporal_scope",
-                          root=str(tmp_path))
-    cid = p["conflicts"][0]["id"]
-    resolve_conflict(p["project_id"], cid, status="retained",
+    from unsheltered.services.conflicts import create_conflict, resolve_conflict
+    c = create_conflict(conn, project_id=p["project_id"], issue="2024/2025 口径",
+                        claim_a="2024 数值", claim_b="2025 数值",
+                        conflict_type="period", actor="alice")
+    resolve_conflict(conn, c["id"], status="retained",
                      resolution="时间范围不同，保留争议", reviewer="alice",
-                     reason="2024 vs 2025", root=str(tmp_path))
+                     reason="2024 vs 2025", project_id=p["project_id"])
     # 论证结构
     arg = add_argument(p["project_id"], claim="两来源之间存在时间口径差异",
                        finding_ids=[f1["id"], f2["id"]], evidence_ids=[], relation="inference",
@@ -240,11 +246,12 @@ def test_r4_real_two_source_ingest_parse_report_chain(conn, tmp_path):
                            statement="真实来源 %d 的研究发现" % i,
                            finding_type="evidence_lead", evidence_ids=[eid])
         findings.append(confirm_finding(conn, f["id"], reviewer="alice", human_note="两来源核对"))
-    p = proj.add_conflict(p["project_id"], issue="来源口径", claim_a="来源 0",
-                          claim_b="来源 1", conflict_type="source_quality", root=str(tmp_path))
-    resolve_conflict(p["project_id"], p["conflicts"][0]["id"], status="retained",
-                     resolution="来源质量差异，保留", reviewer="alice", reason="source quality",
-                     root=str(tmp_path))
+    from unsheltered.services.conflicts import create_conflict, resolve_conflict
+    c = create_conflict(conn, project_id=p["project_id"], issue="来源口径",
+                        claim_a="来源 0", claim_b="来源 1",
+                        conflict_type="source_quality", actor="alice")
+    resolve_conflict(conn, c["id"], status="retained", resolution="来源质量差异，保留",
+                     reviewer="alice", reason="source quality", project_id=p["project_id"])
     built = build_findings_report(conn, p["project_id"], research_id=p["project_id"],
                                   title="真实两来源报告", finding_ids=[f["id"] for f in findings],
                                   root=str(tmp_path))

@@ -15,7 +15,8 @@ def test_next_action_pending_then_conflict_then_report():
          "conflicts": [{"status": "unresolved"}], "report_versions": []}
     assert "审核" in _next_action({"sources": 1, "documents": 1, "pending": 1, "evidence": 1, "accepted": 0}, p)[0]
     assert "审核" in _next_action({"sources": 1, "documents": 1, "pending": 0, "needs_revision": 1, "evidence": 1, "accepted": 1}, p)[0]
-    assert "争议" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1, "accepted": 1}, p)[0]
+    assert "争议" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1,
+                                   "accepted": 1, "unresolved_conflicts": 1}, p)[0]
     p["conflicts"] = []
     assert "生成研究报告" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1, "accepted": 1}, p)[0]
     p["report_versions"] = [{"version": 1}]

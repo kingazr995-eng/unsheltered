@@ -164,7 +164,15 @@ def _summarize(conn, project):
     result = {"sources": len(project.get("sources", [])),
               "documents": len(project.get("documents", [])),
               "units": 0, "evidence": 0, "pending": 0, "accepted": 0,
-              "rejected": 0, "needs_revision": 0, "candidates": 0}
+              "rejected": 0, "needs_revision": 0, "candidates": 0,
+              "conflicts": 0, "unresolved_conflicts": 0}
+    try:
+        from .services.conflicts import list_conflicts
+        conf = list_conflicts(conn, project["project_id"])
+        result["conflicts"] = len(conf)
+        result["unresolved_conflicts"] = sum(1 for c in conf if c["status"] == "unresolved")
+    except Exception:
+        pass
     if not sids:
         return result
     result["units"] = conn.execute(
@@ -294,7 +302,7 @@ def _next_action(s, p):
         if s.get("evidence", 0) == 0:
             return "在文档中添加第一条候选证据", ("/p/%s/reader" % p["project_id"]) if p.get("documents") else ("/p/%s/sources" % p["project_id"])
         return "至少接受一条 Evidence 后再生成报告", "/p/%s/analysis" % p["project_id"]
-    if any(c.get("status") == "unresolved" for c in p.get("conflicts", [])):
+    if s.get("unresolved_conflicts", 0):
         return "处理未解决的跨来源争议", "/p/%s/analysis" % p["project_id"]
     if not p.get("report_versions"):
         return "生成研究报告 v1", "/p/%s/report" % p["project_id"]
@@ -386,7 +394,7 @@ def dashboard(conn, p):
         "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (v, k) for k, v in
         (("status", ui.status_tag(p.get("status"))), ("sources", s["sources"]), ("documents", s["documents"]),
          ("evidence", s["evidence"]), ("review queue", s["pending"] + s.get("needs_revision", 0)), ("accepted", s["accepted"]),
-         ("conflicts", len(p.get("conflicts", []))), ("reports", len(p.get("report_versions", [])))))
+         ("conflicts", s.get("conflicts", 0)), ("reports", len(p.get("report_versions", [])))))
     body += "<div class='grid'><section class='panel col-8'><h2>Research brief</h2>"
     body += "<dl><dt class='meta'>Question</dt><dd>%s</dd><dt class='meta'>Goals</dt><dd>%s</dd><dt class='meta'>Scope</dt><dd>%s</dd><dt class='meta'>Method</dt><dd>%s</dd></dl>" % (
         ui.esc(p.get("research_question")), ui.esc(p.get("goals") or "—"), ui.esc(p.get("scope") or "—"), ui.esc(p.get("method") or "—"))
@@ -400,7 +408,7 @@ def dashboard(conn, p):
             p["project_id"], ui.esc(d["document_id"]), ui.esc(d["title"]), ui.esc(d["pages"])) for d in _documents(conn, p))
         or ui.empty("No parsed documents."), p["project_id"])
     body += "<div class='grid'><section class='panel col-6'><h2>Conflicts</h2><p class='meta'>%s unresolved</p><p><a href='/p/%s/analysis'>Analysis →</a></p></section>" % (
-        sum(1 for c in p.get("conflicts", []) if c.get("status") == "unresolved"), p["project_id"])
+        s.get("unresolved_conflicts", 0), p["project_id"])
     body += "<section class='panel col-6'><h2>Reports</h2><p class='meta'>%s version(s)</p><p><a href='/p/%s/report'>Report Studio →</a></p></section></div>" % (
         len(p.get("report_versions", [])), p["project_id"])
     body += "<h2>Recent project activity</h2><table><thead><tr><th>When</th><th>Project</th><th>Action</th><th>Actor</th></tr></thead><tbody>%s</tbody></table>" % _events_html([p], 8)
@@ -509,7 +517,7 @@ def analysis_page(conn, p):
     superseded = [e for e in ev if e.get("superseded_by")]
     body = ui.page_head("Evidence Analysis", "Cross-source analysis", "冲突、口径差异和未解决问题必须保留，不自动合并。")
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending/other</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div></div>" % (
-        len(accepted), len(other), len(p.get("conflicts", [])))
+        len(accepted), len(other), len(_list_conflicts(conn, p["project_id"])))
     body += "<section class='panel'><h2>Accepted evidence</h2><table><thead><tr><th>Code</th><th>Quote</th><th>Source</th><th>Review</th></tr></thead><tbody>%s</tbody></table></section>" % (
         "".join("<tr><td>%s</td><td>%s</td><td><a href='/p/%s/doc/%s?chunk=%s'>%s · %s</a></td><td>%s</td></tr>" % (
             ui.esc(e["code"]), ui.esc(e["quote"]), p["project_id"], ui.esc(e["document_id"]),
@@ -519,9 +527,10 @@ def analysis_page(conn, p):
         "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             ui.esc(e["code"]), ui.esc(e["quote"]), ui.status_tag(e["decision"]), ui.esc(e["reason"] or "")) for e in other)
         or "<tr><td colspan='4'>No other evidence.</td></tr>")
-    rows = "".join("<tr><td class='meta'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-        ui.esc(c.get("id")), ui.esc(c.get("issue")), ui.esc(c.get("claim_a")), ui.esc(c.get("claim_b")),
-        ui.esc(c.get("type")), ui.status_tag(c.get("status"))) for c in p.get("conflicts", []))
+    rows = "".join("<tr><td class='meta'><a href='/conflicts/%s'>%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(c["id"]), ui.esc(c["id"][:8]), ui.esc(c["issue"]), ui.esc(c["claim_a"]),
+        ui.esc(c["claim_b"]), ui.esc(c["conflict_type"]), ui.status_tag(c["status"]))
+        for c in _list_conflicts(conn, p["project_id"]))
     body += "<section class='panel'><h2>Revision history</h2><table><thead><tr><th>Old Evidence</th><th>Replacement</th><th>Old decision</th></tr></thead><tbody>%s</tbody></table></section>" % (
         "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (ui.esc(e["evidence_id"]), ui.esc(e["superseded_by"]), ui.status_tag(e["decision"])) for e in superseded) or "<tr><td colspan='3'>No revisions.</td></tr>")
     body += "<section class='panel'><h2>Recorded conflicts</h2><table><thead><tr><th>ID</th><th>Issue</th><th>A</th><th>B</th><th>Type</th><th>Status</th></tr></thead><tbody>%s</tbody></table></section>" % (
@@ -559,7 +568,7 @@ def reports_page(conn, p):
     pending = [e for e in ev if e["decision"] == "pending_review"]
     body = ui.page_head("Report Studio", "Research report", "报告从已接受 Evidence 生成；版本保留，未解决争议不合并。")
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div><div class='item'><div class='n'>%s</div><div class='l'>versions</div></div></div>" % (
-        len(accepted), len(pending), len(p.get("conflicts", [])), len(p.get("report_versions", [])))
+        len(accepted), len(pending), len(_list_conflicts(conn, p["project_id"])), len(p.get("report_versions", [])))
     body += "<div class='grid'><section class='panel col-8'><h2>Report structure</h2><ol><li>研究问题与方法</li><li>来源目录</li><li>已接受证据与引用</li><li>待审核与拒绝证据</li><li>跨来源争议</li><li>未解决问题</li><li>限制与适用范围</li></ol><p class='meta'>The generated report contains only accepted Evidence as findings; pending/rejected remain visibly separate.</p><form method='post' action='/p/%s/report'><button>Generate report version</button></form></section>" % p["project_id"]
     finding_rows = []
     try:
@@ -668,16 +677,17 @@ def compose_report(conn, p):
     lines += ["- %s：%s（%s）" % (e["code"], e["decision"], e["reason"]) for e in rejected + needs] or ["- 无"]
     lines += ["", "## 修订历史", ""]
     lines += ["- %s → replaced by %s（旧决定：%s）" % (e["evidence_id"], e["superseded_by"], e["decision"]) for e in superseded] or ["- 无"]
+    db_conflicts = _list_conflicts(conn, p["project_id"])
     lines += ["", "## 跨来源争议", ""]
-    lines += ["- [%s] %s：%s ↔ %s（%s）" % (c.get("id"), c.get("issue"), c.get("claim_a"), c.get("claim_b"), c.get("status")) for c in p.get("conflicts", [])] or ["- 无"]
+    lines += ["- [%s] %s：%s ↔ %s（%s）" % (c.get("id"), c.get("issue"), c.get("claim_a"), c.get("claim_b"), c.get("status")) for c in db_conflicts] or ["- 无"]
     lines += ["", "## 未解决问题", ""]
     unresolved_items = ["- " + (u.get("text") if isinstance(u, dict) else str(u)) for u in p.get("unresolved", [])]
-    unresolved_items += ["- 未解决冲突 [%s]：%s" % (c.get("id"), c.get("issue")) for c in p.get("conflicts", []) if c.get("status") == "unresolved"]
+    unresolved_items += ["- 未解决冲突 [%s]：%s" % (c.get("id"), c.get("issue")) for c in db_conflicts if c.get("status") == "unresolved"]
     lines += unresolved_items or ["- 无"]
     lines += ["", "## 限制", "- 报告由系统按项目内已审核 Evidence 汇总；AI 候选不是正式 Evidence。",
               "- 未解决的统计口径/因果争议不自动合并。", "- 本版本未经真实基金/评审机构审阅。"]
     lines += ["", "## 统计", "- sources=%s documents=%s evidence=%s accepted=%s pending=%s rejected=%s needs_revision=%s conflicts=%s" % (
-        s["sources"], s["documents"], s["evidence"], s["accepted"], s["pending"], s["rejected"], s["needs_revision"], len(p.get("conflicts", [])))]
+        s["sources"], s["documents"], s["evidence"], s["accepted"], s["pending"], s["rejected"], s["needs_revision"], s.get("conflicts", 0))]
     return "\n".join(lines) + "\n", {"kind": "evidence_report", "schema_version": 1,
                                       "status": "draft", "summary": s,
                                       "accepted_ids": [e["evidence_id"] for e in accepted],
@@ -990,16 +1000,50 @@ def findings_page(conn, projects):
 def conflicts_page(conn, projects):
     rows = []
     for p in projects:
-        for c in p.get("conflicts", []):
-            rows.append((p, c))
-    body = ui.page_head("Conflicts", "Conflicts", "冲突是研究材料的一部分，不自动合并；每个冲突保留双方陈述、类型和解决状态。")
-    body += "<table><thead><tr><th>Project</th><th>Issue</th><th>Claim A</th><th>Claim B</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>%s</tbody></table>" % (
-        "".join("<tr><td><a href='/p/%s/analysis'>%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><form method='post' action='/conflicts/%s/resolve' style='display:inline'><input type='hidden' name='project_id' value='%s'><select name='status'><option>retained</option><option>resolved</option><option>needs_investigation</option></select><input name='reviewer' placeholder='reviewer' required><input name='reason' placeholder='reason' required><button class='small'>Adjudicate</button></form></td></tr>" % (
-            ui.esc(p["project_id"]), ui.esc(p["name"]), ui.esc(c.get("issue")), ui.esc(c.get("claim_a")),
-            ui.esc(c.get("claim_b")), ui.esc(c.get("type")), ui.status_tag(c.get("status")),
-            ui.esc(c.get("id")), ui.esc(p["project_id"])) for p, c in rows)
-        or "<tr><td colspan='7'>No recorded conflicts.</td></tr>")
+        try:
+            for c in _list_conflicts(conn, p["project_id"]):
+                rows.append((p, c))
+        except Exception:
+            continue
+    body = ui.page_head("Conflicts", "Conflicts", "正式持久化冲突：双方 Evidence、Source、定位、裁决和历史。")
+    body += "<table><thead><tr><th>Project</th><th>Issue</th><th>Type</th><th>Status</th><th>Version</th><th>Detail</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><a href='/conflicts/%s'>open</a></td></tr>" % (
+            ui.esc(p["name"]), ui.esc(c["issue"]), ui.esc(c["conflict_type"]),
+            ui.status_tag(c["status"]), c["version"], ui.esc(c["id"])) for p, c in rows)
+        or "<tr><td colspan='6'>No persisted conflicts.</td></tr>")
     return page("Conflicts", body, active="/conflicts")
+
+
+def conflict_detail_page(conn, conflict_id):
+    from .services.conflicts import ConflictError, get_conflict
+    try:
+        c = get_conflict(conn, conflict_id)
+    except ConflictError as exc:
+        return page("Conflict", "<h1>Conflict not found</h1><div class='notice'>%s</div>" % ui.esc(exc), active="/conflicts"), 404
+    evidence_rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='serif'>%s</td><td><a href='/p/%s/doc/%s?chunk=%s'>%s</a></td></tr>" % (
+        ui.esc(e["side"]), ui.esc(e["evidence_id"]), ui.esc(e["source_title"]),
+        ui.esc(e["locator"]), ui.esc(e["quote"]), ui.esc(c["project_id"]),
+        ui.esc(e["document_id"]), ui.esc(e["chunk_id"]), ui.esc(e["document_id"][:8])) for e in c["evidence"])
+    history = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (
+        ui.esc(h["action"]), ui.esc(h["from_status"] or ""), ui.esc(h["to_status"] or ""),
+        ui.esc(h["resolution"] or ""), ui.esc(h["reason"] or ""), ui.esc(h["reviewer"] or h["actor"]),
+        ui.esc(h["created_at"])) for h in c["history"])
+    body = ui.page_head("Conflict", c["issue"], "项目：%s · 类型：%s · 版本：%s" % (
+        c["project_id"], c["conflict_type"], c["version"]))
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>status</div></div><div class='item'><div class='n'>%s</div><div class='l'>evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>version</div></div></div>" % (
+        ui.status_tag(c["status"]), len(c["evidence"]), c["version"])
+    body += "<div class='grid'><section class='panel col-7'><h2>Claims</h2><p><strong>A:</strong> %s</p><p><strong>B:</strong> %s</p><p class='meta'>%s</p><h2>Evidence</h2><table><thead><tr><th>Side</th><th>Evidence</th><th>Source</th><th>Locator</th><th>Quote</th><th>Document</th></tr></thead><tbody>%s</tbody></table><h2>History</h2><table><thead><tr><th>Action</th><th>From</th><th>To</th><th>Resolution</th><th>Reason</th><th>Reviewer</th><th>At</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        ui.esc(c["claim_a"]), ui.esc(c["claim_b"]), ui.esc(c["description"] or ""),
+        evidence_rows or "<tr><td colspan='6'>No evidence linked.</td></tr>",
+        history or "<tr><td colspan='7'>No history.</td></tr>")
+    body += "<aside class='panel col-5'><h2>Add evidence</h2><form method='post' action='/conflicts/%s/evidence'><input type='hidden' name='project_id' value='%s'><label>Evidence ID<input name='evidence_id' required></label><label>Side<select name='side'><option>a</option><option>b</option><option>support</option><option>refute</option><option>context</option></select></label><label>Finding ID<input name='finding_id'></label><button>Add evidence</button></form><h2>Resolve</h2><form method='post' action='/conflicts/%s/resolve'><input type='hidden' name='project_id' value='%s'><label>Status<select name='status'><option>retained</option><option>resolved</option><option>needs_investigation</option></select></label><label>Resolution<input name='resolution'></label><label>Reviewer<input name='reviewer' required></label><label>Reason<input name='reason' required></label><button>Record adjudication</button></form><h2>Reopen</h2><form method='post' action='/conflicts/%s/reopen'><input type='hidden' name='project_id' value='%s'><label>Reviewer<input name='reviewer' required></label><label>Reason<input name='reason' required></label><button>Reopen</button></form></aside></div>" % (
+        c["id"], c["project_id"], c["id"], c["project_id"], c["id"], c["project_id"])
+    return page("Conflict", body, active="/conflicts")
+
+
+def _list_conflicts(conn, project_id):
+    from .services.conflicts import list_conflicts
+    return list_conflicts(conn, project_id)
 
 
 def reports_page_global(conn, projects):
@@ -1401,6 +1445,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(global_pages[parts[0]](conn, self._projects(user)))
             finally:
                 conn.close()
+        if len(parts) == 2 and parts[0] == "conflicts":
+            conn = conn_ctx()
+            try:
+                from .services.conflicts import get_conflict
+                c = get_conflict(conn, parts[1])
+                if user is not None and not local_auth.can(user["username"], c["project_id"], "read"):
+                    return self._error("Forbidden", 403)
+                return self._send(conflict_detail_page(conn, parts[1]))
+            finally:
+                conn.close()
         if len(parts) == 2 and parts[0] == "findings":
             conn = conn_ctx()
             try:
@@ -1507,15 +1561,48 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error("非法 Origin。拒绝跨站请求。", 403)
             if not self._csrf_ok(form):
                 return self._error("CSRF 校验失败。请刷新页面后重试。", 403)
+            if len(parts) == 3 and parts[0] == "conflicts" and parts[2] in ("resolve", "reopen", "evidence"):
+                from .services.conflicts import get_conflict
+                conn = conn_ctx()
+                try:
+                    existing = get_conflict(conn, parts[1])
+                    if user is not None and not local_auth.can(user["username"], existing["project_id"], "write"):
+                        return self._error("Forbidden", 403)
+                finally:
+                    conn.close()
             if len(parts) == 3 and parts[0] == "conflicts" and parts[2] == "resolve":
-                from .services.research_report import resolve_conflict
-                pid = fget(form, "project_id", "")
-                resolve_conflict(pid, parts[1], status=fget(form, "status", "retained"),
-                                 resolution=fget(form, "resolution", fget(form, "reason", "")),
-                                 reviewer=fget(form, "reviewer", ""),
-                                 reason=fget(form, "reason", ""), actor="web",
-                                 root=PROJECTS_ROOT)
-                return self._redirect("/conflicts")
+                from .services.conflicts import resolve_conflict as resolve_db_conflict
+                conn = conn_ctx()
+                try:
+                    resolve_db_conflict(conn, parts[1], status=fget(form, "status", "retained"),
+                                        resolution=fget(form, "resolution", fget(form, "reason", "")),
+                                        reviewer=fget(form, "reviewer", ""),
+                                        reason=fget(form, "reason", ""), actor="web",
+                                        project_id=fget(form, "project_id", ""))
+                    return self._redirect("/conflicts/" + parts[1])
+                finally:
+                    conn.close()
+            if len(parts) == 3 and parts[0] == "conflicts" and parts[2] == "reopen":
+                from .services.conflicts import reopen_conflict
+                conn = conn_ctx()
+                try:
+                    reopen_conflict(conn, parts[1], reason=fget(form, "reason", ""),
+                                    reviewer=fget(form, "reviewer", ""), actor="web",
+                                    project_id=fget(form, "project_id", ""))
+                    return self._redirect("/conflicts/" + parts[1])
+                finally:
+                    conn.close()
+            if len(parts) == 3 and parts[0] == "conflicts" and parts[2] == "evidence":
+                from .services.conflicts import add_conflict_evidence
+                conn = conn_ctx()
+                try:
+                    add_conflict_evidence(conn, parts[1], fget(form, "evidence_id", ""),
+                                          side=fget(form, "side", "a"),
+                                          finding_id=fget(form, "finding_id", "") or None,
+                                          actor="web", project_id=fget(form, "project_id", ""))
+                    return self._redirect("/conflicts/" + parts[1])
+                finally:
+                    conn.close()
             if parts == ["findings"]:
                 from .services.findings import create_finding
                 conn = conn_ctx()
@@ -1636,16 +1723,20 @@ class Handler(BaseHTTPRequestHandler):
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/review" % pid)
                     if parts[2] == "conflicts":
-                        proj.add_conflict(pid, issue=fget(form, "issue", ""),
-                                          claim_a=fget(form, "claim_a", ""), claim_b=fget(form, "claim_b", ""),
-                                          conflict_type=fget(form, "type", "definition"),
-                                          status=fget(form, "status", "unresolved"),
-                                          note=fget(form, "note", ""),
-                                          source_a=fget(form, "source_a", ""),
-                                          source_b=fget(form, "source_b", ""),
-                                          evidence_a_id=fget(form, "evidence_a_id", ""),
-                                          evidence_b_id=fget(form, "evidence_b_id", ""),
-                                          root=PROJECTS_ROOT)
+                        from .services.conflicts import create_conflict
+                        evidence = []
+                        for side, key in (("a", "evidence_a_id"), ("b", "evidence_b_id")):
+                            eid = fget(form, key, "")
+                            if eid:
+                                evidence.append({"evidence_id": eid, "side": side})
+                        create_conflict(conn, project_id=pid, issue=fget(form, "issue", ""),
+                                        claim_a=fget(form, "claim_a", ""),
+                                        claim_b=fget(form, "claim_b", ""),
+                                        conflict_type=fget(form, "type", "definition"),
+                                        status=fget(form, "status", "unresolved"),
+                                        resolution_reason=fget(form, "note", ""),
+                                        actor="web", evidence=evidence)
+                        proj.update_status(pid, "cross_checking", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/analysis" % pid)
                     if len(parts) == 5 and parts[2] == "report" and parts[4] == "edit":
                         from .services.research_report import edit_report_markdown

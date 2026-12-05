@@ -221,32 +221,6 @@ def add_evidence_meta(project_id: str, evidence_id: str, *, root: Optional[str] 
     return get_project(project_id, root)
 
 
-def add_conflict(project_id: str, *, issue: str, claim_a: str, claim_b: str,
-                 source_a: str = "", source_b: str = "", conflict_type: str = "definition",
-                 status: str = "unresolved", note: str = "",
-                 evidence_a_id: str = "", evidence_b_id: str = "",
-                 actor: str = "web", root: Optional[str] = None) -> Dict[str, Any]:
-    if status in ("resolved", "retained", "needs_investigation") and not note:
-        raise ProjectError("Conflict 不能直接创建为已裁决状态；必须提供裁决历史")
-    if status not in ("unresolved", "retained", "resolved", "needs_investigation"):
-        raise ProjectError("非法 conflict status")
-    cid = "C-" + uuid.uuid4().hex[:8]
-    with mutate_project(project_id, root) as p:
-        p.setdefault("conflicts", []).append({
-            "id": cid, "issue": issue, "claim_a": claim_a, "claim_b": claim_b,
-            "source_a": source_a, "source_b": source_b,
-            "evidence_a_id": evidence_a_id, "evidence_b_id": evidence_b_id,
-            "type": conflict_type,
-            "status": status, "note": note, "created_at": _now(), "actor": actor,
-            "history": [] if status == "unresolved" else [{
-                "at": _now(), "from": None, "to": status, "resolution": "",
-                "reviewer": actor, "reason": note, "actor": actor}],
-        })
-        p["status"] = "cross_checking"
-        _append_event(p, "project.conflict.added", actor, {"conflict_id": cid})
-    return get_project(project_id, root)
-
-
 def add_unresolved(project_id: str, text: str, actor: str = "web") -> Dict[str, Any]:
     text = text.strip()
     if text:
