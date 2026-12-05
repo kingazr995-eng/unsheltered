@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .config import load_settings
+from . import ui
 from .db import connect
 from .services import projects as proj
 from .services.evidence_store import (
@@ -73,13 +74,42 @@ def fget(form, key, default=""):
         return form.getfirst(key)
     return default
 
-def page(title, body, nav=""):
-    return ("<!doctype html><html lang='zh'><head><meta charset='utf-8'>"
-            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>%s · UNSHELTERED</title><style>%s</style></head><body>"
-            "<header><a class='brand' href='/'>UNSHELTERED / RESEARCH OS</a>"
-            "<nav>%s<a href='/'>Projects</a><a href='/api/health'>API</a></nav></header>"
-            "<main>%s</main></body></html>" % (esc(title), CSS, nav, body))
+def page(title, body, project=None, active="", project_active=""):
+    return ui.shell(title=title, body=body, project=project, active=active,
+                    project_active=project_active)
+
+
+def _inline(text: str) -> str:
+    import re as _re
+    return _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", ui.esc(text))
+
+
+def md_html(markdown: str) -> str:
+    """极简报告渲染：标题/列表/段落；不做 markdown 之外的推断。"""
+    out, in_list = [], False
+    for raw in (markdown or "").splitlines():
+        line = raw.rstrip()
+        if not line:
+            if in_list:
+                out.append("</ul>"); in_list = False
+            continue
+        if line.startswith("### "):
+            if in_list: out.append("</ul>"); in_list = False
+            out.append("<h3>%s</h3>" % ui.esc(line[4:]))
+        elif line.startswith("## "):
+            if in_list: out.append("</ul>"); in_list = False
+            out.append("<h2>%s</h2>" % ui.esc(line[3:]))
+        elif line.startswith("# "):
+            if in_list: out.append("</ul>"); in_list = False
+            out.append("<h1>%s</h1>" % ui.esc(line[2:]))
+        elif line.startswith("- "):
+            if not in_list: out.append("<ul>"); in_list = True
+            out.append("<li>%s</li>" % _inline(line[2:]))
+        else:
+            if in_list: out.append("</ul>"); in_list = False
+            out.append("<p>%s</p>" % _inline(line))
+    if in_list: out.append("</ul>")
+    return "".join(out)
 
 def conn_ctx():
     return connect(load_settings(), autocommit=True)
@@ -119,7 +149,7 @@ def _evidence_rows(conn, project):
         return []
     rows = conn.execute(
         """SELECT e.id,e.quote,e.locator,e.stance,u.code,u.statement,u.source_id,
-                  s.title,d.id,r.decision,r.reviewer,r.reason
+                  s.title,d.id,r.decision,r.reviewer,r.reason,c.id
            FROM knowledge_evidence e JOIN knowledge_units u ON u.id=e.knowledge_unit_id
            JOIN chunks c ON c.id=e.chunk_id JOIN documents d ON d.id=c.document_id
            JOIN sources s ON s.id=u.source_id
@@ -132,7 +162,7 @@ def _evidence_rows(conn, project):
                     "stance": r[3], "code": r[4], "statement": r[5],
                     "source_id": str(r[6]), "source_title": r[7], "document_id": str(r[8]),
                     "decision": r[9] or "pending_review", "reviewer": r[10],
-                    "reason": r[11], "meta": meta.get(str(r[0]), {})})
+                    "reason": r[11], "chunk_id": str(r[12]), "meta": meta.get(str(r[0]), {})})
     return out
 
 def _documents(conn, project):
@@ -165,152 +195,281 @@ def _candidates(conn, project):
              "evidence_type": r[3], "validation_status": r[4],
              "created_at": r[5].isoformat() if r[5] else ""} for r in rows]
 
+
+def _next_action(s, p):
+    if not p.get("sources"):
+        return "导入第一份研究资料", "/p/%s/sources" % p["project_id"]
+    if not p.get("documents"):
+        return "检查解析状态并完成解析", "/p/%s/sources" % p["project_id"]
+    if s["pending"]:
+        return "审核待处理的 Evidence", "/p/%s/review" % p["project_id"]
+    if any(c.get("status") == "unresolved" for c in p.get("conflicts", [])):
+        return "处理未解决的跨来源争议", "/p/%s/analysis" % p["project_id"]
+    if not p.get("report_versions"):
+        return "生成研究报告 v1", "/p/%s/report" % p["project_id"]
+    return "查看最新报告与版本", "/p/%s/report" % p["project_id"]
+
+
+def _recent(projects, limit=10):
+    rows = []
+    for p in projects:
+        for e in p.get("events", []):
+            rows.append((e.get("at", ""), p, e))
+    rows.sort(key=lambda x: x[0], reverse=True)
+    return rows[:limit]
+
+
+def _project_stats(conn, projects):
+    stats = {}
+    for p in projects:
+        try:
+            stats[p["project_id"]] = _summarize(conn, p)
+        except Exception:
+            stats[p["project_id"]] = {"sources": len(p.get("sources", [])), "documents": len(p.get("documents", [])),
+                                      "units": 0, "evidence": 0, "pending": 0, "accepted": 0,
+                                      "rejected": 0, "needs_revision": 0, "candidates": 0}
+    return stats
+
+
+def _events_html(projects, limit=10):
+    rows = _recent(projects, limit)
+    if not rows:
+        return ui.empty("No activity yet.", "<p class='meta'>Create a project and add a source.</p>")
+    return "".join("<tr><td class='meta'>%s</td><td><a href='/p/%s'>%s</a></td><td>%s</td><td class='meta'>%s</td></tr>" % (
+        ui.esc(at[:19]), ui.esc(p["project_id"]), ui.esc(p["name"]), ui.esc(e.get("action")),
+        ui.esc(e.get("actor"))) for at, p, e in rows)
+
+
+def _sources_table(p):
+    rows = "".join("<tr><td>%s</td><td class='meta'>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(x.get("title")), ui.esc(x.get("source_id")), ui.esc(x.get("kind")),
+        ui.status_tag(x.get("parse_status") or "pending"),
+        ("<a href='/p/%s/doc/%s'>open reader</a>" % (p["project_id"], ui.esc(x.get("document_id"))))
+        if x.get("document_id") else "<span class='meta'>no document</span>") for x in p.get("sources", []))
+    return "<table><thead><tr><th>Source</th><th>ID</th><th>Kind</th><th>Parse</th><th>Reader</th></tr></thead><tbody>%s</tbody></table>" % (
+        rows or "<tr><td colspan='5'>No sources.</td></tr>")
+
+
+def home(conn, projects):
+    stats = _project_stats(conn, projects)
+    total = {k: sum(x.get(k, 0) for x in stats.values()) for k in ("sources", "documents", "evidence", "pending", "accepted")}
+    cards = "".join("""<article class='panel col-12'>
+      <div class='meta'>%s</div><h3><a href='/p/%s'>%s</a></h3>
+      <p class='meta'>%s</p><div>%s</div>
+      <div class='status-strip' style='margin:12px 0 0'>
+        <div class='item'><div class='n'>%s</div><div class='l'>sources</div></div>
+        <div class='item'><div class='n'>%s</div><div class='l'>evidence</div></div>
+        <div class='item'><div class='n'>%s</div><div class='l'>pending</div></div>
+      </div></article>""" % (
+        ui.esc(p["project_id"]), ui.esc(p["project_id"]), ui.esc(p["name"]),
+        ui.esc(p["research_question"]), ui.status_tag(p.get("status")),
+        stats.get(p["project_id"], {}).get("sources", 0),
+        stats.get(p["project_id"], {}).get("evidence", 0),
+        stats.get(p["project_id"], {}).get("pending", 0)) for p in projects)
+    body = ui.page_head("Portfolio", "Research Dashboard",
+                        "一个本地研究工作台：项目、材料、Evidence 审核、冲突和报告版本在同一处可见。")
+    body += "<div class='status-strip'>%s</div>" % "".join(
+        "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (v, k) for k, v in
+        (("projects", len(projects)), ("sources", total["sources"]), ("documents", total["documents"]),
+         ("evidence", total["evidence"]), ("pending review", total["pending"]), ("accepted", total["accepted"])))
+    body += "<div class='grid'><section class='panel col-8'><h2>Projects</h2><div class='grid'>%s</div></section>" % (
+        cards or ui.empty("No research projects yet.", "<p class='meta'>Create the first project on the right.</p>"))
+    body += """<aside class='panel col-4'><h2>New project</h2><form method='post' action='/projects'>
+      <label>Name<input name='name' required autocomplete='off'></label>
+      <label>Research question<textarea name='research_question' rows='3' required></textarea></label>
+      <label>Goals<textarea name='goals' rows='2'></textarea></label>
+      <label>Scope<input name='scope'></label>
+      <label>Method<input name='method'></label>
+      <button>Create research project</button></form>
+      <p class='meta'>Project metadata is stored as JSON; sources/evidence remain in the existing database.</p></aside></div>"""
+    body += "<h2>Recent activity</h2><table><thead><tr><th>When</th><th>Project</th><th>Action</th><th>Actor</th></tr></thead><tbody>%s</tbody></table>" % _events_html(projects)
+    return page("Research Dashboard", body, active="/")
+
+
 def dashboard(conn, p):
     s = _summarize(conn, p)
-    sources = "".join(
-        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-            esc(x.get("title")), esc(x.get("source_id")), esc(x.get("parse_status")),
-            esc(x.get("document_id"))) for x in p.get("sources", []))
-    docs = _documents(conn, p)
-    doclinks = "".join("<li><a href='/p/%s/doc/%s'>%s</a> <span class='meta'>%s pages</span></li>" % (
-        p["project_id"], d["document_id"], esc(d["title"]), esc(d["pages"])) for d in docs)
-    body = "<h1>%s</h1><div class='grid'><div class='card'><div class='meta'>STATUS</div><h2 style='margin-top:0'>%s</h2><div class='meta'>%s</div></div>" % (
-        esc(p["name"]), esc(p["status"]).upper(), esc(p["research_question"]))
-    for label, value in [("Sources", s["sources"]), ("Documents", s["documents"]),
-                         ("Evidence", s["evidence"]), ("Pending review", s["pending"]),
-                         ("Accepted", s["accepted"]), ("Candidates", s["candidates"])]:
-        body += "<div class='card'><div class='meta'>%s</div><div style='font-size:28px;font-weight:800'>%s</div></div>" % (label, value)
-    body += "</div><div class='grid'><div class='card wide'><h2>Sources</h2><p><a href='/p/%s/sources'>＋ Add / parse source</a></p><table><tr><th>Title</th><th>Source ID</th><th>Parse</th><th>Document</th></tr>%s</table>" % (
-        p["project_id"], sources or "<tr><td colspan=4>No sources</td></tr>")
-    body += "</div><div class='card'><h2>Documents</h2><ul>%s</ul></div></div>" % (doclinks or "<li>No documents</li>")
-    body += "<div class='grid'><div class='card wide'><h2>Research controls</h2><p><a href='/p/%s/review'>Evidence review</a> · <a href='/p/%s/conflicts'>Conflicts</a> · <a href='/p/%s/candidates'>Candidates</a> · <a href='/p/%s/report'>Reports</a></p>" % (
-        p["project_id"], p["project_id"], p["project_id"], p["project_id"])
-    body += "<p class='meta'>AI extraction requires DEEPSEEK_API_KEY and is fail-closed when missing. Manual evidence is available in document reader.</p></div></div>"
-    body += "<p><a href='/'>← All projects</a></p>"
-    return page(p["name"], body)
+    action, href = _next_action(s, p)
+    body = ui.page_head("Project Workspace", p["name"], p["research_question"])
+    body += "<div class='status-strip'>%s</div>" % "".join(
+        "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (v, k) for k, v in
+        (("status", ui.status_tag(p.get("status"))), ("sources", s["sources"]), ("documents", s["documents"]),
+         ("evidence", s["evidence"]), ("pending review", s["pending"]), ("accepted", s["accepted"]),
+         ("conflicts", len(p.get("conflicts", []))), ("reports", len(p.get("report_versions", [])))))
+    body += "<div class='grid'><section class='panel col-8'><h2>Research brief</h2>"
+    body += "<dl><dt class='meta'>Question</dt><dd>%s</dd><dt class='meta'>Goals</dt><dd>%s</dd><dt class='meta'>Scope</dt><dd>%s</dd><dt class='meta'>Method</dt><dd>%s</dd></dl>" % (
+        ui.esc(p.get("research_question")), ui.esc(p.get("goals") or "—"), ui.esc(p.get("scope") or "—"), ui.esc(p.get("method") or "—"))
+    body += "<p class='meta'>Created %s · updated %s</p></section>" % (ui.esc(p.get("created_at")), ui.esc(p.get("updated_at")))
+    body += "<aside class='panel ink col-4'><div class='meta'>NEXT ACTION</div><h2 style='border-color:#e6e0d2'>%s</h2><p class='meta'>%s</p><p><a class='button alt' href='%s'>Open</a></p></aside></div>" % (
+        ui.esc(action), ui.esc(p["project_id"]), ui.esc(href))
+    body += "<div class='grid'><section class='panel col-8'><h2>Sources</h2>%s<p><a href='/p/%s/sources'>Source Library →</a></p></section>" % (
+        _sources_table(p), p["project_id"])
+    body += "<aside class='panel col-4'><h2>Documents</h2>%s<p><a href='/p/%s/reader'>Reader index →</a></p></aside></div>" % (
+        "".join("<p><a href='/p/%s/doc/%s'>%s</a> <span class='meta'>%s pages</span></p>" % (
+            p["project_id"], ui.esc(d["document_id"]), ui.esc(d["title"]), ui.esc(d["pages"])) for d in _documents(conn, p))
+        or ui.empty("No parsed documents."), p["project_id"])
+    body += "<div class='grid'><section class='panel col-6'><h2>Conflicts</h2><p class='meta'>%s unresolved</p><p><a href='/p/%s/analysis'>Analysis →</a></p></section>" % (
+        sum(1 for c in p.get("conflicts", []) if c.get("status") == "unresolved"), p["project_id"])
+    body += "<section class='panel col-6'><h2>Reports</h2><p class='meta'>%s version(s)</p><p><a href='/p/%s/report'>Report Studio →</a></p></section></div>" % (
+        len(p.get("report_versions", [])), p["project_id"])
+    body += "<h2>Recent project activity</h2><table><thead><tr><th>When</th><th>Project</th><th>Action</th><th>Actor</th></tr></thead><tbody>%s</tbody></table>" % _events_html([p], 8)
+    return page(p["name"], body, project=p, project_active="overview")
 
-def home(projects):
-    cards = "".join(
-        "<div class='card'><div class='meta'>%s</div><h2><a href='/p/%s'>%s</a></h2><p>%s</p><span class='tag'>%s</span></div>" % (
-            esc(p["project_id"]), esc(p["project_id"]), esc(p["name"]),
-            esc(p["research_question"]), esc(p["status"])) for p in projects)
-    form = """<div class='card full'><h2>Create research project</h2>
-    <form method='post' action='/projects'>
-    <label>Name<input name='name' required></label>
-    <label>Research question<textarea name='research_question' rows='3' required></textarea></label>
-    <label>Goals<input name='goals'></label>
-    <label>Scope<input name='scope'></label>
-    <label>Method<input name='method'></label>
-    <button>Create project</button></form></div>"""
-    return page("Projects", "<h1>Research Projects</h1><div class='grid'>%s%s</div>" % (form, cards))
 
 def sources_page(p):
-    body = "<h1>%s / Sources</h1><div class='card full'><h2>Upload source</h2>" % esc(p["name"])
-    body += "<form method='post' action='/p/%s/sources' enctype='multipart/form-data'>" % p["project_id"]
-    body += """<label>File<input type='file' name='file' required></label>
-    <label>Title<input name='title' required></label>
-    <label>Kind<select name='kind'><option>report</option><option>book</option><option>paper</option><option>news</option><option>data</option><option>interview</option></select></label>
-    <label>Language<input name='language' value='zh'></label>
-    <label>Page count (book only)<input name='page_count' type='number'></label>
-    <label>Parse now<select name='parse'><option value='1'>yes</option><option value='0'>no</option></select></label>
-    <button>Ingest &amp; parse</button></form>
-    <p class='meta'>File storage and parsing use existing ingest/parse services. No OCR for scanned files.</p></div>"""
-    rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-        esc(x.get("title")), esc(x.get("source_id")), esc(x.get("source_file_id")),
-        esc(x.get("parse_status"))) for x in p.get("sources", []))
-    body += "<h2>Registered sources</h2><table><tr><th>Title</th><th>Source</th><th>File</th><th>Parse</th></tr>%s</table>" % (rows or "<tr><td colspan=4>No sources</td></tr>")
-    body += "<p><a href='/p/%s'>← Project</a></p>" % p["project_id"]
-    return page(p["name"] + " / Sources", body)
+    body = ui.page_head("Source Library", "Sources", "内容寻址入库、解析状态和原始文档入口。")
+    body += "<div class='grid'><section class='panel col-7'><h2>Registered sources</h2>%s</section>" % _sources_table(p)
+    body += """<aside class='panel col-5'><h2>Ingest source</h2><form method='post' action='/p/%s/sources' enctype='multipart/form-data'>
+      <label>File<input type='file' name='file' required></label><label>Title<input name='title' required></label>
+      <div class='form-row'><div><label>Kind<select name='kind'><option>report</option><option>book</option><option>paper</option><option>news</option><option>data</option><option>interview</option></select></label></div>
+      <div><label>Language<input name='language' value='zh'></label></div></div>
+      <label>Page count (book only)<input name='page_count' type='number'></label>
+      <label>Parse now<select name='parse'><option value='1'>yes</option><option value='0'>no</option></select></label>
+      <button>Ingest and parse</button></form>
+      <p class='meta'>Existing ingest/parse services. No OCR for scanned files.</p></aside></div>""" % p["project_id"]
+    body += "<h2>Parse and failure policy</h2><div class='notice warn'><p>Parse failures are recorded on the source row; a source with no document cannot be read or reviewed. Re-parse is available through the existing parse service, not through an auto-retry loop.</p></div>"
+    return page("Source Library", body, project=p, project_active="sources")
 
-def reader(conn, p, document_id):
+
+def reader_index(conn, p):
+    docs = _documents(conn, p)
+    rows = "".join("<article class='panel col-6'><div class='meta'>%s</div><h3>%s</h3><p class='meta'>%s pages</p><p><a class='button small' href='/p/%s/doc/%s'>Open reader</a></p></article>" % (
+        ui.esc(d["document_id"]), ui.esc(d["title"]), ui.esc(d["pages"]), p["project_id"], ui.esc(d["document_id"])) for d in docs)
+    body = ui.page_head("Document Reader", "Reader index", "选择一个已解析文档开始原文阅读和证据定位。")
+    body += "<div class='grid'>%s</div>" % (rows or ui.empty("No parsed documents in this project.", "<p><a href='/p/%s/sources'>Add a source</a></p>" % p["project_id"]))
+    return page("Reader index", body, project=p, project_active="reader")
+
+
+def reader(conn, p, document_id, selected_chunk_id=None):
+    if document_id not in p.get("documents", []):
+        raise ValueError("document 不属于本项目")
+    doc = conn.execute("""SELECT d.id,s.title,d.page_count,d.status,d.parser
+                          FROM documents d JOIN sources s ON s.id=d.source_id WHERE d.id=%s""",
+                       (document_id,)).fetchone()
+    if not doc:
+        raise ValueError("document 不存在")
     chunks = _chunks(conn, document_id)
-    rows = []
-    for c in chunks[:300]:
-        body = c["body"]
-        quote = body[:200]
-        form = """<form method='post' action='/p/%s/manual'>
-        <input type='hidden' name='document_id' value='%s'>
-        <input type='hidden' name='chunk_id' value='%s'>
-        <label>Quote (exact substring, <=200 chars)<textarea name='quote' rows='2' maxlength='200'>%s</textarea></label>
-        <label>Statement<input name='statement' required maxlength='500'></label>
-        <label>Type<select name='claim_type'><option>direct_quote</option><option>author_claim</option><option>author_cited_data</option><option>inference</option><option>normative_judgment</option></select></label>
-        <label>Source quality<select name='source_quality'><option>primary</option><option>peer_reviewed</option><option>academic_book</option><option>official_stats</option><option>reliable_news</option><option>commentary</option></select></label>
-        <label>Freshness<select name='freshness'><option>long_term</option><option>period</option><option>short_term</option><option>realtime</option></select></label>
-        <button class='small'>Add as candidate evidence (manual)</button></form>""" % (
-            p["project_id"], esc(document_id), esc(c["chunk_id"]), esc(quote))
-        rows.append("<details><summary>%s · %s · %s</summary><pre>%s</pre>%s</details>" % (
-            esc(c["locator"]), esc(c["kind"]), c["chunk_id"][:8], esc(body), form))
-    body = "<h1>Document reader</h1><p class='meta'>Document %s · %d chunks (showing max 300)</p>%s<p><a href='/p/%s'>← Project</a></p>" % (
-        esc(document_id), len(chunks), "".join(rows) or "<p>No chunks</p>", p["project_id"])
-    return page("Reader", body)
+    selected = next((c for c in chunks if c["chunk_id"] == selected_chunk_id), None) or (chunks[0] if chunks else None)
+    toc = "".join("<a href='/p/%s/doc/%s?chunk=%s'>%s · %s · %s</a>" % (
+        p["project_id"], ui.esc(document_id), ui.esc(c["chunk_id"]), ui.esc(c["locator"]),
+        ui.esc(c["kind"]), ui.esc(c["chunk_id"][:8])) for c in chunks[:300])
+    body = ui.page_head("Document Reader", doc[1], "原文、来源和 chunk 定位在同一屏；右侧添加手工候选。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>pages</div></div><div class='item'><div class='n'>%s</div><div class='l'>chunks</div></div><div class='item'><div class='n'>%s</div><div class='l'>parser</div></div><div class='item'><div class='n'>%s</div><div class='l'>status</div></div></div>" % (
+        ui.esc(doc[2]), len(chunks), ui.esc(doc[4]), ui.status_tag(doc[3]))
+    body += "<div class='reader'><nav class='reader-toc' aria-label='Chunk outline'><p class='meta'>CHUNKS / PAGE</p>%s</nav>" % (toc or "<p class='meta'>No chunks</p>")
+    if selected:
+        body += "<main class='reader-main' id='content'><div class='meta'>%s · %s · chunk %s</div><h2>%s</h2><div class='quote'>%s</div></main>" % (
+            ui.esc(selected["locator"]), ui.esc(selected["kind"]), ui.esc(selected["chunk_id"]), ui.esc(selected["kind"]), ui.esc(selected["body"]))
+        body += "<aside class='reader-side'><h2>Add candidate</h2><p class='meta'>Manual evidence is labelled manual; it is not AI output.</p><form method='post' action='/p/%s/manual'>" % p["project_id"]
+        body += "<input type='hidden' name='document_id' value='%s'><input type='hidden' name='chunk_id' value='%s'>" % (ui.esc(document_id), ui.esc(selected["chunk_id"]))
+        body += "<label>Quote (exact substring, ≤200)<textarea name='quote' rows='4' maxlength='200'>%s</textarea></label>" % ui.esc(selected["body"][:200])
+        body += "<label>Statement<input name='statement' required maxlength='500'></label>"
+        body += "<label>Type<select name='claim_type'><option>direct_quote</option><option>author_claim</option><option>author_cited_data</option><option>inference</option><option>normative_judgment</option></select></label>"
+        body += "<label>Source quality<select name='source_quality'><option>primary</option><option>peer_reviewed</option><option>academic_book</option><option>official_stats</option><option>reliable_news</option><option>commentary</option></select></label>"
+        body += "<label>Freshness<select name='freshness'><option>long_term</option><option>period</option><option>short_term</option><option>realtime</option></select></label><button class='small'>Add manual evidence</button></form>"
+        body += "<button class='ghost small' type='button' onclick=" + '"' + "document.getElementById('review-help').showModal()" + '"' + ">Review rules</button>"
+        body += "<dialog id='review-help'><h2>Evidence rules</h2><p>Manual entries are not AI output. Review must preserve the source, locator and quote; accepting an item never removes a conflicting item. Revisions create a new Evidence record.</p><form method='dialog'><button>Close</button></form></dialog>"
+        body += "<p class='meta'>Source: %s<br>Document: %s</p></aside>" % (ui.esc(doc[1]), ui.esc(document_id))
+    else:
+        body += "<main class='reader-main' id='content'><div class='empty'>No chunks in this document.</div></main><aside class='reader-side'></aside>"
+    body += "</div><p><a href='/p/%s/reader'>← Reader index</a> · <a href='/p/%s'>Project</a></p>" % (p["project_id"], p["project_id"])
+    return page("Document Reader", body, project=p, project_active="reader")
 
-def review_page(conn, p):
-    rows = _evidence_rows(conn, p)
-    html_rows = []
-    for e in rows:
-        if e["decision"] not in ("pending_review", "needs_revision"):
-            continue
-        html_rows.append("""<div class='card full'><div class='meta'>%s · %s · %s · <span class='tag pending'>%s</span></div>
-        <blockquote>%s</blockquote><div class='meta'>Statement: %s</div>
-        <form method='post' action='/p/%s/review'><input type='hidden' name='evidence_id' value='%s'>
-        <label>Decision<select name='decision'><option>accepted</option><option>rejected</option><option>needs_revision</option></select></label>
-        <label>Reason<input name='reason' required></label><button class='small'>Record review</button></form>
-        <form method='post' action='/p/%s/revise'><input type='hidden' name='evidence_id' value='%s'>
-        <label>Revision quote (exact)<input name='quote' maxlength='200' required></label>
-        <label>Reason<input name='reason' required></label><button class='small alt'>Create revision</button></form></div>""" % (
-            esc(e["code"]), esc(e["source_title"]), esc(e["locator"]),
-            esc(e["decision"]), esc(e["quote"]), esc(e["statement"]),
-            p["project_id"], esc(e["evidence_id"]), p["project_id"], esc(e["evidence_id"])))
-    body = "<h1>Evidence review</h1><p class='meta'>Reviewer identity: %s · AI candidates are not auto-accepted.</p>" % esc(current_reviewer()["reviewer"])
-    body += "".join(html_rows) or "<div class='notice'>No pending evidence.</div>"
-    body += "<p><a href='/p/%s'>← Project</a></p>" % p["project_id"]
-    return page("Review", body)
 
-def conflicts_page(p):
-    rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-        esc(c.get("id")), esc(c.get("issue")), esc(c.get("claim_a")),
-        esc(c.get("claim_b")), esc(c.get("status"))) for c in p.get("conflicts", []))
-    form = """<div class='card full'><h2>Add conflict</h2><form method='post' action='/p/%s/conflicts'>
-    <label>Issue<input name='issue' required></label><label>Claim A<textarea name='claim_a' rows='2' required></textarea></label>
-    <label>Claim B<textarea name='claim_b' rows='2' required></textarea></label>
-    <label>Type<select name='type'><option>definition</option><option>period</option><option>unit</option><option>source_dependency</option><option>causal_interpretation</option></select></label>
-    <label>Status<select name='status'><option>unresolved</option><option>partially_resolved</option><option>not_comparable</option></select></label>
-    <label>Note<textarea name='note' rows='2'></textarea></label><button>Record conflict</button></form></div>""" % p["project_id"]
-    body = "<h1>Cross-source conflicts</h1><div class='grid'>%s</div><table><tr><th>ID</th><th>Issue</th><th>A</th><th>B</th><th>Status</th></tr>%s</table><p><a href='/p/%s'>← Project</a></p>" % (
-        form, rows or "<tr><td colspan=5>No conflicts</td></tr>", p["project_id"])
-    return page("Conflicts", body)
+def review_page(conn, p, evidence_id=None):
+    rows = [e for e in _evidence_rows(conn, p) if e["decision"] in ("pending_review", "needs_revision")]
+    selected = next((e for e in rows if e["evidence_id"] == evidence_id), None) or (rows[0] if rows else None)
+    left = "".join("<a class='list-link' href='?evidence_id=%s'%s><strong>%s</strong><div class='meta'>%s · %s</div><div class='meta'>%s</div></a>" % (
+        ui.esc(e["evidence_id"]), " aria-current='true'" if selected and e["evidence_id"] == selected["evidence_id"] else "",
+        ui.esc(e["code"]), ui.esc(e["source_title"]), ui.esc(e["locator"]), ui.esc(e["decision"])) for e in rows)
+    body = ui.page_head("Evidence Review", "Review queue", "审核者必须同时看到原文、来源、产生方式和审核历史。")
+    body += "<div class='split'><aside><p class='meta'>%s pending · reviewer %s</p>%s</aside>" % (
+        len(rows), ui.esc(current_reviewer()["reviewer"]), left or ui.empty("Queue empty."))
+    if selected:
+        history = conn.execute("""SELECT decision,reviewer,reason,created_at FROM evidence_reviews
+                                   WHERE evidence_id=%s ORDER BY created_at,review_seq""", (selected["evidence_id"],)).fetchall()
+        body += "<section><article class='evidence-item' aria-selected='true'><div>%s %s %s</div><blockquote>%s</blockquote><p><strong>%s</strong></p><p class='meta'>Source: <a href='/p/%s/doc/%s?chunk=%s'>%s</a> · Locator: %s · Evidence: %s</p>" % (
+            ui.status_tag(selected["decision"]), ui.tag(selected["meta"].get("claim_type", "unclassified")),
+            ui.tag("manual" if selected["meta"].get("entry") == "manual" else "reviewed/candidate"),
+            ui.esc(selected["quote"]), ui.esc(selected["statement"]), p["project_id"],
+            ui.esc(selected["document_id"]), ui.esc(selected["chunk_id"]), ui.esc(selected["source_title"]),
+            ui.esc(selected["locator"]), ui.esc(selected["evidence_id"]))
+        body += "<p class='meta'>Review history:</p>%s" % ("".join("<p class='meta'>%s · %s · %s</p>" % (ui.esc(r[0]), ui.esc(r[1]), ui.esc(r[2])) for r in history) or "<p class='meta'>No decisions yet.</p>")
+        body += "</article><div class='grid'><form class='panel col-6' method='post' action='/p/%s/review'><input type='hidden' name='evidence_id' value='%s'><h3>Decide</h3><label>Decision<select name='decision'><option>accepted</option><option>rejected</option><option>needs_revision</option></select></label><label>Reason<input name='reason' required></label><button>Record review</button></form>" % (p["project_id"], ui.esc(selected["evidence_id"]))
+        body += "<form class='panel col-6' method='post' action='/p/%s/revise'><input type='hidden' name='evidence_id' value='%s'><h3>Revise Evidence</h3><label>Revision quote (exact)<input name='quote' maxlength='200' required></label><label>Reason<input name='reason' required></label><button class='alt'>Create revision</button></form></div></section>" % (p["project_id"], ui.esc(selected["evidence_id"]))
+    else:
+        body += "<section class='panel'>%s</section>" % ui.empty("No pending evidence. Accepted/rejected items remain in Analysis.", "<p><a href='/p/%s/analysis'>Open Analysis</a></p>" % p["project_id"])
+    body += "</div>"
+    return page("Evidence Review", body, project=p, project_active="review")
+
+
+def analysis_page(conn, p):
+    ev = _evidence_rows(conn, p)
+    accepted = [e for e in ev if e["decision"] == "accepted"]
+    other = [e for e in ev if e["decision"] != "accepted"]
+    body = ui.page_head("Evidence Analysis", "Cross-source analysis", "冲突、口径差异和未解决问题必须保留，不自动合并。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending/other</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div></div>" % (
+        len(accepted), len(other), len(p.get("conflicts", [])))
+    body += "<section class='panel'><h2>Accepted evidence</h2><table><thead><tr><th>Code</th><th>Quote</th><th>Source</th><th>Review</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td><a href='/p/%s/doc/%s?chunk=%s'>%s · %s</a></td><td>%s</td></tr>" % (
+            ui.esc(e["code"]), ui.esc(e["quote"]), p["project_id"], ui.esc(e["document_id"]),
+            ui.esc(e["chunk_id"]), ui.esc(e["source_title"]), ui.esc(e["locator"]), ui.status_tag(e["decision"])) for e in accepted)
+        or "<tr><td colspan='4'>No accepted evidence.</td></tr>")
+    body += "<section class='panel'><h2>Other evidence</h2><table><thead><tr><th>Code</th><th>Quote</th><th>Decision</th><th>Reason</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(e["code"]), ui.esc(e["quote"]), ui.status_tag(e["decision"]), ui.esc(e["reason"] or "")) for e in other)
+        or "<tr><td colspan='4'>No other evidence.</td></tr>")
+    rows = "".join("<tr><td class='meta'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(c.get("id")), ui.esc(c.get("issue")), ui.esc(c.get("claim_a")), ui.esc(c.get("claim_b")),
+        ui.esc(c.get("type")), ui.status_tag(c.get("status"))) for c in p.get("conflicts", []))
+    body += "<section class='panel'><h2>Recorded conflicts</h2><table><thead><tr><th>ID</th><th>Issue</th><th>A</th><th>B</th><th>Type</th><th>Status</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        rows or "<tr><td colspan='6'>No conflicts recorded.</td></tr>")
+    body += """<section class='panel'><h2>Record a conflict</h2><form method='post' action='/p/%s/conflicts'>
+      <div class='form-row'><div><label>Issue<input name='issue' required></label></div><div><label>Type<select name='type'><option>definition</option><option>period</option><option>unit</option><option>source_dependency</option><option>causal_interpretation</option></select></label></div></div>
+      <label>Claim A<textarea name='claim_a' rows='2' required></textarea></label><label>Claim B<textarea name='claim_b' rows='2' required></textarea></label>
+      <div class='form-row'><div><label>Status<select name='status'><option>unresolved</option><option>partially_resolved</option><option>not_comparable</option></select></label></div><div><label>Note<input name='note'></label></div></div>
+      <button>Record conflict</button></form></section>""" % p["project_id"]
+    return page("Evidence Analysis", body, project=p, project_active="analysis")
+
 
 def candidates_page(conn, p):
     candidates = _candidates(conn, p)
-    rows = []
-    for c in candidates:
-        rows.append("""<div class='card full'><div class='meta'>%s · %s · <span class='tag'>%s</span></div>
-        <blockquote>%s</blockquote><p>%s</p>
-        <form method='post' action='/p/%s/candidate/promote'><input type='hidden' name='candidate_key' value='%s'>
-        <label>Unit code<input name='unit_code' required></label><label>Reason<input name='reason' required></label>
-        <button class='small'>Promote after review</button></form></div>""" % (
-            esc(c["candidate_key"]), esc(c["evidence_type"]), esc(c["validation_status"]),
-            esc(c["quote"]), esc(c["statement"]), p["project_id"], esc(c["candidate_key"])))
-    body = "<h1>AI candidates</h1><p class='meta'>Candidates are not Evidence until a named reviewer promotes them. No Key means extraction fails closed.</p>"
-    body += "<form method='post' action='/p/%s/extract'><label>Document ID<input name='document_id' required></label><label>Max chunks<input name='max_chunks' type='number' value='3'></label><button>Run AI extraction (requires key)</button></form>" % p["project_id"]
-    body += "".join(rows) or "<div class='notice'>No candidates in this project.</div>"
-    body += "<p><a href='/p/%s'>← Project</a></p>" % p["project_id"]
-    return page("Candidates", body)
+    key_present = bool(os.environ.get("DEEPSEEK_API_KEY"))
+    body = ui.page_head("Research Operations", "AI candidates", "AI 候选必须由 reviewer promote；没有 Key 时 fail-closed。")
+    body += "<div class='notice %s'><strong>%s</strong><p>%s</p></div>" % (
+        "ok" if key_present else "warn", "API key configured" if key_present else "API key missing",
+        "Extraction can call the configured gateway; candidates remain pending." if key_present else "No API call is made. Use manual evidence in the reader to continue the workflow.")
+    body += "<section class='panel'><h2>Run extraction</h2><form method='post' action='/p/%s/extract'><label>Document ID<input name='document_id' required></label><label>Max chunks<input name='max_chunks' type='number' value='3'></label><button>Run AI extraction</button></form></section>" % p["project_id"]
+    rows = "".join("<article class='evidence-item'><div>%s %s</div><blockquote>%s</blockquote><p>%s</p><form method='post' action='/p/%s/candidate/promote'><input type='hidden' name='candidate_key' value='%s'><div class='form-row'><div><label>Unit code<input name='unit_code' required></label></div><div><label>Reason<input name='reason' required></label></div></div><button class='small'>Promote after review</button></form></article>" % (
+        ui.status_tag(x["validation_status"]), ui.tag(x["evidence_type"]), ui.esc(x["quote"]), ui.esc(x["statement"]),
+        p["project_id"], ui.esc(x["candidate_key"])) for x in candidates)
+    body += "<h2>Candidate queue</h2>%s" % (rows or ui.empty("No AI candidates."))
+    return page("AI candidates", body, project=p, project_active="operations")
 
-def reports_page(p):
-    rows = "".join("<tr><td>v%s</td><td>%s</td><td>%s</td><td><a href='/p/%s/report/%s'>open</a></td></tr>" % (
-        x.get("version"), esc(x.get("status")), esc(x.get("created_at")),
-        p["project_id"], x.get("version")) for x in p.get("report_versions", []))
-    body = "<h1>Reports</h1><form method='post' action='/p/%s/report'><button>Generate report version</button></form><p><a href='/p/%s/report/compare?a=1&b=2'>Compare v1 vs v2</a></p><table><tr><th>Version</th><th>Status</th><th>Created</th><th></th></tr>%s</table><p><a href='/p/%s'>← Project</a></p>" % (
-        p["project_id"], p["project_id"], rows or "<tr><td colspan=4>No reports</td></tr>", p["project_id"])
-    return page("Reports", body)
+
+def reports_page(conn, p):
+    ev = _evidence_rows(conn, p)
+    accepted = [e for e in ev if e["decision"] == "accepted"]
+    pending = [e for e in ev if e["decision"] == "pending_review"]
+    body = ui.page_head("Report Studio", "Research report", "报告从已接受 Evidence 生成；版本保留，未解决争议不合并。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div><div class='item'><div class='n'>%s</div><div class='l'>versions</div></div></div>" % (
+        len(accepted), len(pending), len(p.get("conflicts", [])), len(p.get("report_versions", [])))
+    body += "<div class='grid'><section class='panel col-8'><h2>Report structure</h2><ol><li>研究问题与方法</li><li>来源目录</li><li>已接受证据与引用</li><li>待审核与拒绝证据</li><li>跨来源争议</li><li>未解决问题</li><li>限制与适用范围</li></ol><p class='meta'>The generated report contains only accepted Evidence as findings; pending/rejected remain visibly separate.</p><form method='post' action='/p/%s/report'><button>Generate report version</button></form></section>" % p["project_id"]
+    body += "<aside class='panel col-4'><h2>Versions</h2>%s</aside></div>" % (
+        "".join("<p><a href='/p/%s/report/%s'>v%s</a> <span class='meta'>%s</span> · <a href='/p/%s/report/%s/download'>download</a></p>" % (
+            p["project_id"], x.get("version"), x.get("version"), ui.esc(x.get("created_at")), p["project_id"], x.get("version")) for x in p.get("report_versions", [])) or "<p class='meta'>No report versions.</p>")
+    if len(p.get("report_versions", [])) >= 2:
+        body += "<p><a href='/p/%s/report/compare?a=1&b=2'>Compare v1 / v2</a></p>" % p["project_id"]
+    return page("Report Studio", body, project=p, project_active="reports")
+
 
 def report_view(conn, p, version):
     r = proj.get_report(p["project_id"], version, PROJECTS_ROOT)
-    body = "<h1>%s · Report v%s</h1><p class='meta'>status: %s · generated: %s</p><pre>%s</pre><p><a href='/p/%s/report/%s/download'>Download Markdown</a> · <a href='/p/%s/report'>← Reports</a></p>" % (
-        esc(p["name"]), esc(version), esc(r.get("structured", {}).get("status")),
-        esc(r.get("created_at")), esc(r.get("markdown")), p["project_id"], version, p["project_id"])
-    return page("Report v%s" % version, body)
+    body = ui.page_head("Report Studio", "%s / v%s" % (p["name"], version), "系统汇总版本；不是正式审批成果。")
+    body += "<div class='toolbar'><a class='button alt' href='/p/%s/report/%s/download'>Download Markdown</a><a class='button ghost' href='/p/%s/report'>← Reports</a></div>" % (
+        p["project_id"], version, p["project_id"])
+    body += "<article class='panel serif' style='font-size:16px;line-height:1.7'>%s</article>" % md_html(r.get("markdown", ""))
+    return page("Report v%s" % version, body, project=p, project_active="reports")
+
 
 def compose_report(conn, p):
     s = _summarize(conn, p)
@@ -320,7 +479,7 @@ def compose_report(conn, p):
     rejected = [e for e in ev if e["decision"] == "rejected"]
     needs = [e for e in ev if e["decision"] == "needs_revision"]
     lines = ["# " + p["name"], "", "## 研究问题", p["research_question"], "",
-             "## 方法与范围", p.get("method") or "文件化项目流程；资料入库、解析、手工/模型候选、人工审核、冲突记录、报告版本。", p.get("scope") or "", "",
+             "## 方法与范围", p.get("method") or "文件化研究流程：资料入库、解析、候选、审核、冲突记录、报告版本。", p.get("scope") or "", "",
              "## 来源目录"]
     for x in p.get("sources", []):
         lines.append("- %s — source_id=%s — parse=%s" % (x.get("title"), x.get("source_id"), x.get("parse_status")))
@@ -346,15 +505,67 @@ def compose_report(conn, p):
                                       "accepted_ids": [e["evidence_id"] for e in accepted],
                                       "pending_ids": [e["evidence_id"] for e in pending]}
 
+
 def report_compare(conn, p, a, b):
     ra = proj.get_report(p["project_id"], a, PROJECTS_ROOT)
     rb = proj.get_report(p["project_id"], b, PROJECTS_ROOT)
-    body = "<h1>Report compare</h1><div class='grid'><div class='card full'><h2>v%s → v%s</h2><p class='meta'>same project; content shown side by side, no automatic semantic diff.</p></div>" % (esc(a), esc(b))
-    body += "<div class='card' style='grid-column:span 6'><h2>v%s</h2><pre>%s</pre></div><div class='card' style='grid-column:span 6'><h2>v%s</h2><pre>%s</pre></div>" % (
-        esc(a), esc(ra.get("markdown")), esc(b), esc(rb.get("markdown")))
-    body += "</div><p><a href='/p/%s/report'>← Reports</a></p>" % p["project_id"]
-    return page("Report compare", body)
+    body = ui.page_head("Report Studio", "Compare v%s / v%s" % (a, b), "版本并排；不做自动语义 diff。")
+    body += "<div class='grid'><article class='panel col-6'><h3>v%s</h3>%s</article><article class='panel col-6'><h3>v%s</h3>%s</article></div><p><a href='/p/%s/report'>← Reports</a></p>" % (
+        a, md_html(ra.get("markdown", "")), b, md_html(rb.get("markdown", "")), p["project_id"])
+    return page("Report compare", body, project=p, project_active="reports")
 
+
+def operations_page(conn, p):
+    s = _summarize(conn, p)
+    key_present = bool(os.environ.get("DEEPSEEK_API_KEY"))
+    body = ui.page_head("Research Operations", "Operations", "解析、提取、候选和失败状态的只读视图。")
+    body += "<div class='grid'><section class='panel col-6'><h2>Pipeline status</h2><div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>sources</div></div><div class='item'><div class='n'>%s</div><div class='l'>documents</div></div><div class='item'><div class='n'>%s</div><div class='l'>candidates</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending</div></div></div><p><a href='/p/%s/sources'>Source Library</a> · <a href='/p/%s/review'>Review</a></p></section>" % (
+        s["sources"], s["documents"], s["candidates"], s["pending"], p["project_id"], p["project_id"])
+    body += "<aside class='panel col-6'><h2>AI gateway</h2><p>%s</p><p class='meta'>%s</p></aside></div>" % (
+        ui.tag("KEY CONFIGURED" if key_present else "KEY MISSING", "ok" if key_present else "bad"),
+        "Real extraction available" if key_present else "No API call will be made; manual evidence remains available.")
+    body += "<h2>Source parse states</h2><table><thead><tr><th>Source</th><th>Parse</th><th>Document</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td class='meta'>%s</td></tr>" % (ui.esc(x.get("title")), ui.status_tag(x.get("parse_status")), ui.esc(x.get("document_id"))) for x in p.get("sources", [])) or "<tr><td colspan='3'>No sources.</td></tr>")
+    body += "<h2>Candidate state</h2><p>Candidate extraction is separate from Evidence; promotion requires a reviewer.</p><p><a href='/p/%s/candidates'>Open candidate queue →</a></p>" % p["project_id"]
+    return page("Research Operations", body, project=p, project_active="operations")
+
+
+def design_page():
+    body = ui.page_head("Design System", "UNSHELTERED UI-1", "结构直接、边界明确、材料优先；无渐变、玻璃拟态、霓虹和装饰性动画。")
+    body += "<div class='grid'><section class='panel col-12'><h2>Palette</h2><div class='grid'>"
+    for name, color in [("paper", "#f1eee4"), ("ink", "#11110f"), ("steel", "#343835"), ("signal", "#b3261e"), ("ochre", "#a77b20"), ("moss", "#3f5a43"), ("concrete", "#cfcabc")]:
+        body += "<div class='col-3'><div style='height:54px;border:2px solid #111;background:%s'></div><p class='meta'>%s · %s</p></div>" % (color, name, color)
+    body += "</div></section></div>"
+    body += "<div class='grid'><section class='panel col-6'><h2>Type scale</h2><h1>H1 / 46</h1><h2>H2 / 20</h2><h3>H3 / 14</h3><p class='lede'>Lede / 18 serif-adjacent reading.</p><p>Body / 14 operational text. <span class='mono'>Mono / 12 data coordinates.</span></p></section>"
+    body += "<section class='panel col-6'><h2>Controls</h2><p><button>Primary action</button> <button class='alt'>Secondary</button> <button class='ghost'>Ghost</button></p><label>Input label<input placeholder='value'></label><label>Select<select><option>option</option></select></label><p>%s %s %s %s</p></section></div>" % (
+        ui.tag("status"), ui.status_tag("accepted"), ui.status_tag("pending_review"), ui.status_tag("rejected"))
+    body += "<section class='panel'><h2>Dense table</h2><p class='meta'>EXAMPLE COMPONENT DATA — not research findings.</p><table><tr><th>Source</th><th>Locator</th><th>Status</th><th>Value</th></tr><tr><td>Source A</td><td>p.12 · chunk 4</td><td>%s</td><td class='mono'>198 t</td></tr><tr><td>Source B</td><td>p.13 · chunk 5</td><td>%s</td><td class='mono'>1.95 万吨（预计）</td></tr></table></section>" % (ui.status_tag("accepted"), ui.status_tag("needs_revision"))
+    body += "<div class='grid'><section class='panel col-6'><h2>Empty state</h2>%s</section><section class='panel col-6'><h2>Notice</h2><div class='notice warn'>Design note: warnings are structural, not decorative.</div></section></div>" % ui.empty("No materials yet.", "<p class='meta'>Ingest a source to begin.</p>")
+    body += "<div class='grid'><section class='panel col-6'><h2>Loading state</h2><div class='loading'>Waiting for local operation</div><p class='meta'>Server-rendered v1 has no long async loading; this is the reserved state.</p></section><section class='panel col-6'><h2>Error state</h2><div class='notice'><strong>Operation failed</strong><p>Error text is always visible; no silent failure.</p></div></section></div>"
+    body += "<section class='panel'><h2>Reading surface</h2><blockquote>原文引用应该以可读的 serif 节奏出现，并与 chunk 坐标、来源和页码并列；不要把它藏进弹窗。</blockquote><pre>source_id=...  chunk_id=...  locator=p.12</pre></section>"
+    return page("Design System", body)
+def settings_page(conn, projects):
+    counts = {t: conn.execute("SELECT count(*) FROM " + t).fetchone()[0] for t in
+              ("sources", "documents", "knowledge_units", "knowledge_evidence", "evidence_reviews")}
+    body = ui.page_head("System", "Settings", "只读环境信息；本轮不提供持久配置写入。")
+    body += "<p><a href='/design'>Open live design system →</a></p><div class='grid'><section class='panel col-6'><h2>Workspace</h2><table><tr><th>Key</th><th>Value</th></tr><tr><td>Projects root</td><td class='mono'>%s</td></tr><tr><td>Storage root</td><td class='mono'>%s</td></tr><tr><td>Persistence</td><td>project metadata: JSON; sources/evidence: PostgreSQL</td></tr></table></section>" % (
+        ui.esc(os.path.abspath(PROJECTS_ROOT)), ui.esc(os.path.abspath(STORAGE_ROOT)))
+    body += "<aside class='panel col-6'><h2>Runtime</h2><table><tr><th>Key</th><th>Value</th></tr><tr><td>Reviewer</td><td>%s</td></tr><tr><td>DeepSeek key</td><td>%s</td></tr><tr><td>Version</td><td>UNSHELTERED v1</td></tr></table><p class='meta'>Editing is planned; no secret is displayed.</p></aside></div>" % (
+        ui.esc(current_reviewer()["reviewer"]), ui.tag("CONFIGURED" if os.environ.get("DEEPSEEK_API_KEY") else "MISSING", "ok" if os.environ.get("DEEPSEEK_API_KEY") else "bad"))
+    body += "<h2>Database counts</h2><table><tr><th>Table</th><th>Rows</th></tr>%s</table>" % "".join("<tr><td>%s</td><td>%s</td></tr>" % (ui.esc(k), v) for k, v in counts.items())
+    return page("Settings", body, active="/settings")
+
+
+def global_operations(conn, projects):
+    stats = _project_stats(conn, projects)
+    body = ui.page_head("Operations", "Research operations", "所有项目的解析、候选和审核状态。")
+    rows = "".join("<tr><td><a href='/p/%s'>%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(p["project_id"]), ui.esc(p["name"]), ui.status_tag(p.get("status")),
+        stats.get(p["project_id"], {}).get("sources", 0), stats.get(p["project_id"], {}).get("documents", 0),
+        stats.get(p["project_id"], {}).get("candidates", 0), stats.get(p["project_id"], {}).get("pending", 0)) for p in projects)
+    body += "<table><thead><tr><th>Project</th><th>Name</th><th>Status</th><th>Sources</th><th>Docs</th><th>Candidates</th><th>Pending</th></tr></thead><tbody>%s</tbody></table>" % (
+        rows or "<tr><td colspan='7'>No projects.</td></tr>")
+    return page("Operations", body, active="/operations")
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "UNSHELTERED/1.0"
@@ -383,33 +594,61 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parts = self._parts()
         if not parts:
-            return self._send(home(proj.list_projects(PROJECTS_ROOT)))
+            conn = conn_ctx()
+            try:
+                return self._send(home(conn, proj.list_projects(PROJECTS_ROOT)))
+            finally:
+                conn.close()
         if parts == ["api", "health"]:
             return self._json({"status": "ok", "service": "unsheltered-web", "version": "1.0",
                                "projects_root": os.path.abspath(PROJECTS_ROOT)})
         if parts == ["api", "projects"]:
             return self._json({"projects": proj.list_projects(PROJECTS_ROOT)})
+        if parts == ["projects"]:
+            conn = conn_ctx()
+            try:
+                return self._send(home(conn, proj.list_projects(PROJECTS_ROOT)))
+            finally:
+                conn.close()
+        if parts == ["operations"]:
+            conn = conn_ctx()
+            try:
+                return self._send(global_operations(conn, proj.list_projects(PROJECTS_ROOT)))
+            finally:
+                conn.close()
+        if parts == ["design"]:
+            return self._send(design_page())
+        if parts == ["settings"]:
+            conn = conn_ctx()
+            try:
+                return self._send(settings_page(conn, proj.list_projects(PROJECTS_ROOT)))
+            finally:
+                conn.close()
         if len(parts) >= 2 and parts[0] == "p":
             pid = parts[1]
             try:
                 p = proj.get_project(pid, PROJECTS_ROOT)
+                q = parse_qs(urlparse(self.path).query)
                 conn = conn_ctx()
                 try:
                     if len(parts) == 2:
                         return self._send(dashboard(conn, p))
                     if parts[2] == "sources":
                         return self._send(sources_page(p))
+                    if parts[2] == "reader":
+                        return self._send(reader_index(conn, p))
                     if parts[2] == "review":
-                        return self._send(review_page(conn, p))
-                    if parts[2] == "conflicts":
-                        return self._send(conflicts_page(p))
+                        return self._send(review_page(conn, p, (q.get("evidence_id") or [None])[0]))
+                    if parts[2] in ("analysis", "conflicts"):
+                        return self._send(analysis_page(conn, p))
                     if parts[2] == "candidates":
                         return self._send(candidates_page(conn, p))
-                    if parts[2] == "report" and len(parts) == 3:
-                        return self._send(reports_page(p))
+                    if parts[2] == "operations":
+                        return self._send(operations_page(conn, p))
+                    if parts[2] in ("report", "reports") and len(parts) == 3:
+                        return self._send(reports_page(conn, p))
                     if parts[2] == "report" and len(parts) == 4:
                         if parts[3] == "compare":
-                            q = parse_qs(urlparse(self.path).query)
                             return self._send(report_compare(conn, p,
                                                             int(q.get("a", ["1"])[0]),
                                                             int(q.get("b", ["2"])[0])))
@@ -418,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
                         r = proj.get_report(p["project_id"], int(parts[3]), PROJECTS_ROOT)
                         return self._send(r.get("markdown", ""), 200, "text/markdown; charset=utf-8")
                     if parts[2] == "doc" and len(parts) == 4:
-                        return self._send(reader(conn, p, parts[3]))
+                        return self._send(reader(conn, p, parts[3], (q.get("chunk") or [None])[0]))
                 finally:
                     conn.close()
             except Exception as exc:  # noqa: BLE001
@@ -469,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
                                           conflict_type=fget(form, "type", "definition"),
                                           status=fget(form, "status", "unresolved"),
                                           note=fget(form, "note", ""), root=PROJECTS_ROOT)
-                        return self._redirect("/p/%s/conflicts" % pid)
+                        return self._redirect("/p/%s/analysis" % pid)
                     if parts[2] == "report":
                         md, structured = compose_report(conn, p)
                         proj.save_report(pid, markdown=md, structured=structured, root=PROJECTS_ROOT)

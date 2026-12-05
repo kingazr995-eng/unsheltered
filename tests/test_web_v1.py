@@ -22,6 +22,9 @@ def test_web_health_and_create_project(tmp_path):
         with urllib.request.urlopen(base + "/api/health") as r:
             assert r.status == 200
             assert json.load(r)["service"] == "unsheltered-web"
+        with urllib.request.urlopen(base + "/design") as r:
+            assert r.status == 200
+            assert "UNSHELTERED UI-1" in r.read().decode()
         data = urllib.parse.urlencode({"name": "Web项目", "research_question": "问题？"}).encode()
         req = urllib.request.Request(base + "/projects", data=data, method="POST")
         class NoRedirect(urllib.request.HTTPRedirectHandler):
