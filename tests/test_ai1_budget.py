@@ -48,3 +48,24 @@ def test_budget_settles_actual_cost_on_success(db):
     assert len(reservations) == 2
     assert all(r[0] == "consumed" for r in reservations)
     assert all(r[1] == result.cost.amount for r in reservations)
+
+
+def test_unknown_outcome_keeps_budget_held_and_manual_resolution(db):
+    from datetime import datetime, timedelta, timezone
+    from unsheltered.transport import FakeTransport
+    gateway, transport = build(db, [FakeTransport.raise_error("timeout", sent=True)])
+    scope = "test-unknown-" + uuid.uuid4().hex
+    guard = _guard(db, scope, 1.0, 1.0)
+    gateway._budget = guard
+    result = gateway.call([{"role": "user", "content": "timeout"}])
+    assert result.status == "outcome_unknown"
+    holds = guard.unknown_holds()
+    assert holds
+    # TTL cleanup must not silently treat unknown as zero
+    future = BudgetGuard(db, budget=guard.budget, model=guard.model, prices=guard.prices,
+                         now=lambda: datetime.now(timezone.utc) + timedelta(hours=2))
+    future.release_expired()
+    assert future.unknown_holds()
+    for hold in list(holds):
+        future.resolve_unknown(hold["reservation_id"], "consume_estimate")
+    assert not future.unknown_holds()

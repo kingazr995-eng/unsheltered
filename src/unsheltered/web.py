@@ -31,7 +31,8 @@ from .services.evidence_store import (
     promote_candidate, record_review, revise_evidence,
 )
 from .services.evidence_extract import (
-    ExtractOptions, build_gateway, extract_evidence,
+    BUILTIN_PROMPT, BUILTIN_PROMPT_VERSION, EXTRACT_CONFIG_VERSION,
+    ExtractOptions, build_gateway, extract_evidence, extraction_task_key,
 )
 from .services.ingest import ExternalId, SourceSpec, ingest
 from .services.knowledge_import import import_items
@@ -951,8 +952,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(page("AI extraction", "<h1>AI extraction unavailable</h1><div class='notice'>%s</div><p class='meta'>No API call was made. Configure DEEPSEEK_API_KEY to enable real extraction.</p><p><a href='/p/%s/candidates'>Back</a></p>" % (esc(exc), p["project_id"])), 503)
         doc = fget(form, "document_id", "")
         max_chunks = int(fget(form, "max_chunks") or 3)
-        task_key = "ai_extract:%s:%s:%s:%s" % (
-            p["project_id"], doc, gateway.model_name, max_chunks)
+        import hashlib as _hashlib
+        prompt_sha = _hashlib.sha256(BUILTIN_PROMPT.encode("utf-8")).hexdigest()
+        task_key = extraction_task_key(
+            conn, project_id=p["project_id"], document_id=doc,
+            model=gateway.model_name, prompt_version=BUILTIN_PROMPT_VERSION,
+            prompt_sha256=prompt_sha, max_chunks=max_chunks,
+            max_chunk_chars=16000, max_output_tokens=4096,
+            config_version=EXTRACT_CONFIG_VERSION)
         result = extract_evidence(
             conn, gateway, document_id=doc,
             options=ExtractOptions(actor="web", max_chunks=max_chunks,

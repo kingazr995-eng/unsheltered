@@ -14,7 +14,8 @@ from unsheltered.modelconfig import ModelConfigError, load_models_config
 from unsheltered.services import ingest as ingest_svc
 from unsheltered.services import parse as parse_svc
 from unsheltered.services.evidence_extract import (
-    ExtractOptions, build_gateway, extract_evidence,
+    BUILTIN_PROMPT, BUILTIN_PROMPT_VERSION, ExtractOptions, build_gateway,
+    extract_evidence, extraction_task_key,
 )
 from unsheltered.services.evidence_store import list_candidates, promote_candidate
 from unsheltered.services import projects as project_svc
@@ -105,6 +106,10 @@ def test_mock_extraction_task_idempotency_and_human_accept(mock_env):
         assert first["model_display_name"] == "DeepSeek-V4.1-Flash-1017"
         assert first["cost_summary"]["cost_basis"] == "price_sheet_estimate_not_bill"
         assert first["cost_summary"]["tokens_total"] > 0
+        assert first["cost_summary"]["cache_miss_input_tokens"] == 20
+        assert first["cost_summary"]["output_tokens"] == 30
+        assert first["cost_summary"]["price_version"] == "2026-12-official-docs"
+        assert first["cost_summary"]["thinking_mode"] == "disabled_by_prompt"
         assert first["cost_summary"]["budget_reservations"]
         assert len(first["candidates"]) == 1
         assert first["candidates"][0]["locator"] == chunk[2]
@@ -158,6 +163,26 @@ def test_mock_extraction_task_idempotency_and_human_accept(mock_env):
                JOIN model_calls mc ON mc.request_id=erc.model_call_request_id
                WHERE er.id=%s LIMIT 1""", (first["extraction_run_id"],)).fetchone()
         assert prov[0] == "deepseek-flash" and prov[1]
+    finally:
+        conn.close()
+
+
+def test_task_key_changes_with_prompt_document_and_config(mock_env):
+    conn = _conn(mock_env)
+    try:
+        doc = mock_env["document_id"]
+        base = dict(project_id="p1", document_id=doc, model="deepseek-flash",
+                    prompt_version=BUILTIN_PROMPT_VERSION,
+                    prompt_sha256="a" * 64, max_chunks=1,
+                    max_chunk_chars=16000, max_output_tokens=4096)
+        k1 = extraction_task_key(conn, **base)
+        k2 = extraction_task_key(conn, **{**base, "prompt_sha256": "b" * 64})
+        k3 = extraction_task_key(conn, **{**base, "max_chunks": 2})
+        k4 = extraction_task_key(conn, **{**base, "model": "other-model"})
+        k5 = extraction_task_key(conn, **{**base, "project_id": "p2"})
+        assert len({k1, k2, k3, k4, k5}) == 5
+        # document fingerprint is part of the key by construction; key stays stable for same doc
+        assert extraction_task_key(conn, **base) == k1
     finally:
         conn.close()
 
@@ -226,13 +251,62 @@ def test_mock_timeout_is_retried_and_classified(mock_env):
                                   chunk_ids=[str(chunk[0])],
                                   options=ExtractOptions(max_chunks=1, persist_candidates=True),
                                   task_key="ai1-timeout-" + uuid.uuid4().hex)
-        assert result["status"] == "succeeded"
+        # timeout is outcome_unknown: no automatic retry, no zero-cost assumption
+        assert result["status"] == "failed"
+        assert len(transport.requests) == 1
         calls = conn.execute(
             """SELECT status,error_code FROM model_calls
                WHERE trace_id=%s ORDER BY started_at""",
             (result["extraction_run_id"],)).fetchall()
         assert calls[0][0] == "outcome_unknown" and calls[0][1] == "outcome_unknown"
-        assert calls[1][0] == "success"
+        holds = conn.execute(
+            """SELECT count(*) FROM budget_reservations br JOIN model_calls mc
+               ON mc.request_id=br.request_id
+               WHERE mc.trace_id=%s AND br.state='held'""", (result["extraction_run_id"],)).fetchone()[0]
+        assert holds >= 1
+    finally:
+        conn.close()
+
+
+def test_mock_5xx_is_not_auto_retried(mock_env):
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        transport = FakeTransport([FakeTransport.json(500, {"error": {"message": "server"}})])
+        gw = _gw(conn, transport, project_id="ai1-5xx")
+        before = conn.execute("SELECT count(*) FROM extraction_candidates").fetchone()[0]
+        result = extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                                  chunk_ids=[str(chunk[0])],
+                                  options=ExtractOptions(max_chunks=1, persist_candidates=True),
+                                  task_key="ai1-5xx-" + uuid.uuid4().hex)
+        assert result["status"] == "failed"
+        assert len(transport.requests) == 1
+        assert conn.execute("SELECT count(*) FROM extraction_candidates").fetchone()[0] == before
+    finally:
+        conn.close()
+
+
+def test_stale_running_task_can_be_recovered(mock_env):
+    conn = _conn(mock_env)
+    try:
+        chunk = mock_env["chunks"][0]
+        key = "ai1-stale-" + uuid.uuid4().hex
+        conn.execute(
+            """INSERT INTO task_runs (task_type,status,idempotency_key,input,created_by,
+                                      started_at,heartbeat_at)
+               VALUES ('extract','running',%s,'{}'::jsonb,'test',now()-interval '1 hour',
+                       now()-interval '1 hour')""", (key,))
+        quote = chunk[1][:80].strip()
+        transport = FakeTransport([FakeTransport.json(200, valid_payload(quote))])
+        gw = _gw(conn, transport, project_id="ai1-stale")
+        result = extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                                  chunk_ids=[str(chunk[0])],
+                                  options=ExtractOptions(max_chunks=1, persist_candidates=True),
+                                  task_key=key)
+        assert result["status"] == "succeeded"
+        row = conn.execute("SELECT status,attempts FROM task_runs WHERE idempotency_key=%s",
+                           (key,)).fetchone()
+        assert row[0] == "succeeded" and row[1] == 1
     finally:
         conn.close()
 

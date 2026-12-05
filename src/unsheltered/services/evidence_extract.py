@@ -23,6 +23,8 @@ from ..transport import StdlibTransport
 from .evidence_validate import validate_output, validation_summary
 
 BUILTIN_PROMPT_VERSION = "evidence-extract-v2"
+EXTRACT_CONFIG_VERSION = "ai-extract-config-v1"
+AUTO_RETRY_ERROR_CODES = {"CONNECTION_ERROR", "RATE_LIMITED"}
 BUILTIN_PROMPT = """你是资料证据提取器。只根据用户给出的 chunk 原文提取候选 Evidence。
 不得编造、不得补全、不得返回 source/document/chunk/evidence/page/locator 等数据库字段。
 返回严格 JSON，不要 Markdown：
@@ -90,6 +92,35 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def extraction_task_key(conn, *, project_id: str, document_id: str, model: str,
+                        prompt_version: str, prompt_sha256: str,
+                        max_chunks: Optional[int] = None,
+                        max_chunk_chars: int = 16000,
+                        max_output_tokens: int = 4096,
+                        chunk_ids: Optional[Sequence[str]] = None,
+                        config_version: str = EXTRACT_CONFIG_VERSION) -> str:
+    """稳定任务键：项目/文档内容/模型/Prompt/配置/选择范围全部参与。"""
+    row = conn.execute("SELECT file_sha256 FROM documents WHERE id=%s", (document_id,)).fetchone()
+    if not row:
+        raise ValueError("document 不存在：%s" % document_id)
+    import json as _json
+    payload = {
+        "config_version": config_version,
+        "project_id": project_id,
+        "document_id": document_id,
+        "document_fingerprint": row[0],
+        "model": model,
+        "prompt_version": prompt_version,
+        "prompt_sha256": prompt_sha256,
+        "max_chunks": max_chunks,
+        "max_chunk_chars": max_chunk_chars,
+        "max_output_tokens": max_output_tokens,
+        "chunk_ids": sorted(str(x) for x in (chunk_ids or [])),
+    }
+    digest = _sha256(_json.dumps(payload, sort_keys=True, ensure_ascii=False))
+    return "ai_extract:%s" % digest[:48]
+
+
 def _load_chunks(conn, document_id: str,
                  chunk_ids: Optional[Sequence[str]]) -> List[Dict[str, Any]]:
     if chunk_ids:
@@ -124,7 +155,9 @@ def _load_chunks(conn, document_id: str,
 def _load_prompt(conn, prompt_version_id: Optional[str]) -> Dict[str, Any]:
     if not prompt_version_id:
         return {"prompt_version_id": None, "version": BUILTIN_PROMPT_VERSION,
-                "body": BUILTIN_PROMPT, "params": {}}
+                "body": BUILTIN_PROMPT,
+                # 提取任务不需要思维链；显式关闭，避免默认 thinking 带来未计量输出。
+                "params": {"thinking": {"type": "disabled"}}}
     row = conn.execute(
         """SELECT id, prompt_key, version, body, params, status
            FROM prompt_versions WHERE id=%s""", (prompt_version_id,)).fetchone()
@@ -146,8 +179,10 @@ def _messages(prompt: str, chunk: Dict[str, Any]) -> List[Dict[str, str]]:
 def _candidate(extraction_run_id: str, chunk: Dict[str, Any], item: Dict[str, Any],
                gateway=None, prompt=None) -> Dict[str, Any]:
     # 稳定键：同一来源/同一 chunk/同一 quote+statement 在不同任务重试时不重复写入。
-    cid = "CAND-%s" % _sha256("%s|%s|%s|%s" % (
-        chunk["source_id"], chunk["chunk_id"], item["quote"], item["statement"]))[:20]
+    cid = "CAND-%s" % _sha256("%s|%s|%s|%s|%s|%s|%s|%s" % (
+        chunk.get("file_sha256") or "", chunk["source_id"], chunk["chunk_id"],
+        item["quote"], item["statement"], getattr(gateway, "model_name", ""),
+        _sha256((prompt or {}).get("body", "")), EXTRACT_CONFIG_VERSION))[:20]
     return {
         "model": getattr(gateway, "model_name", None),
         "model_display_name": getattr(gateway, "model_display_name", None),
@@ -257,9 +292,11 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
             call_order += 1
             result = _call_once(gateway, chunk, prompt, run_id, 0, opts.max_output_tokens)
             # 局部重试只针对调用失败/未知，不重试已成功但校验失败的响应。
+            error_code = (getattr(getattr(result, "error", None), "code", None).value
+                          if getattr(getattr(result, "error", None), "code", None) is not None
+                          else "")
             if (not result.ok and opts.retry_failed
-                    and getattr(getattr(result, "error", None), "code", None) is not None
-                    and getattr(result.error.code, "value", "") != "BUDGET_EXCEEDED"):
+                    and error_code in AUTO_RETRY_ERROR_CODES):
                 call_order += 1
                 result = _call_once(gateway, chunk, prompt, run_id, 1, opts.max_output_tokens)
             if not result.ok:
@@ -332,7 +369,10 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
         """SELECT coalesce(sum(total_tokens),0), coalesce(sum(cost_estimated),0),
                   min(cost_currency), min(price_version),
                   count(*) FILTER (WHERE status IN ('failed','outcome_unknown')),
-                  count(*) FILTER (WHERE status='outcome_unknown')
+                  count(*) FILTER (WHERE status='outcome_unknown'),
+                  coalesce(sum(input_cache_hit_tokens),0),
+                  coalesce(sum(input_cache_miss_tokens),0),
+                  coalesce(sum(output_tokens),0)
            FROM model_calls WHERE trace_id=%s""", (run_id,)).fetchone()
     budget_rows = conn.execute(
         """SELECT br.scope, br.state, sum(br.amount_usd), sum(br.actual_usd)
@@ -341,12 +381,21 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
         (run_id,)).fetchall()
     cost_summary = {
         "tokens_total": int(usage_row[0] or 0),
+        "cache_hit_input_tokens": int(usage_row[6] or 0),
+        "cache_miss_input_tokens": int(usage_row[7] or 0),
+        "output_tokens": int(usage_row[8] or 0),
         "cost_estimated": str(usage_row[1] or 0),
         "currency": usage_row[2] or "USD",
         "price_version": usage_row[3] or "unknown",
         "cost_basis": "price_sheet_estimate_not_bill",
         "failed_calls": int(usage_row[4] or 0),
         "unconfirmed_calls": int(usage_row[5] or 0),
+        "thinking_mode": ("disabled_by_prompt"
+                          if ((prompt.get("params") or {}).get("thinking") or {}).get("type") == "disabled"
+                          else "configured_or_default_by_prompt"),
+        "thinking_tokens_status": ("not_applicable_when_disabled"
+                                   if ((prompt.get("params") or {}).get("thinking") or {}).get("type") == "disabled"
+                                   else "unverified_by_provider_usage"),
         "budget_reservations": [
             {"scope": r[0], "state": r[1], "reserved_usd": str(r[2] or 0),
              "actual_usd": str(r[3]) if r[3] is not None else None} for r in budget_rows],
@@ -425,11 +474,17 @@ def _task_start(conn, key, input_data, actor):
                    error_message_redacted=NULL, heartbeat_at=now() WHERE id=%s""",
             (task_id,))
         return str(task_id), None
-    task_id = str(conn.execute(
-        """INSERT INTO task_runs (task_type,status,idempotency_key,input,created_by,
-                                  started_at,heartbeat_at)
-           VALUES ('extract','running',%s,%s::jsonb,%s,now(),now()) RETURNING id""",
-        (key, json.dumps(input_data, ensure_ascii=False), actor)).fetchone()[0])
+    try:
+        task_id = str(conn.execute(
+            """INSERT INTO task_runs (task_type,status,idempotency_key,input,created_by,
+                                      started_at,heartbeat_at)
+               VALUES ('extract','running',%s,%s::jsonb,%s,now(),now()) RETURNING id""",
+            (key, json.dumps(input_data, ensure_ascii=False), actor)).fetchone()[0])
+    except Exception:
+        # 并发同 key：唯一约束竞态。重新读取已有任务，按幂等语义处理。
+        if _task_get(conn, key):
+            return _task_start(conn, key, input_data, actor)
+        raise
     return task_id, None
 
 
