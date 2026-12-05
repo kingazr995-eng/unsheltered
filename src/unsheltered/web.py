@@ -653,6 +653,49 @@ def report_edit_page(conn, p, version):
     return page("Edit report", body, project=p, project_active="reports")
 
 
+
+FEEDS_ROOT = os.environ.get("UNSHELTERED_FEEDS_DIR", "data/feeds")
+INBOX_DIR = os.environ.get("UNSHELTERED_INBOX_DIR", "inbox")
+
+
+def feeds_page(conn, p):
+    from .services.feeds import list_feeds
+    rows = list_feeds(FEEDS_ROOT)
+    rows = [f for f in rows if f.get("project_id") == p["project_id"]]
+    body = ui.page_head("Feeds", "RSS / Atom collection", "手动抓取到 INBOX；不执行网页脚本，不绕过访问控制。")
+    body += "<div class='grid'><section class='panel col-7'><h2>Subscriptions</h2><table><thead><tr><th>Title</th><th>URL</th><th>Added</th></tr></thead><tbody>%s</tbody></table><p class='meta'>Files land in the INBOX; register them through Sources to create Document/Chunk.</p></section>" % (
+        "".join("<tr><td>%s</td><td class='mono'>%s</td><td class='meta'>%s</td></tr>" % (
+            ui.esc(f.get("title") or "—"), ui.esc(f["url"]), ui.esc(f.get("added_at"))) for f in rows)
+        or "<tr><td colspan='3'>No feeds.</td></tr>")
+    body += "<aside class='panel col-5'><h2>Add feed</h2><form method='post' action='/p/%s/feeds'><label>Feed URL<input name='url' required placeholder='https://example.org/feed.xml'></label><label>Title<input name='title'></label><button>Add subscription</button></form><form method='post' action='/p/%s/feeds/poll'><button class='ghost'>Poll all project feeds</button></form><p class='meta'>Only public http(s); loopback allowed only in test mode. Feed content is untrusted.</p></aside></div>" % (p["project_id"], p["project_id"])
+    return page("Feeds", body, project=p, project_active="overview")
+
+
+def embeddings_page(conn, p, q=""):
+    from .services.embeddings import MODEL_NAME, vector_search
+    count = conn.execute("""SELECT count(*) FROM chunk_embeddings ce
+                            JOIN chunks c ON c.id=ce.chunk_id JOIN documents d ON d.id=c.document_id
+                            WHERE d.source_id=ANY(%s)""",
+                         ([x["source_id"] for x in p.get("sources", [])],)).fetchone()[0] if p.get("sources") else 0
+    hits = []
+    if q:
+        try:
+            from .services.embeddings import vector_search
+            hits = vector_search(conn, p["project_id"], q, top_k=10)
+        except Exception:
+            hits = []
+    body = ui.page_head("Embeddings", "Semantic index", "%s · vector(1024) · pgvector HNSW" % MODEL_NAME)
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>chunk vectors</div></div><div class='item'><div class='n'>1024</div><div class='l'>dimensions</div></div></div>" % count
+    body += "<div class='grid'><section class='panel col-6'><h2>Build index</h2><form method='post' action='/p/%s/embeddings/sync'><button>Embed current chunks</button></form><p class='meta'>Duplicate generation is skipped by chunk content SHA-256. Real fastembed ONNX model; no mock vectors.</p></section>" % p["project_id"]
+    body += "<aside class='panel col-6'><h2>Vector search</h2><form method='get' action='/p/%s/embeddings'><input name='q' value='%s' placeholder='语义检索'><button>Search</button></form>%s</aside></div>" % (
+        p["project_id"], ui.esc(q),
+        "".join("<p><a href='/p/%s/doc/%s?chunk=%s'>%s · %s</a><br><span class='meta'>score distance %.4f</span></p>" % (
+            p["project_id"], ui.esc(h["document_id"]), ui.esc(h["chunk_id"]),
+            ui.esc(h["source_title"]), ui.esc(h["locator"]), h["distance"]) for h in hits)
+        or ("<p class='meta'>No vector hit.</p>" if q else ""))
+    return page("Embeddings", body, project=p, project_active="overview")
+
+
 def report_models_page(conn, p):
     from .services.reports import list_reports
     rows = list_reports(conn, p["project_id"])
@@ -1564,6 +1607,11 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(project_findings(conn, p))
                     if parts[2] == "research":
                         return self._send(project_research(conn, p))
+                    if parts[2] == "feeds":
+                        return self._send(feeds_page(conn, p))
+                    if parts[2] == "embeddings":
+                        qv = (q.get("q") or [""])[0]
+                        return self._send(embeddings_page(conn, p, qv))
                     if parts[2] == "graph":
                         from .services.argument_graph import build_graph, to_dot, to_mermaid
                         g = build_graph(p)
@@ -1763,6 +1811,19 @@ class Handler(BaseHTTPRequestHandler):
                 p = proj.get_project(pid, PROJECTS_ROOT)
                 conn = conn_ctx()
                 try:
+                    if parts[2] == "feeds":
+                        from .services.feeds import add_feed
+                        add_feed(FEEDS_ROOT, fget(form, "url", ""), project_id=pid,
+                                 title=fget(form, "title", ""))
+                        return self._redirect("/p/%s/feeds" % pid)
+                    if len(parts) == 4 and parts[2] == "feeds" and parts[3] == "poll":
+                        from .services.feeds import poll_all
+                        poll_all(FEEDS_ROOT, INBOX_DIR, project_id=pid)
+                        return self._redirect("/p/%s/feeds" % pid)
+                    if len(parts) == 4 and parts[2] == "embeddings" and parts[3] == "sync":
+                        from .services.embeddings import sync_project_embeddings
+                        sync_project_embeddings(conn, pid)
+                        return self._redirect("/p/%s/embeddings" % pid)
                     if parts[2] == "ocr":
                         from .services.ocr import persist_ocr_document
                         sfid = fget(form, "source_file_id", "")

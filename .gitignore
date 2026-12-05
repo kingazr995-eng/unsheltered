@@ -35,3 +35,4 @@ artifacts/
 
 # UI-2 local runtime
 .runtime/
+.models/

@@ -1,0 +1,96 @@
+"""Fixed retrieval evaluation: lexical vs vector vs hybrid, actual model."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import time
+from pathlib import Path
+
+from unsheltered.services import projects as proj
+from unsheltered.services.embeddings import hybrid_search, sync_project_embeddings, vector_search
+from unsheltered.services.project_sources import bind_source
+from unsheltered.services.search import search_chunks
+
+DATA = json.loads((Path(__file__).resolve().parents[1] / "benchmarks" / "retrieval_eval.json").read_text(encoding="utf-8"))
+
+
+def _dcg(rels):
+    return sum((2 ** r - 1) / math.log2(i + 2) for i, r in enumerate(rels))
+
+
+def _ndcg(rels):
+    ideal = _dcg(sorted(rels, reverse=True))
+    return _dcg(rels) / ideal if ideal else 0.0
+
+
+def _metrics(ranked_texts, relevant, k=3):
+    top = ranked_texts[:k]
+    rels = [1 if t == relevant else 0 for t in top]
+    recall = 1.0 if relevant in top else 0.0
+    precision = sum(rels) / k
+    rr = 0.0
+    for i, t in enumerate(top, 1):
+        if t == relevant:
+            rr = 1.0 / i; break
+    return {"recall@k": recall, "precision@k": precision, "mrr": rr,
+            "ndcg@k": _ndcg(rels), "top": top}
+
+
+def _seed(conn, tmp_path):
+    p = proj.create_project(name="retrieval", research_question="retrieval", root=str(tmp_path))
+    texts = []
+    for doc in DATA["documents"]:
+        digest = hashlib.sha256(doc["id"].encode()).hexdigest()
+        sid = conn.execute("""INSERT INTO sources (kind,title,year,language,access)
+                              VALUES ('report',%s,2024,'zh','public') RETURNING id""", (doc["id"],)).fetchone()[0]
+        sf = conn.execute("""INSERT INTO source_files (source_id,sha256,size_bytes,mime,storage_path)
+                             VALUES (%s,%s,10,'text/plain','/tmp/r.txt') RETURNING id""", (sid, digest)).fetchone()[0]
+        did = conn.execute("""INSERT INTO documents (source_id,source_file_id,file_sha256,version,is_current,
+                              kind,parser,page_count,status,language)
+                              VALUES (%s,%s,%s,1,true,'manual','manual',1,'parsed','zh') RETURNING id""",
+                           (sid, sf, digest)).fetchone()[0]
+        bind_source(conn, p["project_id"], str(sid), actor="test")
+        for i, text in enumerate(doc["texts"]):
+            conn.execute("""INSERT INTO chunks (document_id,ordinal,kind,body,char_start,char_end,
+                            page_start,page_end,locator,ranges,structure_status)
+                            VALUES (%s,%s,'paragraph',%s,0,%s,1,1,%s,%s::jsonb,'confirmed')""",
+                         (did, i, text, len(text), "p.%d" % (i + 1), json.dumps([[0, len(text)]])))
+            texts.append(text)
+    return p, texts
+
+
+def test_fixed_retrieval_comparison(conn, tmp_path):
+    p, texts = _seed(conn, tmp_path)
+    sync = sync_project_embeddings(conn, p["project_id"], limit=20, batch_size=8)
+    assert sync["created"] >= 8
+    out = {"marker": "SYNTHETIC", "cases": [], "methods": {}}
+    timings = {"lexical": [], "vector": [], "hybrid": []}
+    for q in DATA["queries"]:
+        relevant = q["relevant_text"]
+        t = time.perf_counter()
+        lex = [x["quote"] for x in search_chunks(conn, q["query"], limit=10)]
+        timings["lexical"].append((time.perf_counter() - t) * 1000)
+        t = time.perf_counter()
+        vec = [x["text"] for x in vector_search(conn, p["project_id"], q["query"], top_k=10)]
+        timings["vector"].append((time.perf_counter() - t) * 1000)
+        t = time.perf_counter()
+        hy = [x.get("text") or "" for x in hybrid_search(conn, p["project_id"], q["query"], top_k=10)]
+        timings["hybrid"].append((time.perf_counter() - t) * 1000)
+        out["cases"].append({"id": q["id"], "query": q["query"],
+                             "lexical": _metrics(lex, relevant),
+                             "vector": _metrics(vec, relevant),
+                             "hybrid": _metrics(hy, relevant)})
+    for method in ("lexical", "vector", "hybrid"):
+        vals = [c[method] for c in out["cases"]]
+        out["methods"][method] = {
+            "recall@3": sum(v["recall@k"] for v in vals) / len(vals),
+            "precision@3": sum(v["precision@k"] for v in vals) / len(vals),
+            "mrr": sum(v["mrr"] for v in vals) / len(vals),
+            "ndcg@3": sum(v["ndcg@k"] for v in vals) / len(vals),
+            "latency_ms_mean": sum(timings[method]) / len(timings[method]),
+        }
+    print("RETRIEVAL_RESULTS " + json.dumps(out, ensure_ascii=False))
+    # Assert execution, not that every language reaches a quality threshold.
+    assert out["methods"]["vector"]["latency_ms_mean"] > 0
+    assert len(out["cases"]) == 4

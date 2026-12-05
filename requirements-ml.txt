@@ -1,0 +1,7 @@
+# Optional RSS + embedding stack. Install only on a machine that needs it.
+# Model files are NOT committed; see .models/fastembed (gitignored).
+feedparser==6.0.12
+trafilatura==1.12.2
+lxml>=6.1,<7
+fastembed==0.6.1
+onnxruntime==1.19.2

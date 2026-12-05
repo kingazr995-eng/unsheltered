@@ -1,0 +1,45 @@
+"""Real 1024-dim embedding + pgvector + project-filtered retrieval."""
+from __future__ import annotations
+
+import pytest
+
+from unsheltered.services import projects as proj
+from unsheltered.services.embeddings import (
+    DIM, MODEL_NAME, MODEL_REVISION, hybrid_search, sync_project_embeddings, vector_search,
+)
+from unsheltered.services.project_sources import bind_source
+from test_b2_knowledge_brief import _seed
+
+
+def _project(tmp_path):
+    return proj.create_project(name="embed", research_question="embedding", root=str(tmp_path))
+
+
+def test_real_embedding_sync_and_vector_search(conn, tmp_path):
+    seed = _seed(conn)
+    p = _project(tmp_path)
+    bind_source(conn, p["project_id"], str(seed["sid"]), actor="test")
+    out = sync_project_embeddings(conn, p["project_id"], limit=5, batch_size=2)
+    assert out["model"] == MODEL_NAME and out["dim"] == DIM
+    assert out["created"] >= 1 and not out["failures"]
+    row = conn.execute("SELECT dim,vector_dims(embedding),model_revision FROM chunk_embeddings LIMIT 1").fetchone()
+    assert row[0] == 1024 and row[1] == 1024 and row[2] == MODEL_REVISION
+    hits = vector_search(conn, p["project_id"], "研究报告中的事实和证据", top_k=5)
+    assert hits and hits[0]["chunk_id"] and hits[0]["source_title"]
+    assert len(hits[0]["text"]) > 0
+    # repeat generation is controlled by content hash
+    again = sync_project_embeddings(conn, p["project_id"], limit=5)
+    assert again["created"] == 0
+    # hybrid retrieval uses lexical + vector
+    hy = hybrid_search(conn, p["project_id"], "研究", top_k=5)
+    assert hy and "rrf" in hy[0]
+
+
+def test_cross_project_vector_access_is_empty(conn, tmp_path):
+    seed = _seed(conn)
+    p1 = _project(tmp_path / "one")
+    p2 = _project(tmp_path / "two")
+    bind_source(conn, p1["project_id"], str(seed["sid"]), actor="test")
+    sync_project_embeddings(conn, p1["project_id"], limit=3)
+    assert vector_search(conn, p2["project_id"], "研究", top_k=3) == []
+    assert hybrid_search(conn, p2["project_id"], "研究", top_k=3) == []

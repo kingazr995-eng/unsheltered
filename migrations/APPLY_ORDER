@@ -32,3 +32,4 @@
 033_conflicts.sql
 034_unified_reports.sql
 035_fix_finding_uuid_guard.sql
+036_chunk_embeddings.sql

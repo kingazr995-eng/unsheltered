@@ -1,0 +1,149 @@
+"""Real 1024-dim multilingual embeddings via fastembed ONNX + pgvector."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from typing import Any, Dict, List, Optional
+
+MODEL_NAME = "intfloat/multilingual-e5-large"
+MODEL_REVISION = "ac6781cd1cf88b8306a536d7c9d18a5bd57cc14b"
+MODEL_ONNX_SHA256 = "0cf1883fee81c63819a44e2ba0efa51d4043d9759685a4ebebbde97e0623d15c"
+CACHE_DIR = os.environ.get("UNSHELTERED_EMBEDDING_CACHE", ".models/fastembed")
+DIM = 1024
+# The model is pre-downloaded; do not contact HuggingFace on every load.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+_MODEL = None
+
+
+class EmbeddingError(RuntimeError):
+    pass
+
+
+def get_model():
+    global _MODEL
+    if _MODEL is None:
+        try:
+            from fastembed import TextEmbedding
+            import glob
+            snapshots = glob.glob(os.path.join(
+                CACHE_DIR, "models--qdrant--multilingual-e5-large-onnx", "snapshots", "*"))
+            if not snapshots:
+                raise EmbeddingError("模型快照不存在：%s" % CACHE_DIR)
+            _MODEL = TextEmbedding(model_name=MODEL_NAME, cache_dir=CACHE_DIR,
+                                   providers=["CPUExecutionProvider"],
+                                   specific_model_path=snapshots[0])
+        except Exception as exc:  # noqa: BLE001
+            raise EmbeddingError("Embedding 模型不可用：%s" % exc) from exc
+    return _MODEL
+
+
+def embed_query(text: str) -> List[float]:
+    if not (text or "").strip():
+        raise EmbeddingError("query 不能为空")
+    vec = list(get_model().embed(["query: " + text]))[0]
+    if len(vec) != DIM:
+        raise EmbeddingError("Embedding 维度错误：%s" % len(vec))
+    return [float(x) for x in vec]
+
+
+def embed_passages(texts: List[str]) -> List[List[float]]:
+    prefixed = ["passage: " + (t or "") for t in texts]
+    out = [list(v) for v in get_model().embed(prefixed)]
+    if any(len(v) != DIM for v in out):
+        raise EmbeddingError("Embedding 维度错误")
+    return [list(map(float, v)) for v in out]
+
+
+def _chunks(conn, project_id: str, limit: int = 100):
+    sids = [str(r[0]) for r in conn.execute(
+        "SELECT source_id FROM project_sources WHERE project_id=%s", (project_id,)).fetchall()]
+    if not sids:
+        return []
+    return conn.execute("""SELECT c.id,c.body,d.id,d.source_id,c.locator
+                           FROM chunks c JOIN documents d ON d.id=c.document_id
+                           WHERE d.is_current AND d.source_id=ANY(%s)
+                           ORDER BY c.document_id,c.ordinal LIMIT %s""",
+                        (sids, limit)).fetchall()
+
+
+def sync_project_embeddings(conn, project_id: str, *, limit: int = 100,
+                            batch_size: int = 16) -> Dict[str, Any]:
+    rows = _chunks(conn, project_id, limit=limit)
+    created, skipped, failures = 0, 0, []
+    for start in range(0, len(rows), batch_size):
+        batch = rows[start:start + batch_size]
+        pending = []
+        for r in batch:
+            sha = hashlib.sha256((r[1] or "").encode("utf-8")).hexdigest()
+            exists = conn.execute("""SELECT 1 FROM chunk_embeddings
+                WHERE chunk_id=%s AND model=%s AND content_sha256=%s""",
+                (r[0], MODEL_NAME, sha)).fetchone()
+            if exists:
+                skipped += 1
+            else:
+                pending.append((r, sha))
+        if not pending:
+            continue
+        try:
+            vecs = embed_passages([p[0][1] or "" for p in pending])
+            with conn.transaction():
+                for (r, sha), vec in zip(pending, vecs):
+                    conn.execute("""INSERT INTO chunk_embeddings
+                        (chunk_id,model,model_revision,dim,content_sha256,embedding,status)
+                        VALUES (%s,%s,%s,%s,%s,%s::vector,'current')
+                        ON CONFLICT DO NOTHING""",
+                        (r[0], MODEL_NAME, MODEL_REVISION, DIM, sha,
+                         json.dumps(vec)))
+                    created += 1
+        except Exception as exc:  # noqa: BLE001
+            failures.append({"batch_start": start, "error": "%s: %s" % (type(exc).__name__, exc)})
+    return {"project_id": project_id, "chunks_seen": len(rows), "created": created,
+            "skipped": skipped, "failures": failures,
+            "model": MODEL_NAME, "revision": MODEL_REVISION, "dim": DIM,
+            "model_sha256": MODEL_ONNX_SHA256}
+
+
+def vector_search(conn, project_id: str, query: str, *, top_k: int = 10) -> List[Dict[str, Any]]:
+    if top_k < 1 or top_k > 100:
+        raise EmbeddingError("top_k 必须在 1..100")
+    vec = embed_query(query)
+    sids = [str(r[0]) for r in conn.execute(
+        "SELECT source_id FROM project_sources WHERE project_id=%s", (project_id,)).fetchall()]
+    if not sids:
+        return []
+    rows = conn.execute("""SELECT c.id,c.body,c.locator,d.id,d.source_id,s.title,
+                                  ce.embedding <=> %s::vector AS distance,
+                                  ce.model,ce.model_revision
+                           FROM chunk_embeddings ce
+                           JOIN chunks c ON c.id=ce.chunk_id
+                           JOIN documents d ON d.id=c.document_id
+                           JOIN sources s ON s.id=d.source_id
+                           WHERE d.is_current AND d.source_id=ANY(%s)
+                           ORDER BY distance ASC LIMIT %s""",
+                        (json.dumps(vec), sids, top_k)).fetchall()
+    return [{"chunk_id": str(r[0]), "text": r[1], "locator": r[2],
+             "document_id": str(r[3]), "source_id": str(r[4]), "source_title": r[5],
+             "distance": float(r[6]), "model": r[7], "model_revision": r[8]} for r in rows]
+
+
+def hybrid_search(conn, project_id: str, query: str, *, top_k: int = 10) -> List[Dict[str, Any]]:
+    from .search import search_chunks
+    sids = [str(r[0]) for r in conn.execute(
+        "SELECT source_id FROM project_sources WHERE project_id=%s", (project_id,)).fetchall()]
+    lexical = [x for x in search_chunks(conn, query, limit=top_k * 3)
+               if str(x.get("source_id")) in sids]
+    vect = vector_search(conn, project_id, query, top_k=top_k * 3)
+    rank = {}
+    for i, x in enumerate(lexical):
+        rank[x["chunk_id"]] = rank.get(x["chunk_id"], 0.0) + 1.0 / (60 + i + 1)
+    for i, x in enumerate(vect):
+        rank[x["chunk_id"]] = rank.get(x["chunk_id"], 0.0) + 1.0 / (60 + i + 1)
+    by_id = {x["chunk_id"]: x for x in vect}
+    for x in lexical:
+        by_id.setdefault(x["chunk_id"], {"chunk_id": x["chunk_id"], "text": x["quote"],
+                                        "document_id": x["document_id"],
+                                        "source_id": x["source_id"], "locator": x["locator"]})
+    out = [dict(by_id[k], rrf=rank[k]) for k in sorted(rank, key=rank.get, reverse=True)[:top_k]]
+    return out

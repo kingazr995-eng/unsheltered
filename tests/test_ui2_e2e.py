@@ -326,7 +326,8 @@ def test_full_product_global_navigation(e2e, tmp_path):
     p = c.post_form("/projects", {"name": "Full product nav",
                                   "research_question": "导航是否完整？"})
     pid = p["location"].split("/p/")[1]
-    for suffix in ("knowledge", "tasks", "ai", "findings", "research", "documents", "conflicts"):
+    for suffix in ("knowledge", "tasks", "ai", "findings", "research", "documents",
+                    "conflicts", "feeds", "embeddings"):
         r = c.get("/p/%s/%s" % (pid, suffix))
         assert r["status"] == 200, (suffix, r["status"], r["body"][:200])
     assert c.get("/search?q=UNSHELTERED")["status"] == 200

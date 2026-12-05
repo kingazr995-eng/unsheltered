@@ -1,0 +1,14 @@
+{
+  "schema": "unsheltered-retrieval-eval-v1",
+  "marker": "SYNTHETIC",
+  "documents": [
+    {"id":"D1","source":"S1","texts":["2024年甲县苹果产量为1200吨。","苹果价格受到运输成本影响。","该县苹果种植面积为一万亩。","苹果富含维生素和膳食纤维。"]},
+    {"id":"D2","source":"S2","texts":["2024年甲县小麦产量为800吨。","小麦价格与降雨量相关。","wheat production increased in 2024.","བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག"]}
+  ],
+  "queries": [
+    {"id":"CN","query":"苹果产量","relevant_text":"2024年甲县苹果产量为1200吨。"},
+    {"id":"BO","query":"བོད་ཡིག","relevant_text":"བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག"},
+    {"id":"EN","query":"wheat production","relevant_text":"wheat production increased in 2024."},
+    {"id":"MIX","query":"Tibetan 研究","relevant_text":"བོད་ཡིག་གི་ཚིག་གྲུབ་དང་ཞིབ་འཇུག"}
+  ]
+}

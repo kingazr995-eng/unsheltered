@@ -29,6 +29,7 @@ def test_fresh_and_upgrade_paths(pg_env, tmp_path):
     assert "033_conflicts.sql" in names
     assert "034_unified_reports.sql" in names
     assert "035_fix_finding_uuid_guard.sql" in names
+    assert "036_chunk_embeddings.sql" in names
     old_names = [n for n in names if n not in ("027_evidence_integrity.sql",
                                                "028_findings_retrieval.sql",
                                                "029_r4_audit_hardening.sql",
@@ -37,7 +38,8 @@ def test_fresh_and_upgrade_paths(pg_env, tmp_path):
                                                "032_project_boundary_guards.sql",
                                                "033_conflicts.sql",
                                                "034_unified_reports.sql",
-                                               "035_fix_finding_uuid_guard.sql")]
+                                               "035_fix_finding_uuid_guard.sql",
+                                               "036_chunk_embeddings.sql")]
     old_dir = tmp_path / "migrations_old"
     old_dir.mkdir()
     for n in old_names:
@@ -59,10 +61,10 @@ def test_fresh_and_upgrade_paths(pg_env, tmp_path):
         finally:
             conn.close()
         upgraded = migrations.apply_all(settings, verbose=False)
-        assert upgraded == ["027_evidence_integrity.sql", "028_findings_retrieval.sql", "029_r4_audit_hardening.sql", "030_vision_ocr_parser.sql", "031_project_sources.sql", "032_project_boundary_guards.sql", "033_conflicts.sql", "034_unified_reports.sql", "035_fix_finding_uuid_guard.sql"]
+        assert upgraded == ["027_evidence_integrity.sql", "028_findings_retrieval.sql", "029_r4_audit_hardening.sql", "030_vision_ocr_parser.sql", "031_project_sources.sql", "032_project_boundary_guards.sql", "033_conflicts.sql", "034_unified_reports.sql", "035_fix_finding_uuid_guard.sql", "036_chunk_embeddings.sql"]
         conn = open_guarded(settings, pg_env["pgdata"], autocommit=True)
         try:
-            assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 31
+            assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 32
             assert conn.execute("SELECT to_regclass('public.research_findings')").fetchone()[0] is not None
             assert conn.execute("SELECT to_regclass('public.chunks_body_fts_idx')").fetchone()[0] is not None
             assert conn.execute("SELECT to_regclass('public.v_evidence_current')").fetchone()[0] is not None

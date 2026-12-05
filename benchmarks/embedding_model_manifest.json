@@ -1,0 +1,14 @@
+{
+  "schema": "unsheltered-embedding-model-v1",
+  "model": "intfloat/multilingual-e5-large",
+  "onnx_repo": "qdrant/multilingual-e5-large-onnx",
+  "revision": "ac6781cd1cf88b8306a536d7c9d18a5bd57cc14b",
+  "onnx_sha256": "0cf1883fee81c63819a44e2ba0efa51d4043d9759685a4ebebbde97e0623d15c",
+  "dimensions": 1024,
+  "license": "MIT",
+  "model_size_bytes": 2235363328,
+  "model_cache": ".models/fastembed",
+  "runtime": "fastembed 0.6.1 + onnxruntime 1.19.2, CPUExecutionProvider",
+  "source_endpoint": "https://hf-mirror.com",
+  "git_policy": "model files are ignored and must never be committed"
+}
