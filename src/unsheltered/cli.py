@@ -584,6 +584,12 @@ def cmd_g2a_brief(args) -> int:
     return 0
 
 
+def cmd_web(args) -> int:
+    from .web import serve
+    serve(host=args.host, port=args.port)
+    return 0
+
+
 def cmd_migrate(_args) -> int:
     from .migrations import MigrationError, apply_all
 
@@ -641,6 +647,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="unsheltered", description="UNSHELTERED 后端命令行")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    web = sub.add_parser("web", help="UNSHELTERED v1 Web 工作台")
+    web.add_argument("--host", default="127.0.0.1")
+    web.add_argument("--port", type=int, default=8765)
+    web.set_defaults(func=cmd_web)
     sub.add_parser("migrate", help="执行迁移").set_defaults(func=cmd_migrate)
     sub.add_parser("status", help="查看迁移状态").set_defaults(func=cmd_status)
     sub.add_parser("config", help="打印配置摘要（不含密钥）").set_defaults(func=cmd_config)

@@ -1,0 +1,224 @@
+"""UNSHELTERED v1：文件化 Research Project 生命周期。
+
+边界：
+- 研究项目元数据、来源关联、冲突、报告版本保存在项目目录（JSON）；
+- 资料/解析/证据仍在现有 PostgreSQL 业务表；
+- 不新增 Migration，不把项目元数据塞进数据库；
+- 项目目录可备份；不覆盖已有研究材料。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+STATUSES = ("created", "collecting", "parsing", "extracting", "reviewing",
+            "cross_checking", "reporting", "completed", "blocked")
+
+
+class ProjectError(RuntimeError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _slug(text: str) -> str:
+    value = re.sub(r"[^0-9A-Za-z_-]+", "-", text.strip())[:40].strip("-")
+    return value or "project"
+
+
+def _root(root: Optional[str] = None) -> str:
+    return os.path.abspath(root or os.environ.get("UNSHELTERED_PROJECTS_DIR", "data/projects"))
+
+
+def _path(root: str, project_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", project_id or ""):
+        raise ProjectError("非法 project_id")
+    return os.path.join(_root(root), project_id)
+
+
+def _write_json(path: str, value: Any) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(value, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _read_json(path: str) -> Optional[Dict[str, Any]]:
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def create_project(*, name: str, research_question: str, goals: str = "",
+                   scope: str = "", method: str = "", root: Optional[str] = None,
+                   actor: str = "web") -> Dict[str, Any]:
+    if not name.strip() or not research_question.strip():
+        raise ProjectError("项目名称和研究问题不能为空")
+    project_id = "%s-%s" % (_slug(name), uuid.uuid4().hex[:8])
+    base = _path(root, project_id)
+    os.makedirs(base, exist_ok=True)
+    now = _now()
+    project = {
+        "project_id": project_id, "name": name.strip(),
+        "research_question": research_question.strip(),
+        "goals": goals.strip(), "scope": scope.strip(), "method": method.strip(),
+        "status": "created", "sources": [], "documents": [],
+        "evidence_meta": {}, "conflicts": [], "unresolved": [],
+        "report_versions": [], "created_at": now, "updated_at": now,
+        "created_by": actor, "events": [],
+    }
+    _append_event(project, "project.created", actor, {"name": name})
+    _write_json(os.path.join(base, "project.json"), project)
+    return project
+
+
+def _append_event(project: Dict[str, Any], action: str, actor: str,
+                  detail: Optional[Dict[str, Any]] = None) -> None:
+    project.setdefault("events", []).append(
+        {"at": _now(), "action": action, "actor": actor, "detail": detail or {}})
+    project["updated_at"] = _now()
+
+
+def list_projects(root: Optional[str] = None) -> List[Dict[str, Any]]:
+    base = _root(root)
+    if not os.path.isdir(base):
+        return []
+    projects = []
+    for name in sorted(os.listdir(base)):
+        p = _read_json(os.path.join(base, name, "project.json"))
+        if p:
+            projects.append(p)
+    return projects
+
+
+def get_project(project_id: str, root: Optional[str] = None) -> Dict[str, Any]:
+    p = _read_json(os.path.join(_path(root, project_id), "project.json"))
+    if not p:
+        raise ProjectError("研究项目不存在：%s" % project_id)
+    return p
+
+
+def save_project(project: Dict[str, Any], root: Optional[str] = None) -> Dict[str, Any]:
+    project["updated_at"] = _now()
+    _write_json(os.path.join(_path(root, project["project_id"]), "project.json"), project)
+    return project
+
+
+def update_status(project_id: str, status: str, *, actor: str = "web",
+                 root: Optional[str] = None) -> Dict[str, Any]:
+    if status not in STATUSES:
+        raise ProjectError("非法项目状态：%s" % status)
+    p = get_project(project_id, root)
+    p["status"] = status
+    _append_event(p, "project.status", actor, {"status": status})
+    return save_project(p, root)
+
+
+def add_source(project_id: str, *, source_id: str, source_file_id: str,
+               document_id: Optional[str] = None, title: str = "",
+               kind: str = "", actor: str = "web",
+               root: Optional[str] = None) -> Dict[str, Any]:
+    p = get_project(project_id, root)
+    item = {"source_id": source_id, "source_file_id": source_file_id,
+            "document_id": document_id, "title": title, "kind": kind,
+            "added_at": _now(), "parse_status": "parsed" if document_id else "pending",
+            "added_by": actor}
+    p.setdefault("sources", [])
+    p["sources"] = [x for x in p["sources"] if x.get("source_id") != source_id] + [item]
+    if document_id:
+        p.setdefault("documents", [])
+        if document_id not in p["documents"]:
+            p["documents"].append(document_id)
+    p["status"] = "collecting"
+    _append_event(p, "project.source.added", actor,
+                  {"source_id": source_id, "document_id": document_id})
+    return save_project(p, root)
+
+
+def set_document(project_id: str, source_id: str, document_id: str,
+                 *, parse_status: str = "parsed", actor: str = "web",
+                 root: Optional[str] = None) -> Dict[str, Any]:
+    p = get_project(project_id, root)
+    for item in p.get("sources", []):
+        if item.get("source_id") == source_id:
+            item["document_id"] = document_id
+            item["parse_status"] = parse_status
+    if document_id not in p.setdefault("documents", []):
+        p["documents"].append(document_id)
+    p["status"] = "parsing" if parse_status == "pending" else "collecting"
+    _append_event(p, "project.document.set", actor,
+                  {"source_id": source_id, "document_id": document_id,
+                   "parse_status": parse_status})
+    return save_project(p, root)
+
+
+def add_evidence_meta(project_id: str, evidence_id: str, **meta) -> Dict[str, Any]:
+    p = get_project(project_id)
+    current = dict(p.setdefault("evidence_meta", {}).get(evidence_id) or {})
+    current.update(meta)
+    p["evidence_meta"][evidence_id] = current
+    _append_event(p, "project.evidence.meta", "web", {"evidence_id": evidence_id})
+    return save_project(p)
+
+
+def add_conflict(project_id: str, *, issue: str, claim_a: str, claim_b: str,
+                 source_a: str = "", source_b: str = "", conflict_type: str = "definition",
+                 status: str = "unresolved", note: str = "",
+                 actor: str = "web", root: Optional[str] = None) -> Dict[str, Any]:
+    p = get_project(project_id, root)
+    cid = "C-" + uuid.uuid4().hex[:8]
+    p.setdefault("conflicts", []).append({
+        "id": cid, "issue": issue, "claim_a": claim_a, "claim_b": claim_b,
+        "source_a": source_a, "source_b": source_b, "type": conflict_type,
+        "status": status, "note": note, "created_at": _now(), "actor": actor,
+    })
+    p["status"] = "cross_checking"
+    _append_event(p, "project.conflict.added", actor, {"conflict_id": cid})
+    return save_project(p, root)
+
+
+def add_unresolved(project_id: str, text: str, actor: str = "web") -> Dict[str, Any]:
+    p = get_project(project_id)
+    text = text.strip()
+    if text:
+        p.setdefault("unresolved", []).append({"text": text, "at": _now(), "actor": actor})
+        _append_event(p, "project.unresolved.added", actor, {"text": text})
+    return save_project(p)
+
+
+def save_report(project_id: str, *, markdown: str, structured: Dict[str, Any],
+                actor: str = "web", root: Optional[str] = None) -> Dict[str, Any]:
+    p = get_project(project_id, root)
+    base = _path(root, project_id)
+    version = len(p.get("report_versions", [])) + 1
+    report_dir = os.path.join(base, "reports")
+    os.makedirs(report_dir, exist_ok=True)
+    md_path = os.path.join(report_dir, "v%d.md" % version)
+    json_path = os.path.join(report_dir, "v%d.json" % version)
+    with open(md_path, "w", encoding="utf-8") as fh:
+        fh.write(markdown)
+    _write_json(json_path, {"version": version, "markdown": markdown,
+                            "structured": structured, "created_at": _now(),
+                            "created_by": actor})
+    p.setdefault("report_versions", []).append({
+        "version": version, "markdown_path": md_path, "json_path": json_path,
+        "created_at": _now(), "status": "draft"})
+    p["status"] = "reporting"
+    _append_event(p, "project.report.saved", actor, {"version": version})
+    return save_project(p, root)
+
+
+def get_report(project_id: str, version: int, root: Optional[str] = None) -> Dict[str, Any]:
+    p = get_project(project_id, root)
+    for item in p.get("report_versions", []):
+        if int(item.get("version")) == int(version):
+            return _read_json(item["json_path"]) or {}
+    raise ProjectError("报告版本不存在：v%s" % version)
