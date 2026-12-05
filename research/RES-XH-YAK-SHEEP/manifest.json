@@ -1,0 +1,36 @@
+{
+  "research_id": "RES-XH-YAK-SHEEP",
+  "version": 1,
+  "created_at": "2026-12-05T03:38:52.707083+00:00",
+  "files": {
+    "sources": {
+      "path": "research/RES-XH-YAK-SHEEP/sources.json",
+      "sha256": "21d3ff91dc86c70d7646a0d16c873ebffcd3c754f9110e886bb7e5ba7f7d3d2d"
+    },
+    "data": {
+      "path": "research/RES-XH-YAK-SHEEP/data.json",
+      "sha256": "aa21aa2033ad2314fcf9b32463f1700f541cbee0ea0a2eeaa541217991b8b729"
+    },
+    "structure": {
+      "path": "research/RES-XH-YAK-SHEEP/structure.json",
+      "sha256": "4e0571e939ac7f0672ab3f6060319b09da1d35d8305304f90150f83bddd96b98"
+    },
+    "opportunities": {
+      "path": "research/RES-XH-YAK-SHEEP/opportunities.json",
+      "sha256": "bd8eae82f8ff16afdbd011c0201ffb9c294abc0b9dda6233cc98087a14e2a1af"
+    },
+    "report": {
+      "path": "research/RES-XH-YAK-SHEEP/report.json",
+      "sha256": "2defe1ab8656e055fa88f3eb4cb8378d88110e1f8be688bbb79de8fe48a2cea6"
+    }
+  },
+  "sources": 16,
+  "data": 20,
+  "opportunities": 6,
+  "invariants": [
+    "no API",
+    "no DB writes",
+    "no fabricated margins",
+    "planned vs actual separated"
+  ]
+}
