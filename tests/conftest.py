@@ -22,6 +22,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# 安全隔离：测试绝不能因为项目根 .env 存在真实 Key 而发起真实 API 调用。
+# 显式空字符串会阻止 load_settings() 的 .env 填充；需要 Key 的测试自行传入 env。
+os.environ["DEEPSEEK_API_KEY"] = ""
+
 from unsheltered import migrations  # noqa: E402
 from unsheltered.config import load_settings  # noqa: E402
 
