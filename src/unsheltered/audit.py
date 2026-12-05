@@ -69,7 +69,8 @@ class AuditStore:
 
     def prepare(self, request_id: str, *, provider: str, model: str,
                 trace_id: Optional[str] = None, prompt_sha256: Optional[str] = None,
-                prompt_version_id: Optional[str] = None) -> None:
+                prompt_version_id: Optional[str] = None,
+                metadata: Optional[Dict[str, Any]] = None) -> None:
         self._merge(request_id, {
             "status": "prepared", "provider": provider, "model": model,
             "trace_id": trace_id, "prompt_sha256": prompt_sha256,
@@ -77,6 +78,7 @@ class AuditStore:
             "created_at": _now(),
             "raw_response": None, "usage": None, "cost": None,
             "http_status": None, "response_model": None, "error": None,
+            **(metadata or {}),
         })
 
     def request_sent(self, request_id: str) -> None:

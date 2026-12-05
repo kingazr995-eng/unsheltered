@@ -362,6 +362,40 @@ def cmd_evidence(args) -> int:
                 extracted["persistence"]["candidates"] = "database:extraction_candidates"
             extracted["task_key"] = task_key
             result = extracted
+        elif action == "audit-inspect":
+            from .audit import AuditStore
+            rec = AuditStore(args.audit_dir or "data/ai_audit").load(args.request_id)
+            result = {"status": "ok", "audit": rec}
+        elif action == "audit-recover":
+            from .services.evidence_extract import recover_candidates_from_audit
+            if args.refuse:
+                from .audit import AuditStore
+                audit = AuditStore(args.audit_dir or "data/ai_audit")
+                rec = audit.load(args.request_id)
+                task_id = args.task_id or rec.get("task_id")
+                if not args.reason:
+                    raise ValueError("拒绝恢复必须提供 --reason")
+                if task_id:
+                    conn.execute(
+                        """UPDATE task_runs SET status='needs_review',
+                               error_class='RecoveryRefused',
+                               error_message_redacted=%s, finished_at=now()
+                           WHERE id=%s AND status IN ('running','failed','needs_review')""",
+                        (args.reason[:500], task_id))
+                conn.execute(
+                    """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
+                       VALUES (%s,'ai.extract.recovery_refused','model_calls',%s,%s)""",
+                    (args.actor, args.request_id,
+                     json.dumps({"reason": args.reason[:500], "task_id": task_id},
+                                ensure_ascii=False)))
+                result = {"status": "refused", "request_id": args.request_id,
+                          "task_id": task_id, "reason": args.reason}
+            else:
+                result = recover_candidates_from_audit(
+                    conn, audit_dir=args.audit_dir or "data/ai_audit",
+                    request_id=args.request_id, document_id=args.document_id,
+                    chunk_id=args.chunk_id, task_id=args.task_id,
+                    dry_run=args.dry_run)
         elif action == "budget-unknown-list":
             from .budget import BudgetGuard
             from .modelconfig import load_models_config
@@ -1078,6 +1112,23 @@ def main(argv=None) -> int:
     bu_resolve.add_argument("--action", choices=["consume_estimate", "release"], required=True)
     bu_resolve.add_argument("--actor", default="budget-operator")
     bu_resolve.set_defaults(func=cmd_evidence)
+
+    au_inspect = evidence_sub.add_parser("audit-inspect")
+    au_inspect.add_argument("--request-id", required=True)
+    au_inspect.add_argument("--audit-dir", default="data/ai_audit")
+    au_inspect.set_defaults(func=cmd_evidence)
+
+    au_recover = evidence_sub.add_parser("audit-recover")
+    au_recover.add_argument("--request-id", required=True)
+    au_recover.add_argument("--audit-dir", default="data/ai_audit")
+    au_recover.add_argument("--document-id")
+    au_recover.add_argument("--chunk-id")
+    au_recover.add_argument("--task-id")
+    au_recover.add_argument("--dry-run", action="store_true")
+    au_recover.add_argument("--refuse", action="store_true")
+    au_recover.add_argument("--reason")
+    au_recover.add_argument("--actor", default="audit-recovery-cli")
+    au_recover.set_defaults(func=cmd_evidence)
 
     ec_list = evidence_sub.add_parser("candidate-list")
     ec_list.add_argument("--limit", type=int, default=50)

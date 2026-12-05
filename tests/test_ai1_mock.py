@@ -299,14 +299,15 @@ def test_stale_running_task_can_be_recovered(mock_env):
         quote = chunk[1][:80].strip()
         transport = FakeTransport([FakeTransport.json(200, valid_payload(quote))])
         gw = _gw(conn, transport, project_id="ai1-stale")
-        result = extract_evidence(conn, gw, document_id=mock_env["document_id"],
-                                  chunk_ids=[str(chunk[0])],
-                                  options=ExtractOptions(max_chunks=1, persist_candidates=True),
-                                  task_key=key)
-        assert result["status"] == "succeeded"
+        with pytest.raises(ValueError):
+            extract_evidence(conn, gw, document_id=mock_env["document_id"],
+                             chunk_ids=[str(chunk[0])],
+                             options=ExtractOptions(max_chunks=1, persist_candidates=True),
+                             task_key=key)
         row = conn.execute("SELECT status,attempts FROM task_runs WHERE idempotency_key=%s",
                            (key,)).fetchone()
-        assert row[0] == "succeeded" and row[1] == 1
+        assert row[0] == "needs_review" and row[1] == 0
+        assert len(transport.requests) == 0
     finally:
         conn.close()
 

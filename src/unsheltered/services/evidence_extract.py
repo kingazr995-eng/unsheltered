@@ -22,6 +22,7 @@ from ..limits import get_limiter
 from ..modelconfig import ModelConfigError, load_holidays, load_models_config
 from ..pricing import PriceTable
 from ..providers import build_provider
+from ..runtime_lock import RuntimeBusy, acquire_runtime_lock
 from ..transport import StdlibTransport
 from .evidence_validate import validate_output, validation_summary
 
@@ -70,6 +71,11 @@ def build_gateway(conn, *, actor: str = "evidence-extractor",
     transport 仅供隔离测试注入 FakeTransport；生产默认 StdlibTransport。
     """
     cfg = load_models_config(config_path)
+    if transport is None:
+        try:
+            acquire_runtime_lock()
+        except RuntimeBusy as exc:
+            raise ModelConfigError(str(exc)) from None
     provider = build_provider(cfg, transport or StdlibTransport(), env=env)
     active = cfg.resolve_active(env)
     model_spec = cfg.model(active.provider, active.model)
@@ -246,7 +252,8 @@ def _candidate(extraction_run_id: str, chunk: Dict[str, Any], item: Dict[str, An
 
 
 def _call_once(gateway: Gateway, chunk: Dict[str, Any], prompt: Dict[str, Any],
-               extraction_run_id: str, attempt: int, max_output_tokens: int = 4096) -> Any:
+               extraction_run_id: str, attempt: int, max_output_tokens: int = 4096,
+               task_id: Optional[str] = None) -> Any:
     params = dict(prompt.get("params") or {})
     params.setdefault("response_format", {"type": "json_object"})
     params.setdefault("max_tokens", max_output_tokens)
@@ -259,6 +266,12 @@ def _call_once(gateway: Gateway, chunk: Dict[str, Any], prompt: Dict[str, Any],
         trace_id=extraction_run_id,
         prompt_version_id=prompt.get("prompt_version_id"),
         prompt_sha256=_sha256(prompt["body"]),
+        audit_metadata={
+            "task_id": task_id,
+            "extraction_run_id": extraction_run_id,
+            "document_id": chunk.get("document_id"),
+            "chunk_id": chunk.get("chunk_id"),
+        },
     )
 
 
@@ -278,7 +291,8 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
                      prompt_version_id: Optional[str] = None,
                      chunk_ids: Optional[Sequence[str]] = None,
                      options: Optional[ExtractOptions] = None,
-                     provider_kind: str = "real") -> Dict[str, Any]:
+                     provider_kind: str = "real",
+                     task_id: Optional[str] = None) -> Dict[str, Any]:
     """对文档的 chunks 执行 AI 候选 Evidence 提取。
 
     只持久化 extraction_run / extraction_run_calls / model_calls。
@@ -320,7 +334,8 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
         batch = chunks[batch_start:batch_start + opts.batch_size]
         for chunk in batch:
             call_order += 1
-            result = _call_once(gateway, chunk, prompt, run_id, 0, opts.max_output_tokens)
+            result = _call_once(gateway, chunk, prompt, run_id, 0,
+                                opts.max_output_tokens, task_id=task_id)
             # 局部重试只针对调用失败/未知，不重试已成功但校验失败的响应。
             error_code = (getattr(getattr(result, "error", None), "code", None).value
                           if getattr(getattr(result, "error", None), "code", None) is not None
@@ -328,7 +343,8 @@ def _extract_impl(conn, gateway: Gateway, *, document_id: str,
             if (not result.ok and opts.retry_failed
                     and error_code in AUTO_RETRY_ERROR_CODES):
                 call_order += 1
-                result = _call_once(gateway, chunk, prompt, run_id, 1, opts.max_output_tokens)
+                result = _call_once(gateway, chunk, prompt, run_id, 1,
+                                    opts.max_output_tokens, task_id=task_id)
             if not result.ok:
                 error_class = (result.error.code.value if getattr(result, "error", None) else "ProviderError")
                 status = "unknown" if result.status == "outcome_unknown" else "failed"
@@ -483,6 +499,13 @@ def _task_get(conn, key):
            WHERE idempotency_key=%s""", (key,)).fetchone()
 
 
+def _output_has_unknown_call(output: Any) -> bool:
+    if not isinstance(output, dict):
+        return False
+    return any((c or {}).get("status") in ("unknown", "outcome_unknown")
+               for c in output.get("calls", []) or [])
+
+
 def _task_start(conn, key, input_data, actor):
     row = _task_get(conn, key)
     if row:
@@ -492,17 +515,27 @@ def _task_start(conn, key, input_data, actor):
             out["idempotent"] = True
             out["task_id"] = str(task_id)
             return str(task_id), out
+        if status == "needs_review":
+            raise ValueError("AI 提取任务需要人工审计恢复：%s" % task_id)
         if status == "running":
             from datetime import datetime, timedelta, timezone
             started = created_at
             if started is None or started > datetime.now(timezone.utc) - timedelta(minutes=30):
                 raise ValueError("AI 提取任务正在运行，请稍后查看：%s" % task_id)
-            # 进程崩溃/中断后留下的运行中任务：超过 30 分钟才允许重试。
+            # 进程中断留下的 running 任务可能已扣费/响应未知：不得自动重跑。
             conn.execute(
-                """UPDATE task_runs SET status='failed', finished_at=now(),
-                       error_class='StaleTask', error_message_redacted='stale running task recovered'
+                """UPDATE task_runs SET status='needs_review', finished_at=now(),
+                       error_class='StaleTask',
+                       error_message_redacted='stale running task requires audit recovery'
                    WHERE id=%s AND status='running'""", (task_id,))
-            status = "failed"
+            raise ValueError("AI 提取任务中断，已转 needs_review，需人工审计恢复：%s" % task_id)
+        if status == "failed" and output and _output_has_unknown_call(output):
+            conn.execute(
+                """UPDATE task_runs SET status='needs_review',
+                       error_class='UnknownOutcomeRequiresReview',
+                       error_message_redacted='unknown outcome requires audit recovery'
+                   WHERE id=%s AND status='failed'""", (task_id,))
+            raise ValueError("AI 提取任务存在 outcome_unknown，禁止自动重试：%s" % task_id)
         if attempts >= max_attempts:
             raise ValueError("AI 提取任务重试次数已达上限：%s" % task_id)
         conn.execute(
@@ -561,7 +594,7 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
     try:
         result = _extract_impl(conn, gateway, document_id=document_id,
                                prompt_version_id=prompt_version_id, chunk_ids=chunk_ids,
-                               options=opts, provider_kind=provider_kind)
+                               options=opts, provider_kind=provider_kind, task_id=task_id)
         if opts.persist_candidates:
             from .evidence_store import persist_candidates
             result["candidate_db_ids"] = persist_candidates(conn, result, actor=opts.actor)
@@ -586,11 +619,18 @@ def extract_evidence(conn, gateway: Gateway, *, document_id: str,
 
 
 def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
-                                  document_id: str, chunk_id: str,
+                                  document_id: Optional[str] = None,
+                                  chunk_id: Optional[str] = None,
                                   extraction_run_id: Optional[str] = None,
                                   prompt_version_id: Optional[str] = None,
-                                  actor: str = "audit-recovery") -> Dict[str, Any]:
-    """从已保存的原始响应恢复候选；绝不调用模型。"""
+                                  task_id: Optional[str] = None,
+                                  actor: str = "audit-recovery",
+                                  dry_run: bool = False) -> Dict[str, Any]:
+    """从审计恢复候选并联动 recovery run/task；绝不调用模型。
+
+    extraction_run_calls 是 append-only：恢复不修改旧 call，而是创建新的
+    audit-recovery extraction_run，任务输出指向新 run；旧 run 保留原失败/unknown 事实。
+    """
     from types import SimpleNamespace
     from ..audit import AuditStore
     from .evidence_store import persist_candidates
@@ -602,26 +642,46 @@ def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
     raw = record.get("raw_response")
     if not isinstance(raw, str):
         raise ValueError("审计缺少原始响应文本")
+    document_id = document_id or record.get("document_id")
+    chunk_id = chunk_id or record.get("chunk_id")
+    task_id = task_id or record.get("task_id")
+    if not document_id or not chunk_id:
+        raise ValueError("审计/参数缺少 document_id 或 chunk_id")
     chunk = _load_chunks(conn, document_id, [chunk_id])[0]
     validation = validate_output(raw, chunk["body"])
     if validation["status"] != "valid":
         return {"status": "invalid", "validation": validation, "candidates": []}
-    run_id = extraction_run_id or record.get("trace_id")
-    if not run_id:
+    source_run_id = extraction_run_id or record.get("extraction_run_id") or record.get("trace_id")
+    if not source_run_id:
         raise ValueError("审计缺少 extraction_run_id/trace_id")
-    exists = conn.execute("SELECT 1 FROM extraction_runs WHERE id=%s", (run_id,)).fetchone()
-    if not exists:
-        run_id = str(conn.execute(
-            """INSERT INTO extraction_runs (document_id, prompt_version_id, status, created_by)
-               VALUES (%s,%s,'running','audit-recovery') RETURNING id""",
-            (document_id, prompt_version_id)).fetchone()[0])
-    fake = SimpleNamespace(model_name=record.get("model"),
-                           model_display_name=record.get("model"))
+    source = conn.execute(
+        """SELECT calls_total, calls_succeeded FROM extraction_runs WHERE id=%s""",
+        (source_run_id,)).fetchone()
+    source_call_count = int(source[0]) if source else 0
+    unknown_calls = 0
+    if source:
+        unknown_calls = conn.execute(
+            """SELECT count(*) FROM model_calls mc
+               JOIN extraction_run_calls erc ON erc.model_call_request_id=mc.request_id
+               WHERE erc.extraction_run_id=%s AND mc.status='outcome_unknown'""",
+            (source_run_id,)).fetchone()[0]
     prompt = {"version": record.get("prompt_version_id") or "audit-recovered",
               "prompt_version_id": record.get("prompt_version_id"),
-              "sha256": record.get("prompt_sha256"),
-              "body": ""}
-    candidates = [_candidate(run_id, chunk, item, fake, prompt)
+              "sha256": record.get("prompt_sha256"), "body": ""}
+    fake = SimpleNamespace(model_name=record.get("model"),
+                           model_display_name=record.get("model"))
+    candidates = [_candidate("DRY", chunk, item, fake, prompt)
+                  for item in validation["candidates"]]
+    if dry_run:
+        return {"status": "would_recover", "source_run_id": source_run_id,
+                "candidate_keys": [c["candidate_id"] for c in candidates],
+                "task_id": task_id, "source_call_count": source_call_count,
+                "unknown_calls": unknown_calls, "dry_run": True}
+    recovery_run_id = str(conn.execute(
+        """INSERT INTO extraction_runs (document_id, prompt_version_id, status, created_by)
+           VALUES (%s,%s,'running','audit-recovery') RETURNING id""",
+        (document_id, prompt_version_id or record.get("prompt_version_id"))).fetchone()[0])
+    candidates = [_candidate(recovery_run_id, chunk, item, fake, prompt)
                   for item in validation["candidates"]]
     ids = persist_candidates(conn, {"candidates": candidates}, actor=actor)
     existing = []
@@ -631,18 +691,69 @@ def recover_candidates_from_audit(conn, *, audit_dir: str, request_id: str,
             (cand["candidate_id"],)).fetchone()
         if row:
             existing.append(str(row[0]))
+    # 只有单次调用、无 unknown、候选有效时才允许联动任务成功。
+    safe_success = (source_call_count <= 1 and unknown_calls == 0
+                    and len(candidates) >= 1)
+    run_status = "succeeded" if safe_success else "partial"
+    conn.execute(
+        """UPDATE extraction_runs
+           SET status=%s, candidates_emitted=%s, candidates_kept=%s,
+               calls_total=1, calls_succeeded=1, finished_at=now(),
+               error_class=%s
+           WHERE id=%s""",
+        (run_status, len(candidates), len(candidates),
+         None if run_status == "succeeded" else "RecoveryIncomplete",
+         recovery_run_id))
+    task_status = None
+    if task_id:
+        task_row = conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()
+        if task_row:
+            current = task_row[0]
+            if current not in ("succeeded", "partial", "canceled"):
+                task_status = "succeeded" if safe_success else "needs_review"
+                output = json_safe({
+                    "status": task_status, "recovered": True,
+                    "extraction_run_id": recovery_run_id,
+                    "source_extraction_run_id": source_run_id,
+                    "request_id": request_id,
+                    "candidate_db_ids": ids,
+                    "existing_candidate_db_ids": existing,
+                    "audit_dir": audit_dir,
+                })
+                conn.execute(
+                    """UPDATE task_runs SET status=%s, output=%s::jsonb,
+                           error_class=%s, error_message_redacted=%s,
+                           finished_at=now(), heartbeat_at=now()
+                       WHERE id=%s""",
+                    (task_status, json.dumps(output, ensure_ascii=False),
+                     None if task_status == "succeeded" else "RecoveryIncomplete",
+                     None if task_status == "succeeded" else "recovery did not validate task safely",
+                     task_id))
+            else:
+                task_status = current
     conn.execute(
         """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
            VALUES (%s,'ai.extract.recover','extraction_runs',%s,%s)""",
-        (actor, run_id, json.dumps({
-            "request_id": request_id, "document_id": document_id,
-            "chunk_id": chunk_id, "candidate_count": len(candidates),
-            "inserted": len(ids), "existing": len(existing),
+        (actor, recovery_run_id, json.dumps({
+            "request_id": request_id, "task_id": task_id,
+            "document_id": document_id, "chunk_id": chunk_id,
+            "source_run_id": source_run_id, "recovery_run_id": recovery_run_id,
+            "candidate_count": len(candidates), "inserted": len(ids),
+            "existing": len(existing), "run_status": run_status,
+            "task_status": task_status, "unknown_calls": unknown_calls,
         }, ensure_ascii=False)))
-    audit.mark(request_id, "processed", recovered_run_id=run_id,
+    audit.mark(request_id, "processed", recovered_run_id=recovery_run_id,
+               recovered_source_run_id=source_run_id,
                recovered_candidate_count=len(candidates),
-               recovered_inserted=len(ids), recovered_existing=len(existing))
-    return {"status": "recovered", "extraction_run_id": run_id,
+               recovered_inserted=len(ids), recovered_existing=len(existing),
+               recovered_task_status=task_status)
+    budget_rows = conn.execute(
+        """SELECT state, count(*) FROM budget_reservations
+           WHERE request_id=%s GROUP BY state""", (request_id,)).fetchall()
+    return {"status": "recovered", "extraction_run_id": recovery_run_id,
+            "source_extraction_run_id": source_run_id,
             "candidates": candidates, "candidate_db_ids": ids,
             "existing_candidate_db_ids": existing,
-            "inserted_count": len(ids), "existing_count": len(existing)}
+            "inserted_count": len(ids), "existing_count": len(existing),
+            "run_status": run_status, "task_status": task_status,
+            "budget_states": {r[0]: r[1] for r in budget_rows}}

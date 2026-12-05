@@ -123,6 +123,7 @@ class Gateway:
         idempotency_scope: Optional[str] = None,
         prompt_version_id: Optional[str] = None,
         prompt_sha256: Optional[str] = None,
+        audit_metadata: Optional[Dict[str, Any]] = None,
     ) -> CallResult:
         request_id = request_id or new_request_id()
 
@@ -190,7 +191,8 @@ class Gateway:
                 self._audit.prepare(request_id, provider=self.provider_name,
                                     model=self.model_name, trace_id=trace_id,
                                     prompt_sha256=prompt_sha256,
-                                    prompt_version_id=prompt_version_id)
+                                    prompt_version_id=prompt_version_id,
+                                    metadata=audit_metadata)
             except AuditError as exc:
                 budget_status = "not_reserved"
                 if reservation is not None:
