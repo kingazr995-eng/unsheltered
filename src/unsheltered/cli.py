@@ -586,7 +586,57 @@ def cmd_g2a_brief(args) -> int:
 
 def cmd_web(args) -> int:
     from .web import serve
-    serve(host=args.host, port=args.port)
+    return serve(host=args.host, port=args.port)
+
+
+def cmd_backup(args) -> int:
+    from .services.backup import create_backup, verify_backup
+    from .config import load_settings
+    try:
+        result = create_backup(settings=load_settings(), out_dir=args.out,
+                                storage_root=args.storage, projects_root=args.projects,
+                                artifacts_root=args.artifacts, pg_bin=args.pg_bin)
+        verify_backup(args.out)
+    except Exception as exc:  # noqa: BLE001
+        print("备份失败：%s" % exc, file=sys.stderr)
+        return 1
+    print("备份完成：%s" % result["backup_dir"])
+    print("数据库 SHA256：%s" % result["database_sha256"])
+    print("文件 SHA256：%s" % result["files_sha256"])
+    return 0
+
+
+def cmd_verify_backup(args) -> int:
+    from .services.backup import verify_backup
+    try:
+        result = verify_backup(args.backup)
+    except Exception as exc:  # noqa: BLE001
+        print("备份校验失败：%s" % exc, file=sys.stderr)
+        return 1
+    print("备份校验通过：%s" % args.backup)
+    for check in result["checks"]:
+        print("  %s %s" % (check["file"], check["sha256"][:16]))
+    return 0
+
+
+def cmd_restore(args) -> int:
+    from .services.backup import restore_backup, verify_restore
+    from .config import load_settings
+    try:
+        result = restore_backup(settings=load_settings(), backup_dir=args.backup,
+                                 target_db=args.target_db, target_storage=args.target_storage,
+                                 target_projects=args.target_projects,
+                                 target_artifacts=args.target_artifacts, pg_bin=args.pg_bin)
+        report = verify_restore(settings=load_settings(), target_db=args.target_db,
+                                 target_storage=args.target_storage,
+                                 target_projects=args.target_projects,
+                                 target_artifacts=args.target_artifacts)
+    except Exception as exc:  # noqa: BLE001
+        print("恢复失败：%s" % exc, file=sys.stderr)
+        return 1
+    print("恢复完成：%s" % args.target_db)
+    print("项目：%s" % ", ".join(report["projects"]) or "(none)")
+    print("校验计数：%s" % report["counts"])
     return 0
 
 
@@ -651,6 +701,24 @@ def main(argv=None) -> int:
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8765)
     web.set_defaults(func=cmd_web)
+    backup = sub.add_parser("backup", help="备份数据库、文件、解析产物与项目元数据")
+    backup.add_argument("--out", required=True)
+    backup.add_argument("--storage", default="managed_storage")
+    backup.add_argument("--projects", default="data/projects")
+    backup.add_argument("--artifacts", default="artifacts")
+    backup.add_argument("--pg-bin", default=os.environ.get("PG_BIN"))
+    backup.set_defaults(func=cmd_backup)
+    verify = sub.add_parser("verify-backup", help="校验备份哈希与 manifest")
+    verify.add_argument("--backup", required=True)
+    verify.set_defaults(func=cmd_verify_backup)
+    restore = sub.add_parser("restore", help="恢复到新数据库与新目录；拒绝覆盖源库")
+    restore.add_argument("--backup", required=True)
+    restore.add_argument("--target-db", required=True)
+    restore.add_argument("--target-storage", required=True)
+    restore.add_argument("--target-projects", required=True)
+    restore.add_argument("--target-artifacts", required=True)
+    restore.add_argument("--pg-bin", default=os.environ.get("PG_BIN"))
+    restore.set_defaults(func=cmd_restore)
     sub.add_parser("migrate", help="执行迁移").set_defaults(func=cmd_migrate)
     sub.add_parser("status", help="查看迁移状态").set_defaults(func=cmd_status)
     sub.add_parser("config", help="打印配置摘要（不含密钥）").set_defaults(func=cmd_config)

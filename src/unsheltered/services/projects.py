@@ -160,13 +160,14 @@ def set_document(project_id: str, source_id: str, document_id: str,
     return save_project(p, root)
 
 
-def add_evidence_meta(project_id: str, evidence_id: str, **meta) -> Dict[str, Any]:
-    p = get_project(project_id)
+def add_evidence_meta(project_id: str, evidence_id: str, *, root: Optional[str] = None,
+                      **meta) -> Dict[str, Any]:
+    p = get_project(project_id, root)
     current = dict(p.setdefault("evidence_meta", {}).get(evidence_id) or {})
     current.update(meta)
     p["evidence_meta"][evidence_id] = current
     _append_event(p, "project.evidence.meta", "web", {"evidence_id": evidence_id})
-    return save_project(p)
+    return save_project(p, root)
 
 
 def add_conflict(project_id: str, *, issue: str, claim_a: str, claim_b: str,

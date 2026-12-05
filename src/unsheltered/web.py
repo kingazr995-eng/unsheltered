@@ -9,12 +9,15 @@
 from __future__ import annotations
 
 import cgi
+import hashlib
 import html
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
+import traceback
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -39,6 +42,8 @@ from .modelconfig import ModelConfigError
 PROJECTS_ROOT = os.environ.get("UNSHELTERED_PROJECTS_DIR", "data/projects")
 STORAGE_ROOT = os.environ.get("UNSHELTERED_STORAGE_DIR", "managed_storage")
 MAX_BODY = 40 * 1024 * 1024
+CSRF_TOKEN = secrets.token_urlsafe(32)
+ALLOWED_HOSTS = set()
 
 CSS = """
 :root{--ink:#111;--paper:#f4f1e8;--accent:#d6211f;--muted:#666;--line:#111}
@@ -75,6 +80,7 @@ def fget(form, key, default=""):
     return default
 
 def page(title, body, project=None, active="", project_active=""):
+    body = body.replace("</form>", "<input type='hidden' name='csrf_token' value='%s'></form>" % ui.esc(CSRF_TOKEN))
     return ui.shell(title=title, body=body, project=project, active=active,
                     project_active=project_active)
 
@@ -110,6 +116,20 @@ def md_html(markdown: str) -> str:
             out.append("<p>%s</p>" % _inline(line))
     if in_list: out.append("</ul>")
     return "".join(out)
+
+def _safe_error(exc):
+    from .db import DatabaseUnavailable
+    from .services.evidence_store import EvidenceStoreError
+    from .services.ingest import IngestError
+    from .services.parse import ParseError
+    if isinstance(exc, (ValueError, proj.ProjectError, EvidenceStoreError,
+                        IngestError, ParseError)):
+        return str(exc)
+    if isinstance(exc, DatabaseUnavailable):
+        return "数据库不可用。请确认 PostgreSQL 已启动，检查 .env 中的连接设置。"
+    traceback.print_exc()
+    return "操作失败。内部错误已记录到服务日志；请重试，若持续失败请查看日志。"
+
 
 def conn_ctx():
     return connect(load_settings(), autocommit=True)
@@ -633,12 +653,34 @@ class Handler(BaseHTTPRequestHandler):
                    "application/json; charset=utf-8")
 
     def _error(self, exc, status=400):
-        self._send(page("Error", "<h1>Error</h1><div class='notice'><pre>%s</pre></div><p><a href='/'>Home</a></p>" % esc(exc)), status)
+        detail = _safe_error(exc) if isinstance(exc, BaseException) else str(exc)
+        self._send(page("Error", "<h1>Error</h1><div class='notice'><pre>%s</pre></div><p><a href='/'>Home</a></p>" % esc(detail)), status)
 
     def _parts(self):
         return [x for x in urlparse(self.path).path.split("/") if x]
 
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").lower()
+        if ALLOWED_HOSTS and host not in ALLOWED_HOSTS:
+            return False
+        return True
+
+    def _csrf_ok(self, form):
+        return fget(form, "csrf_token", "") == CSRF_TOKEN
+
+    def _origin_ok(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        try:
+            host = urlparse(origin).netloc.lower()
+        except ValueError:
+            return False
+        return (not ALLOWED_HOSTS) or host in ALLOWED_HOSTS
+
     def do_GET(self):
+        if not self._host_ok():
+            return self._error("非法 Host。只允许本机访问。", 421)
         parts = self._parts()
         if not parts:
             conn = conn_ctx()
@@ -649,8 +691,21 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "health"]:
             return self._json({"status": "ok", "service": "unsheltered-web", "version": "1.0",
                                "projects_root": os.path.abspath(PROJECTS_ROOT)})
+        if parts == ["api", "ready"]:
+            try:
+                conn = conn_ctx()
+                try:
+                    conn.execute("SELECT 1").fetchone()
+                finally:
+                    conn.close()
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"status": "not_ready", "database": "unavailable",
+                                   "error": type(exc).__name__}, 503)
+            return self._json({"status": "ready", "database": "ok"})
         if parts == ["api", "projects"]:
             return self._json({"projects": proj.list_projects(PROJECTS_ROOT)})
+        if parts == ["api", "csrf"]:
+            return self._json({"csrf_token": CSRF_TOKEN})
         if parts == ["projects"]:
             conn = conn_ctx()
             try:
@@ -712,6 +767,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._error("Not found", 404)
 
     def do_POST(self):
+        if not self._host_ok():
+            return self._error("非法 Host。只允许本机访问。", 421)
         parts = self._parts()
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -724,6 +781,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raw = self.rfile.read(length).decode("utf-8")
                 form = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+            if not self._origin_ok():
+                return self._error("非法 Origin。拒绝跨站请求。", 403)
+            if not self._csrf_ok(form):
+                return self._error("CSRF 校验失败。请刷新页面后重试。", 403)
             if parts == ["projects"]:
                 p = proj.create_project(name=fget(form, "name", ""), research_question=fget(form, "research_question", ""),
                                         goals=fget(form, "goals", ""), scope=fget(form, "scope", ""),
@@ -740,6 +801,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self._manual(conn, p, form)
                     if parts[2] == "review":
                         _assert_evidence_project(conn, p, fget(form, "evidence_id"))
+                        current = latest_review(conn, fget(form, "evidence_id"))
+                        if current and current.get("decision") == fget(form, "decision") and current.get("reason") == fget(form, "reason"):
+                            return self._redirect("/p/%s/review" % pid)
                         record_review(conn, fget(form, "evidence_id"), fget(form, "decision"),
                                       current_reviewer()["reviewer"], fget(form, "reason", ""))
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
@@ -751,7 +815,7 @@ class Handler(BaseHTTPRequestHandler):
                                                    reason=fget(form, "reason", ""))
                         old_meta = dict(p.get("evidence_meta", {}).get(fget(form, "evidence_id"), {}))
                         if old_meta:
-                            proj.add_evidence_meta(pid, revised["evidence_id"], **old_meta)
+                            proj.add_evidence_meta(pid, revised["evidence_id"], root=PROJECTS_ROOT, **old_meta)
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/review" % pid)
                     if parts[2] == "conflicts":
@@ -840,7 +904,8 @@ class Handler(BaseHTTPRequestHandler):
         statement = (fget(form, "statement") or "").strip()
         if not statement:
             raise ValueError("statement 不能为空")
-        code = "MAN-%s-%s" % (p["project_id"].split("-")[-1], uuid.uuid4().hex[:8])
+        fingerprint = hashlib.sha256(("%s|%s|%s|%s" % (p["project_id"], chunk_id, quote, statement)).encode("utf-8")).hexdigest()
+        code = "MAN-%s-%s" % (p["project_id"].split("-")[-1], fingerprint[:8])
         item = {
             "item_id": str(uuid.uuid4()),
             "source_id": str(conn.execute("SELECT source_id FROM documents WHERE id=%s",
@@ -855,13 +920,14 @@ class Handler(BaseHTTPRequestHandler):
                           "quote": quote, "locator": locator}],
         }
         result = import_items(conn, [item], actor="web-manual")
-        if result.get("inserted") != 1:
+        if result.get("inserted") != 1 and not result.get("skipped"):
             raise ValueError("手工入证据失败：%s" % result.get("failures"))
         ev = conn.execute(
             """SELECT e.id FROM knowledge_evidence e JOIN knowledge_units u
                ON u.id=e.knowledge_unit_id WHERE u.code=%s LIMIT 1""", (code,)).fetchone()
         if ev:
             proj.add_evidence_meta(p["project_id"], str(ev[0]),
+                                   root=PROJECTS_ROOT,
                                    claim_type=fget(form, "claim_type", "direct_quote"),
                                    entry="manual")
         proj.update_status(p["project_id"], "reviewing", root=PROJECTS_ROOT)
@@ -880,16 +946,52 @@ class Handler(BaseHTTPRequestHandler):
         proj.update_status(p["project_id"], "extracting", root=PROJECTS_ROOT)
         return self._redirect("/p/%s/candidates" % p["project_id"])
 
+def preflight(host="127.0.0.1", port=8765):
+    """启动前检查；返回清晰的用户可读错误，不泄露连接密码。"""
+    from .db import connect
+    settings = load_settings()
+    try:
+        conn = connect(settings, autocommit=True)
+        try:
+            conn.execute("SELECT 1").fetchone()
+            conn.execute("SELECT count(*) FROM schema_migrations").fetchone()
+        finally:
+            conn.close()
+    except Exception as exc:
+        return "数据库检查失败：%s。请确认 PostgreSQL 已启动，并检查 .env 的 POSTGRES_* 设置。" % type(exc).__name__
+    for path, label in ((PROJECTS_ROOT, "项目目录"), (STORAGE_ROOT, "存储目录")):
+        try:
+            os.makedirs(path, exist_ok=True)
+            probe = os.path.join(path, ".write_probe")
+            with open(probe, "w", encoding="utf-8") as fh:
+                fh.write("ok")
+            os.remove(probe)
+        except OSError as exc:
+            return "%s不可写：%s（%s）" % (label, path, type(exc).__name__)
+    return None
+
+
 def serve(host="127.0.0.1", port=8765):
+    global ALLOWED_HOSTS
+    problem = preflight(host, port)
+    if problem:
+        print("UNSHELTERED 启动失败：%s" % problem, flush=True)
+        return 1
     os.makedirs(STORAGE_ROOT, exist_ok=True)
     os.makedirs(PROJECTS_ROOT, exist_ok=True)
-    httpd = ThreadingHTTPServer((host, port), Handler)
-    print("UNSHELTERED Web: http://%s:%s" % (host, port))
-    print("Projects: %s" % os.path.abspath(PROJECTS_ROOT))
-    print("Storage: %s" % os.path.abspath(STORAGE_ROOT))
+    try:
+        httpd = ThreadingHTTPServer((host, port), Handler)
+    except OSError as exc:
+        print("UNSHELTERED 启动失败：端口 %s 不可用（%s）。请改用 --port 或停止占用进程。" % (port, type(exc).__name__), flush=True)
+        return 1
+    ALLOWED_HOSTS = {"%s:%s" % (host, port), "127.0.0.1:%s" % port, "localhost:%s" % port}
+    print("UNSHELTERED Web: http://%s:%s" % (host, port), flush=True)
+    print("Projects: %s" % os.path.abspath(PROJECTS_ROOT), flush=True)
+    print("Storage: %s" % os.path.abspath(STORAGE_ROOT), flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         httpd.server_close()
+    return 0

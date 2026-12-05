@@ -25,7 +25,10 @@ def test_web_health_and_create_project(tmp_path):
         with urllib.request.urlopen(base + "/design") as r:
             assert r.status == 200
             assert "UNSHELTERED UI-1" in r.read().decode()
-        data = urllib.parse.urlencode({"name": "Web项目", "research_question": "问题？"}).encode()
+        with urllib.request.urlopen(base + "/api/csrf") as r:
+            token = json.load(r)["csrf_token"]
+        data = urllib.parse.urlencode({"name": "Web项目", "research_question": "问题？",
+                                       "csrf_token": token}).encode()
         req = urllib.request.Request(base + "/projects", data=data, method="POST")
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -38,5 +41,14 @@ def test_web_health_and_create_project(tmp_path):
             assert exc.headers["Location"].startswith("/p/")
         with urllib.request.urlopen(base + "/api/projects") as r:
             assert len(json.load(r)["projects"]) == 1
+        bad = urllib.request.Request(base + "/projects",
+                                     data=urllib.parse.urlencode({"name": "x", "research_question": "y"}).encode(),
+                                     method="POST")
+        try:
+            urllib.request.urlopen(bad)
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403
+        else:
+            raise AssertionError("missing CSRF token accepted")
     finally:
         server.shutdown(); server.server_close(); web.PROJECTS_ROOT = old

@@ -1,0 +1,100 @@
+#!/bin/sh
+# UNSHELTERED 本地单用户启动/停止/状态控制。
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+PY="$ROOT/.venv/bin/python"
+PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+RUNTIME="${UNSHELTERED_RUNTIME_DIR:-$ROOT/.runtime}"
+PIDFILE="$RUNTIME/web.pid"
+LOGFILE="$RUNTIME/web.log"
+PORT="${UNSHELTERED_PORT:-8765}"
+HOST="${UNSHELTERED_HOST:-127.0.0.1}"
+mkdir -p "$RUNTIME"
+
+port_busy() {
+  "$PY" - "$1" <<'PY'
+import socket,sys
+s=socket.socket(); s.settimeout(0.4)
+try:
+    sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)
+finally:
+    s.close()
+PY
+}
+
+is_running() {
+  [ -f "$PIDFILE" ] || return 1
+  pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+status() {
+  if is_running; then
+    pid="$(cat "$PIDFILE")"
+    if curl -fsS --max-time 2 "http://$HOST:$PORT/api/ready" >/dev/null 2>&1; then
+      echo "运行中：http://$HOST:$PORT (pid $pid)"
+      return 0
+    fi
+    echo "进程存在但健康检查失败：pid $pid；查看 $LOGFILE"
+    return 1
+  fi
+  echo "未运行。启动：scripts/unsheltered start"
+  return 1
+}
+
+start() {
+  if is_running; then
+    echo "已在运行：http://$HOST:$PORT (pid $(cat "$PIDFILE"))"
+    return 0
+  fi
+  rm -f "$PIDFILE"
+  if port_busy "$PORT"; then
+    echo "端口 $PORT 已被占用。请停止占用进程，或用 UNSHELTERED_PORT=... scripts/unsheltered start" >&2
+    return 1
+  fi
+  echo "启动 UNSHELTERED..."
+  ( cd "$ROOT" && nohup "$PY" -m unsheltered web --host "$HOST" --port "$PORT" >>"$LOGFILE" 2>&1 & echo $! >"$PIDFILE" )
+  i=0
+  while [ "$i" -lt 30 ]; do
+    if curl -fsS --max-time 1 "http://$HOST:$PORT/api/ready" >/dev/null 2>&1; then
+      echo "已启动：http://$HOST:$PORT"
+      return 0
+    fi
+    if ! is_running; then
+      break
+    fi
+    i=$((i+1)); sleep 1
+  done
+  echo "启动失败。最近日志：" >&2
+  tail -30 "$LOGFILE" >&2 || true
+  if is_running; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi
+  rm -f "$PIDFILE"
+  return 1
+}
+
+stop() {
+  if ! is_running; then
+    echo "未运行。"
+    rm -f "$PIDFILE"
+    return 0
+  fi
+  pid="$(cat "$PIDFILE")"
+  kill "$pid" 2>/dev/null || true
+  i=0
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 20 ]; do i=$((i+1)); sleep 1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "进程 $pid 未退出；请手动检查。" >&2
+    return 1
+  fi
+  rm -f "$PIDFILE"
+  echo "已停止。"
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  logs) tail -n 80 "$LOGFILE" 2>/dev/null || echo "暂无日志：$LOGFILE" ;;
+  *) echo "用法：scripts/unsheltered {start|stop|status|logs}" >&2; exit 2 ;;
+esac

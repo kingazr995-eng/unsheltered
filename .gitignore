@@ -32,3 +32,6 @@ artifacts/
 
 # C1-2A 解析器隔离环境（不装依赖前为空壳，不入库）
 .parse-envs/
+
+# UI-2 local runtime
+.runtime/

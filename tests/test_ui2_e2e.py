@@ -1,0 +1,245 @@
+"""UI-2: isolated end-to-end web workflow + backup/restore drill.
+
+No persistent database, no real model API, no external upload.
+"""
+from __future__ import annotations
+
+import dataclasses
+import http.client
+import json
+import os
+import secrets
+import threading
+import urllib.parse
+import uuid
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from unsheltered import migrations
+from unsheltered.services import backup as backup_svc
+from unsheltered.services import parse as parse_svc
+from unsheltered import web
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PDF = os.path.join(ROOT, "tests", "fixtures", "p1", "P1.pdf")
+PG_BIN = os.path.join(ROOT, ".venv", "lib", "python3.9", "site-packages",
+                      "pgserver", "pginstall", "bin")
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+        self.token = None
+
+    def request(self, method, path, body=None, headers=None, host=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        h = dict(headers or {})
+        if host:
+            h["Host"] = host
+        conn.request(method, path, body=body, headers=h)
+        resp = conn.getresponse()
+        data = resp.read()
+        out = {"status": resp.status, "location": resp.getheader("Location"),
+               "body": data, "headers": dict(resp.getheaders())}
+        conn.close()
+        return out
+
+    def get(self, path):
+        return self.request("GET", path)
+
+    def post_form(self, path, data, token=True):
+        if token and self.token:
+            data = dict(data, csrf_token=self.token)
+        body = urllib.parse.urlencode(data).encode()
+        return self.request("POST", path, body,
+                            {"Content-Type": "application/x-www-form-urlencoded"})
+
+    def upload(self, path, file_path, title):
+        boundary = "----ui2" + uuid.uuid4().hex
+        parts = []
+        for name, value in (("title", title), ("kind", "report"), ("language", "zh"),
+                            ("parse", "1"), ("csrf_token", self.token or "")):
+            parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" %
+                          (boundary, name, value)).encode())
+        with open(file_path, "rb") as fh:
+            payload = fh.read()
+        parts.append(("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
+                      "Content-Type: application/pdf\r\n\r\n" % (boundary, os.path.basename(file_path))).encode())
+        parts.append(payload); parts.append(b"\r\n")
+        parts.append(("--%s--\r\n" % boundary).encode())
+        body = b"".join(parts)
+        return self.request("POST", path, body,
+                            {"Content-Type": "multipart/form-data; boundary=%s" % boundary})
+
+
+@pytest.fixture(scope="module")
+def e2e(pg_env, tmp_path_factory):
+    from dbtest import open_guarded
+    db = "ui2_e2e_" + uuid.uuid4().hex[:8]
+    admin = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
+    admin.execute('CREATE DATABASE "%s"' % db)
+    admin.close()
+    settings = dataclasses.replace(pg_env["settings"], pg_db=db)
+    applied = migrations.apply_all(settings, verbose=False)
+    assert applied
+    root = tmp_path_factory.mktemp("ui2-e2e")
+    projects = str(root / "projects"); storage = str(root / "storage"); artifacts = str(root / "artifacts")
+    for p in (projects, storage, artifacts):
+        os.makedirs(p, exist_ok=True)
+    old = (web.PROJECTS_ROOT, web.STORAGE_ROOT, web.load_settings, web.CSRF_TOKEN, web.ALLOWED_HOSTS)
+    web.PROJECTS_ROOT, web.STORAGE_ROOT = projects, storage
+    web.load_settings = lambda: settings
+    web.CSRF_TOKEN = secrets.token_urlsafe(24)
+    old_art = parse_svc.ARTIFACTS
+    parse_svc.ARTIFACTS = artifacts
+    server = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+    port = server.server_address[1]
+    web.ALLOWED_HOSTS = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield {"settings": settings, "projects": projects, "storage": storage,
+               "artifacts": artifacts, "port": port, "db": db,
+               "pgdata": pg_env["pgdata"], "pg_bin": PG_BIN}
+    finally:
+        server.shutdown(); server.server_close()
+        parse_svc.ARTIFACTS = old_art
+        web.PROJECTS_ROOT, web.STORAGE_ROOT, web.load_settings, web.CSRF_TOKEN, web.ALLOWED_HOSTS = old
+        admin = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
+        admin.execute('DROP DATABASE IF EXISTS "%s"' % db)
+        admin.close()
+
+
+def _db(env):
+    import psycopg
+    return psycopg.connect(env["settings"].dsn, autocommit=True)
+
+
+def test_csrf_host_and_full_web_workflow(e2e):
+    c = Client(e2e["port"])
+    assert c.get("/api/health")["status"] == 200
+    # CSRF token is required for state changes
+    assert c.post_form("/projects", {"name": "bad", "research_question": "bad"}, token=False)["status"] == 403
+    # Host allowlist rejects DNS-rebinding style Host
+    assert c.get("/api/health",)["status"] == 200
+    bad_host = c.request("GET", "/api/health", host="evil.example")
+    assert bad_host["status"] == 421
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    bad_origin = c.request("POST", "/projects",
+                           urllib.parse.urlencode({"name": "x", "research_question": "y",
+                                                   "csrf_token": c.token}).encode(),
+                           {"Content-Type": "application/x-www-form-urlencoded",
+                            "Origin": "http://evil.example"})
+    assert bad_origin["status"] == 403
+    create = c.post_form("/projects", {"name": "UI2 E2E", "research_question": "测试完整研究流程？"})
+    assert create["status"] == 303
+    pid = create["location"].split("/p/")[1]
+    up = c.upload("/p/%s/sources" % pid, PDF, "P1 测试资料")
+    assert up["status"] == 303, up["body"].decode()
+    conn = _db(e2e)
+    try:
+        doc = conn.execute("""SELECT d.id FROM documents d JOIN sources s ON s.id=d.source_id
+                              WHERE s.title='P1 测试资料' ORDER BY d.created_at DESC LIMIT 1""").fetchone()
+        assert doc
+        chunk = conn.execute("SELECT id,body,locator FROM chunks WHERE document_id=%s ORDER BY ordinal LIMIT 1", (doc[0],)).fetchone()
+        assert chunk and chunk[1]
+        chunk2 = conn.execute("SELECT id,body,locator FROM chunks WHERE document_id=%s ORDER BY ordinal OFFSET 1 LIMIT 1", (doc[0],)).fetchone()
+        assert chunk2 and chunk2[1]
+        assert c.get("/p/%s/doc/%s?chunk=%s" % (pid, doc[0], chunk[0]))["status"] == 200
+        assert chunk[1][:40] in c.get("/p/%s/doc/%s?chunk=%s" % (pid, doc[0], chunk[0]))["body"].decode()
+        q1 = chunk[1][:80].strip(); q2 = chunk2[1][:80].strip()
+        resp = c.post_form("/p/%s/manual" % pid, {"document_id": doc[0], "chunk_id": chunk[0],
+                                                  "quote": q1, "statement": "E1", "claim_type": "author_claim",
+                                                  "source_quality": "primary", "freshness": "period"})
+        assert resp["status"] == 303, resp["body"].decode()
+        before = conn.execute("SELECT count(*) FROM knowledge_units WHERE source_id=(SELECT source_id FROM documents WHERE id=%s)", (doc[0],)).fetchone()[0]
+        # duplicate form submission does not create another unit
+        resp = c.post_form("/p/%s/manual" % pid, {"document_id": doc[0], "chunk_id": chunk[0],
+                                                  "quote": q1, "statement": "E1", "claim_type": "author_claim",
+                                                  "source_quality": "primary", "freshness": "period"})
+        assert resp["status"] == 303, resp["body"].decode()
+        after = conn.execute("SELECT count(*) FROM knowledge_units WHERE source_id=(SELECT source_id FROM documents WHERE id=%s)", (doc[0],)).fetchone()[0]
+        assert before == after
+        assert c.post_form("/p/%s/manual" % pid, {"document_id": doc[0], "chunk_id": chunk[0],
+                                                  "quote": "THIS IS NOT IN THE CHUNK", "statement": "bad",
+                                                  "claim_type": "author_claim", "source_quality": "primary",
+                                                  "freshness": "period"})["status"] == 400
+        assert conn.execute("SELECT count(*) FROM knowledge_units WHERE source_id=(SELECT source_id FROM documents WHERE id=%s)", (doc[0],)).fetchone()[0] == after
+        assert c.post_form("/p/%s/manual" % pid, {"document_id": doc[0], "chunk_id": chunk2[0],
+                                                  "quote": q2, "statement": "E2", "claim_type": "author_claim",
+                                                  "source_quality": "primary", "freshness": "period"})["status"] == 303
+        ev = conn.execute("""SELECT e.id,u.code,e.quote,u.statement FROM knowledge_units u JOIN knowledge_evidence e
+                             ON e.knowledge_unit_id=u.id WHERE u.source_id=(SELECT source_id FROM documents WHERE id=%s)
+                             ORDER BY e.created_at,e.id""", (doc[0],)).fetchall()
+        assert len(ev) == 2
+        e1 = next(r[0] for r in ev if r[3] == "E1")
+        e2 = next(r[0] for r in ev if r[3] == "E2")
+        assert c.post_form("/p/%s/review" % pid, {"evidence_id": e1, "decision": "accepted", "reason": "ok"})["status"] == 303
+        # repeat decision is idempotent (no second review row)
+        assert c.post_form("/p/%s/review" % pid, {"evidence_id": e1, "decision": "accepted", "reason": "ok"})["status"] == 303
+        assert conn.execute("SELECT count(*) FROM evidence_reviews WHERE evidence_id=%s AND reason='ok'", (e1,)).fetchone()[0] == 1
+        assert c.post_form("/p/%s/review" % pid, {"evidence_id": e2, "decision": "needs_revision", "reason": "revise"})["status"] == 303
+        assert c.post_form("/p/%s/report" % pid, {})["status"] == 303
+        report1 = open(os.path.join(e2e["projects"], pid, "reports", "v1.md"), encoding="utf-8").read()
+        accepted1 = report1.split("## 已接受证据")[1].split("## 待审核证据")[0]
+        assert q1 in accepted1, (repr(q1), accepted1)
+        assert q2 not in accepted1
+        # revision -> new evidence
+        assert c.post_form("/p/%s/revise" % pid, {"evidence_id": e2, "quote": q2, "reason": "revise"})["status"] == 303
+        new_ev = conn.execute("""SELECT e.id FROM knowledge_evidence e WHERE e.supersedes_evidence_id=%s""", (e2,)).fetchone()[0]
+        assert c.post_form("/p/%s/review" % pid, {"evidence_id": new_ev, "decision": "accepted", "reason": "accepted"})["status"] == 303
+        assert c.post_form("/p/%s/conflicts" % pid, {"issue": "definition", "claim_a": "A", "claim_b": "B",
+                                                     "type": "definition", "status": "unresolved", "note": "keep"})["status"] == 303
+        assert c.post_form("/p/%s/report" % pid, {})["status"] == 303
+        report2 = open(os.path.join(e2e["projects"], pid, "reports", "v2.md"), encoding="utf-8").read()
+        assert q1 in report2 and q2 in report2.split("## 已接受证据")[1].split("## 待审核证据")[0]
+        assert "修订历史" in report2 and "未解决冲突" in report2
+        assert c.get("/p/%s/report/compare?a=1&b=2" % pid)["status"] == 200
+        dl = c.get("/p/%s/report/2/download" % pid)
+        assert dl["status"] == 200 and dl["body"].decode() == report2
+        # cross-project boundary
+        c2 = c.post_form("/projects", {"name": "empty", "research_question": "empty"})
+        pid2 = c2["location"].split("/p/")[1]
+        assert c.post_form("/p/%s/review" % pid2, {"evidence_id": e1, "decision": "accepted", "reason": "foreign"})["status"] == 400
+        assert conn.execute("SELECT count(*) FROM evidence_reviews WHERE evidence_id=%s AND reason='foreign'", (e1,)).fetchone()[0] == 0
+        assert c.get("/p/%s" % pid2)["status"] == 200
+        # AI fail closed
+        before_cand = conn.execute("SELECT count(*) FROM extraction_candidates WHERE source_id=(SELECT source_id FROM documents WHERE id=%s)", (doc[0],)).fetchone()[0]
+        assert c.post_form("/p/%s/extract" % pid, {"document_id": doc[0], "max_chunks": "1"})["status"] == 503
+        after_cand = conn.execute("SELECT count(*) FROM extraction_candidates WHERE source_id=(SELECT source_id FROM documents WHERE id=%s)", (doc[0],)).fetchone()[0]
+        assert before_cand == after_cand == 0
+    finally:
+        conn.close()
+
+
+def test_backup_and_restore_drill(e2e):
+    backup_dir = os.path.join(os.path.dirname(e2e["projects"]), "backup")
+    result = backup_svc.create_backup(
+        settings=e2e["settings"], out_dir=backup_dir,
+        storage_root=e2e["storage"], projects_root=e2e["projects"],
+        artifacts_root=e2e["artifacts"], pg_bin=e2e["pg_bin"])
+    assert backup_svc.verify_backup(backup_dir)["ok"] is True
+    target_db = "ui2_restore_" + uuid.uuid4().hex[:8]
+    target_root = os.path.dirname(e2e["projects"]) + "-restore"
+    tproj = os.path.join(target_root, "projects"); tstore = os.path.join(target_root, "storage"); tart = os.path.join(target_root, "artifacts")
+    try:
+        backup_svc.restore_backup(settings=e2e["settings"], backup_dir=backup_dir,
+                                  target_db=target_db, target_storage=tstore,
+                                  target_projects=tproj, target_artifacts=tart,
+                                  pg_bin=e2e["pg_bin"])
+        report = backup_svc.verify_restore(settings=e2e["settings"], target_db=target_db,
+                                           target_storage=tstore, target_projects=tproj,
+                                           target_artifacts=tart)
+        assert report["ok"] is True
+        assert report["projects"]
+        assert any(x["check"] == "evidence" and x["value"] >= 2 for x in report["counts"])
+        assert os.path.isfile(os.path.join(tproj, report["projects"][0], "reports", "v2.md"))
+    finally:
+        import psycopg
+        admin_settings = dataclasses.replace(e2e["settings"], pg_db="postgres")
+        admin = psycopg.connect(admin_settings.dsn, autocommit=True)
+        try:
+            admin.execute('DROP DATABASE IF EXISTS "%s"' % target_db)
+        finally:
+            admin.close()
