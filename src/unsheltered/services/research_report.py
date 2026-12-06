@@ -161,7 +161,8 @@ def build_findings_report(conn, project_id: str, *, research_id: str,
         for relation, label in (("supports", "支持证据"),
                                 ("refutes", "反驳证据"),
                                 ("context", "背景证据")):
-            subset = [e for e in s["evidence"] if e.get("relation") == relation]
+            subset = [e for e in s["evidence"] if e.get("relation") == relation
+                      and (e.get("latest_review") or {}).get("decision") == "accepted"]
             if relation == "supports" and not subset:
                 raise ReportBuildError("Finding 没有 accepted supporting Evidence：%s" % s["finding_id"])
             if not subset:
