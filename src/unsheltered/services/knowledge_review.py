@@ -19,12 +19,13 @@ DECISIONS = ("confirm", "approve", "reject", "need_evidence")
 
 # decision -> current_state -> target_state
 TRANSITIONS = {
-    "confirm": {"ai_extracted": "reviewed", "needs_evidence": "reviewed"},
+    "confirm": {"draft": "reviewed", "ai_extracted": "reviewed",
+                "needs_evidence": "reviewed"},
     "approve": {"reviewed": "approved"},
-    "reject": {"ai_extracted": "rejected", "reviewed": "rejected",
-               "needs_evidence": "rejected"},
-    "need_evidence": {"ai_extracted": "needs_evidence", "reviewed": "needs_evidence",
-                      "rejected": "needs_evidence"},
+    "reject": {"draft": "rejected", "ai_extracted": "rejected",
+               "reviewed": "rejected", "needs_evidence": "rejected"},
+    "need_evidence": {"draft": "needs_evidence", "ai_extracted": "needs_evidence",
+                      "reviewed": "needs_evidence", "rejected": "needs_evidence"},
 }
 REASON_REQUIRED = {"reject", "need_evidence"}
 
