@@ -54,7 +54,8 @@ def _evidence_rows(conn, project_id: str, finding_ids: Optional[Iterable[str]] =
                 continue
             accepted.append({"evidence_id": e["evidence_id"], "quote": e["quote"],
                              "locator": e.get("locator"), "source_title": e.get("source_title"),
-                             "relation": e.get("relation"), "review": "accepted"})
+                             "source_id": e.get("source_id"), "relation": e.get("relation"),
+                             "review": "accepted"})
         if accepted:
             rows.append({"finding_id": d["id"], "statement": d["statement"],
                          "finding_type": d["finding_type"], "evidences": accepted})
@@ -66,7 +67,9 @@ def build_input(conn, project_id: str, finding_ids: Optional[Iterable[str]] = No
     findings = _evidence_rows(conn, project_id, finding_ids)
     if not findings:
         raise SynthesisError("没有 confirmed Finding 可供 AI 综合")
-    return {"project_id": project_id, "findings": findings}
+    source_ids = sorted({e.get("source_id") for f in findings for e in f["evidences"]
+                         if e.get("source_id")})
+    return {"project_id": project_id, "findings": findings, "source_ids": source_ids}
 
 
 def _prompt(data: Dict[str, Any]) -> str:
@@ -157,6 +160,8 @@ def synthesize(conn, *, project_id: str, title: str,
         raise SynthesisError("AI synthesis requires autocommit=True")
     data = build_input(conn, project_id, finding_ids)
     if gateway is None:
+        from .source_rights import assert_external_ai_allowed
+        assert_external_ai_allowed(conn, data["source_ids"])
         gateway = build_gateway(conn, actor=actor, env=env, transport=transport,
                                 project_id=project_id, enable_budget=enable_budget)
     messages = [{"role": "system", "content": SYSTEM_PROMPT},

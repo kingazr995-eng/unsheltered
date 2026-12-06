@@ -343,6 +343,13 @@ def cmd_evidence(args) -> int:
                 ExtractOptions, build_extraction_task_key, build_gateway,
                 extract_evidence,
             )
+            from .services.source_rights import assert_external_ai_allowed
+            src = conn.execute("SELECT source_id FROM documents WHERE id=%s",
+                               (args.document_id,)).fetchone()
+            if not src:
+                raise ValueError("document 不存在")
+            if os.environ.get("UNSHELTERED_TEST_MODE") != "1":
+                assert_external_ai_allowed(conn, [str(src[0])])
             gateway = build_gateway(conn, actor=args.actor)
             opts = ExtractOptions(actor=args.actor, batch_size=args.batch_size,
                                   max_chunks=args.max_chunks,

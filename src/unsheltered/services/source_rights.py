@@ -8,7 +8,8 @@ import json
 from typing import Any, Dict, List
 
 STATUSES = ("unknown", "internal_research", "public_domain", "open_license",
-            "licensed", "restricted")
+            "licensed", "restricted", "processing_allowed",
+            "external_ai_processing_allowed", "publication_allowed")
 _REQUIRED = ("rights_status", "usage_scope", "citation_required",
              "external_publish_allowed", "retrieved_at")
 
@@ -21,6 +22,7 @@ def set_rights(conn, source_id: str, *, rights_status: str,
                usage_scope: str = "internal_research",
                citation_required: bool = True,
                external_publish_allowed: bool = False,
+               external_ai_processing_allowed: bool = False,
                basis: str = "", retrieved_at: str = "",
                notes: str = "", actor: str = "web") -> Dict[str, Any]:
     if rights_status not in STATUSES:
@@ -36,6 +38,7 @@ def set_rights(conn, source_id: str, *, rights_status: str,
     value = {"rights_status": rights_status, "usage_scope": usage_scope,
              "citation_required": bool(citation_required),
              "external_publish_allowed": bool(external_publish_allowed),
+             "external_ai_processing_allowed": bool(external_ai_processing_allowed),
              "basis": basis.strip(), "retrieved_at": retrieved_at,
              "notes": notes.strip(), "recorded_by": actor}
     metadata["rights"] = value
@@ -55,6 +58,29 @@ def get_rights(conn, source_id: str) -> Dict[str, Any]:
                 "citation_required": True, "external_publish_allowed": False,
                 "basis": "", "retrieved_at": "", "notes": "", "recorded_by": None}
     return value
+
+
+def external_ai_allowed(conn, source_ids) -> bool:
+    """True only for an explicit external-AI processing permission."""
+    ids = [str(x) for x in (source_ids or [])]
+    if not ids:
+        return False
+    rows = conn.execute("SELECT metadata FROM sources WHERE id = ANY(%s)", (ids,)).fetchall()
+    if len(rows) != len(set(ids)):
+        return False
+    for (meta,) in rows:
+        rights = (meta or {}).get("rights") or {}
+        if rights.get("rights_status") not in (
+                "processing_allowed", "external_ai_processing_allowed", "publication_allowed"):
+            return False
+        if rights.get("external_ai_processing_allowed") is not True:
+            return False
+    return True
+
+
+def assert_external_ai_allowed(conn, source_ids) -> None:
+    if not external_ai_allowed(conn, source_ids):
+        raise RightsError("Source rights do not explicitly permit external AI processing")
 
 
 def missing_rights(conn) -> List[Dict[str, Any]]:
