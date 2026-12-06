@@ -27,9 +27,14 @@ def test_real_embedding_sync_and_vector_search(conn, tmp_path):
     hits = vector_search(conn, p["project_id"], "研究报告中的事实和证据", top_k=5)
     assert hits and hits[0]["chunk_id"] and hits[0]["source_title"]
     assert len(hits[0]["text"]) > 0
-    # repeat generation is controlled by content hash
+    # 第二次调用处理剩余 pending（分页不再卡在同一批），但绝不重复写同一 chunk+哈希
     again = sync_project_embeddings(conn, p["project_id"], limit=5)
-    assert again["created"] == 0
+    assert not conn.execute("""SELECT chunk_id,project_id,model,content_sha256
+                               FROM chunk_embeddings GROUP BY 1,2,3,4
+                               HAVING count(*) > 1""").fetchall()
+    # 全部嵌入完成后再调用，created 必须为 0（内容哈希幂等）
+    third = sync_project_embeddings(conn, p["project_id"], limit=5)
+    assert third["created"] == 0
     # hybrid retrieval uses lexical + vector
     hy = hybrid_search(conn, p["project_id"], "研究", top_k=5)
     assert hy and "rrf" in hy[0]

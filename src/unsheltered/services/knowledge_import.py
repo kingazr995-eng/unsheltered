@@ -332,12 +332,24 @@ def import_items(conn, items: List[Dict[str, Any]], batch_id: Optional[str] = No
                          item.get("evidence_status") or "unverified", item["provenance"],
                          item.get("discipline") or [])).fetchone()[0]
                     for ev in item["evidence"]:
-                        conn.execute(
+                        evidence_id = conn.execute(
                             """INSERT INTO knowledge_evidence
                                (knowledge_unit_id, chunk_id, stance, locator, quote)
-                               VALUES (%s,%s,%s,%s,%s)""",
+                               VALUES (%s,%s,%s,%s,%s) RETURNING id""",
                             (unit_id, ev["chunk_id"], ev["stance"],
-                             ev["locator"], ev.get("quote")))
+                             ev["locator"], ev.get("quote"))).fetchone()[0]
+                        # 人工/导入 Evidence 也写 Span：quote 已经通过“chunk 连续子串”
+                        # 校验，可验证时记录 page_char，否则记录 unverified。
+                        if item["provenance"] == "imported" and ev.get("quote"):
+                            from .evidence_store import _insert_span
+                            chunk = conn.execute(
+                                """SELECT c.id,c.body,c.locator,c.page_start,c.page_end,
+                                          c.char_start,c.char_end,c.ranges,d.source_id,
+                                          d.id,d.page_count
+                                   FROM chunks c JOIN documents d ON d.id=c.document_id
+                                   WHERE c.id=%s""", (ev["chunk_id"],)).fetchone()
+                            if chunk:
+                                _insert_span(conn, str(evidence_id), chunk, ev["quote"])
                 inserted += 1
             except Exception as exc:  # noqa: BLE001 - 单条失败不阻断其他条
                 failed += 1

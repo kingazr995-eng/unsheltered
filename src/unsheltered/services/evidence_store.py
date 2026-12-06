@@ -155,7 +155,8 @@ def _insert_span(conn, evidence_id: str, chunk, quote: str,
 
 def promote_candidate(conn, candidate_key: str, *, unit_code: str,
                       reviewer: str, reason: str,
-                      actor: str = "evidence-store") -> Dict[str, Any]:
+                      actor: str = "evidence-store",
+                      project_id: Optional[str] = None) -> Dict[str, Any]:
     """人工接受候选：创建 Knowledge Unit + Evidence + 属性 + Span + accepted review。"""
     if not reviewer.strip():
         raise EvidenceStoreError("reviewer 不能为空；不得伪造人工审核")
@@ -166,6 +167,14 @@ def promote_candidate(conn, candidate_key: str, *, unit_code: str,
     # 整个 promotion 是一个业务事务：unit/evidence/attributes/span/review 全有或全无。
     with conn.transaction():
         cand = _candidate(conn, candidate_key)
+        if project_id:
+            # 候选本身不携带项目；项目边界由候选来源的正式绑定决定。
+            bound = conn.execute(
+                """SELECT 1 FROM project_sources
+                   WHERE project_id=%s AND source_id=%s""",
+                (project_id, cand[5])).fetchone()
+            if not bound:
+                raise EvidenceStoreError("Candidate 的来源未绑定到项目，拒绝 promotion")
         existing = conn.execute(
             "SELECT evidence_id FROM evidence_attributes WHERE candidate_id=%s",
             (cand[0],)).fetchone()

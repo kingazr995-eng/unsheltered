@@ -99,15 +99,33 @@ def embed_passages(texts: List[str]) -> List[List[float]]:
 
 
 def _chunks(conn, project_id: str, limit: int = 100):
+    """只返回本项目尚未嵌入（按 chunk+内容哈希）的 chunk。
+
+    旧实现每次都取 `ORDER BY ... LIMIT n` 的前 n 个，已嵌入时永远跳过同一批，
+    导致项目 chunk 数大于 limit 时索引永远建不完。这里先一次性读取已有哈希集合，
+    再按顺序取真正的 pending 记录。
+    """
     sids = [str(r[0]) for r in conn.execute(
         "SELECT source_id FROM project_sources WHERE project_id=%s", (project_id,)).fetchall()]
     if not sids:
         return []
-    return conn.execute("""SELECT c.id,c.body,d.id,d.source_id,c.locator
+    rows = conn.execute("""SELECT c.id,c.body,d.id,d.source_id,c.locator
                            FROM chunks c JOIN documents d ON d.id=c.document_id
                            WHERE d.is_current AND d.source_id=ANY(%s)
-                           ORDER BY c.document_id,c.ordinal LIMIT %s""",
-                        (sids, limit)).fetchall()
+                           ORDER BY c.document_id,c.ordinal""", (sids,)).fetchall()
+    done = {(str(r[0]), r[1]) for r in conn.execute(
+        """SELECT chunk_id,content_sha256 FROM chunk_embeddings
+           WHERE project_id=%s AND model=%s AND model_revision=%s AND status='current'""",
+        (project_id, MODEL_NAME, MODEL_REVISION)).fetchall()}
+    pending = []
+    for r in rows:
+        sha = hashlib.sha256((r[1] or "").encode("utf-8")).hexdigest()
+        if (str(r[0]), sha) in done:
+            continue
+        pending.append(r)
+        if len(pending) >= limit:
+            break
+    return pending
 
 
 def sync_project_embeddings(conn, project_id: str, *, limit: int = 100,

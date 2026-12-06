@@ -194,7 +194,12 @@ def spec_time() -> str:
 def ingest(conn, storage_root: str, src_path: str, spec: SourceSpec,
            role: str = "original", mime: Optional[str] = None,
            actor: str = "cli") -> Dict[str, Any]:
-    source_id = register_source(conn, spec, actor=actor)
-    file_info = attach_file(conn, source_id, src_path, storage_root,
-                            role=role, mime=mime, actor=actor)
+    """登记 source + 原始文件；两者必须同一事务。
+
+    否则“文件已登记到其他 source”时会在库里留下一个没有文件、没有项目的孤立 Source。
+    """
+    with conn.transaction():
+        source_id = register_source(conn, spec, actor=actor)
+        file_info = attach_file(conn, source_id, src_path, storage_root,
+                                role=role, mime=mime, actor=actor)
     return {"source_id": source_id, **file_info}
