@@ -128,9 +128,14 @@ def validate_items(conn, items: List[Dict[str, Any]]) -> Validation:
         if item.get("provenance") not in PROVENANCE:
             _err(result.errors, label, "provenance", item.get("provenance"),
                  "/".join(sorted(PROVENANCE)), "provenance 非法")
-        if item.get("review_state") != "ai_extracted":
-            _err(result.errors, label, "review_state", item.get("review_state"),
-                 "ai_extracted", "新导入只能进入 ai_extracted")
+        rs = item.get("review_state")
+        if item.get("provenance") == "imported":
+            if rs not in ("draft", "ai_extracted"):
+                _err(result.errors, label, "review_state", rs,
+                     "draft/ai_extracted", "imported 只能进入 draft 或兼容旧值 ai_extracted")
+        elif rs != "ai_extracted":
+            _err(result.errors, label, "review_state", rs,
+                 "ai_extracted", "非 imported 导入只能进入 ai_extracted")
         for forbidden in ("reviewed_by", "reviewed_at"):
             if forbidden in item:
                 _err(result.errors, label, forbidden, item.get(forbidden), "不允许出现",
@@ -322,7 +327,7 @@ def import_items(conn, items: List[Dict[str, Any]], batch_id: Optional[str] = No
                            (code, kind, statement, source_id, locator, quote,
                             source_quality, freshness, evidence_status, provenance,
                             review_state, discipline)
-                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ai_extracted',%s)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                            RETURNING id""",
                         (item["code"], item["kind"], item["statement"],
                          item["source_id"],
@@ -330,6 +335,7 @@ def import_items(conn, items: List[Dict[str, Any]], batch_id: Optional[str] = No
                          item.get("quote") if item["provenance"] == "imported" else None,
                          item["source_quality"], item["freshness"],
                          item.get("evidence_status") or "unverified", item["provenance"],
+                         "draft" if item["provenance"] == "imported" else "ai_extracted",
                          item.get("discipline") or [])).fetchone()[0]
                     for ev in item["evidence"]:
                         evidence_id = conn.execute(

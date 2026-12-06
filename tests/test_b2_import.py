@@ -113,7 +113,7 @@ def test_valid_imported_item(b2env):
         assert result["inserted"] == 1, result["failures"]
         row = conn.execute("""SELECT id,provenance,review_state,quote,locator
                               FROM knowledge_units WHERE code=%s""", (item["code"],)).fetchone()
-        assert row and row[1] == "imported" and row[2] == "ai_extracted"
+        assert row and row[1] == "imported" and row[2] == "draft"
         assert row[3] == item["quote"] and row[4] == item["locator"]
         ev = conn.execute("""SELECT stance,quote,locator FROM knowledge_evidence
                              WHERE knowledge_unit_id=%s""", (row[0],)).fetchall()
