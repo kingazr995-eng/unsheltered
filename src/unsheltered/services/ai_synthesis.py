@@ -46,11 +46,17 @@ def _evidence_rows(conn, project_id: str, finding_ids: Optional[Iterable[str]] =
         if f["status"] != "confirmed":
             continue
         d = finding_detail(conn, f["id"], project_id=project_id)
-        rows.append({"finding_id": d["id"], "statement": d["statement"],
-                     "finding_type": d["finding_type"],
-                     "evidences": [{"evidence_id": e["evidence_id"], "quote": e["quote"],
-                                    "locator": e.get("locator"), "source_title": e.get("source_title"),
-                                    "relation": e.get("relation")} for e in d["evidences"]]})
+        accepted = []
+        for e in d["evidences"]:
+            review = e.get("latest_review") or {}
+            if review.get("decision") != "accepted":
+                continue
+            accepted.append({"evidence_id": e["evidence_id"], "quote": e["quote"],
+                             "locator": e.get("locator"), "source_title": e.get("source_title"),
+                             "relation": e.get("relation"), "review": "accepted"})
+        if accepted:
+            rows.append({"finding_id": d["id"], "statement": d["statement"],
+                         "finding_type": d["finding_type"], "evidences": accepted})
     return rows
 
 
@@ -74,7 +80,8 @@ def validate_output(obj: Any, data: Dict[str, Any]) -> Dict[str, Any]:
     if not summary:
         raise SynthesisError("AI 输出缺少 summary")
     known_f = {f["finding_id"] for f in data["findings"]}
-    known_e = {e["evidence_id"] for f in data["findings"] for e in f["evidences"]}
+    known_e = {e["evidence_id"]: e.get("relation") for f in data["findings"]
+               for e in f["evidences"]}
     sections = obj.get("sections")
     if not isinstance(sections, list) or not sections:
         raise SynthesisError("AI 输出缺少 sections")
@@ -90,11 +97,16 @@ def validate_output(obj: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             eid = p.get("evidence_ids") or []
             if not isinstance(fid, list) or not isinstance(eid, list):
                 raise SynthesisError("引用字段必须是数组")
+            if len(fid) > 1 or len(eid) > 1:
+                raise SynthesisError("每个段落最多引用一个 Finding 和一个 Evidence")
             if any(x not in known_f for x in fid) or any(x not in known_e for x in eid):
                 raise SynthesisError("AI 引用了不存在或不属于本项目的 ID")
             rel = p.get("relation") or ("claim" if fid or eid else "inference")
             if rel not in {"claim", "inference", "context", "supports", "refutes"}:
                 raise SynthesisError("非法 relation")
+            if eid and rel in {"supports", "refutes", "context"}:
+                if known_e[eid[0]] != rel:
+                    raise SynthesisError("报告 relation 与 Evidence 关系不一致")
             paras.append({"body": p["body"].strip(),
                           "finding_id": fid[0] if fid else None,
                           "evidence_id": eid[0] if eid else None, "relation": rel})
@@ -118,7 +130,9 @@ def synthesize(conn, *, project_id: str, title: str,
                                 project_id=project_id, enable_budget=enable_budget)
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": _prompt(data)}]
-    result = gateway.call(messages, params={"max_tokens": 4096, "temperature": 0.2})
+    result = gateway.call(messages, params={"max_tokens": 4096, "temperature": 0.2},
+                          prompt_version_id=PROMPT_VERSION,
+                          prompt_sha256=__import__("hashlib").sha256(SYSTEM_PROMPT.encode()).hexdigest())
     if result.status != "success" or not result.completion:
         raise SynthesisError("AI 调用失败：%s" % (result.error or result.status))
     text = result.completion.text or ""

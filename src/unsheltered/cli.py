@@ -676,6 +676,9 @@ def cmd_ai_synthesis(args) -> int:
     except SynthesisError as exc:
         print("AI synthesis 失败：%s" % exc, file=sys.stderr)
         return 1
+    except Exception as exc:  # noqa: BLE001 - CLI must not leak a traceback
+        print("AI synthesis 失败：%s" % exc, file=sys.stderr)
+        return 1
     finally:
         conn.close()
     print(json.dumps(result, ensure_ascii=False, default=str))

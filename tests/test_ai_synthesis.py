@@ -20,7 +20,7 @@ class FakeGateway:
     def __init__(self, text):
         self.text = text
         self.calls = []
-    def call(self, messages, params=None):
+    def call(self, messages, params=None, **kwargs):
         self.calls.append((messages, params))
         return SimpleNamespace(status="success", request_id="fake-request",
                                completion=SimpleNamespace(text=self.text, usage=None),
@@ -70,7 +70,22 @@ def test_ai_synthesis_persists_evidence_linked_report(conn, tmp_path):
 
 
 def test_synthesis_validation_rejects_unknown_ids():
-    data = {"findings": [{"finding_id": "f1", "evidences": [{"evidence_id": "e1"}]}]}
+    data = {"findings": [{"finding_id": "f1", "evidences": [{"evidence_id": "e1", "relation": "supports"}]}]}
     with pytest.raises(Exception):
         validate_output({"summary": "x", "sections": [{"title": "s", "paragraphs": [
             {"body": "x", "finding_ids": ["bad"], "evidence_ids": ["e1"]}]}]}, data)
+    with pytest.raises(Exception):
+        validate_output({"summary": "x", "sections": [{"title": "s", "paragraphs": [
+            {"body": "x", "finding_ids": [], "evidence_ids": ["e1", "e2"]}]}]}, data)
+    with pytest.raises(Exception):
+        validate_output({"summary": "x", "sections": [{"title": "s", "paragraphs": [
+            {"body": "x", "finding_ids": [], "evidence_ids": ["e1"], "relation": "refutes"}]}]}, data)
+
+
+def test_build_input_excludes_non_accepted_evidence(conn, tmp_path):
+    from unsheltered.services.ai_synthesis import SynthesisError, build_input
+    from unsheltered.services.evidence_store import record_review
+    pid, eid, fid = _setup(conn, tmp_path)
+    record_review(conn, eid, "needs_revision", "synthesis-test", "changed mind")
+    with pytest.raises(SynthesisError):
+        build_input(conn, pid, [fid])
