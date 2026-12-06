@@ -467,14 +467,17 @@ def test_reparse_creates_new_version_and_reader_uses_current(e2e, tmp_path):
         first = conn.execute("""SELECT id FROM documents WHERE source_file_id=%s
                                 AND is_current=true""", (sf,)).fetchone()[0]
         assert c.get("/p/%s/doc/%s" % (pid, first))["status"] == 200
-        out = parse_svc.parse_document(conn, str(sf), parser="pymupdf",
-                                       actor="e2e", new_run=True)
+        page_before = c.get("/p/%s/doc/%s" % (pid, first))
+        assert page_before["status"] == 200
+        form = c.post_form("/p/%s/reparse" % pid, {
+            "document_id": str(first), "source_file_id": str(sf), "parser": "pymupdf"})
+        assert form["status"] == 303, form["body"].decode()
         current = conn.execute("""SELECT id FROM documents WHERE source_file_id=%s
                                   AND is_current=true""", (sf,)).fetchone()[0]
-        assert str(current) == out["document_id"]
+        assert form["location"].endswith(str(current))
         assert c.get("/p/%s/doc/%s" % (pid, current))["status"] == 200
         page = c.get("/p/%s/reader" % pid)
-        assert page["status"] == 200 and out["document_id"].encode() in page["body"]
+        assert page["status"] == 200 and str(current).encode() in page["body"]
         # 重解析后的新文档也必须能添加手工 Evidence（不能只看旧 JSON document id）
         chunk = conn.execute("""SELECT id,body,locator FROM chunks WHERE document_id=%s
                                 ORDER BY ordinal LIMIT 1""", (current,)).fetchone()
@@ -486,5 +489,46 @@ def test_reparse_creates_new_version_and_reader_uses_current(e2e, tmp_path):
         assert add["status"] == 303, add["body"].decode()
         old = conn.execute("SELECT is_current FROM documents WHERE id=%s", (first,)).fetchone()[0]
         assert old is False
+    finally:
+        conn.close()
+
+
+def test_finding_revise_ui_preserves_evidence_and_history(e2e):
+    from test_b2_knowledge_brief import _seed
+    from unsheltered.services.project_sources import bind_source
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    create = c.post_form("/projects", {"name": "Finding Revise UI",
+                                       "research_question": "修订 finding"})
+    pid = create["location"].split("/p/")[1]
+    conn = _db(e2e)
+    try:
+        seed = _seed(conn)
+        bind_source(conn, pid, str(seed["sid"]), actor="e2e")
+        ev = conn.execute("""SELECT e.id FROM knowledge_evidence e
+                             JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                             WHERE u.source_id=%s ORDER BY e.created_at LIMIT 1""",
+                          (seed["sid"],)).fetchone()[0]
+        mk = c.post_form("/findings", {"research_id": pid, "project_id": pid,
+                                       "statement": "原始 Finding", "finding_type": "evidence_lead",
+                                       "evidence_id": str(ev)})
+        assert mk["status"] == 303, mk["body"].decode()
+        fid = mk["location"].rsplit("/", 1)[1]
+        rev = c.post_form("/findings/%s/revise" % fid, {
+            "statement": "修订后的 Finding", "reviewer": "alice",
+            "reason": "tighten wording"})
+        assert rev["status"] == 303, rev["body"].decode()
+        new_id = rev["location"].rsplit("/", 1)[1]
+        assert new_id != fid
+        n = conn.execute("""SELECT count(*) FROM finding_evidence WHERE finding_id=%s""",
+                         (new_id,)).fetchone()[0]
+        assert n >= 1
+        assert str(conn.execute("SELECT supersedes_finding_id FROM research_findings WHERE id=%s",
+                                (new_id,)).fetchone()[0]) == fid
+        page_old = c.get("/findings/%s" % fid)
+        assert page_old["status"] == 200 and b"Revise" in page_old["body"]
+        revs = conn.execute("SELECT detail FROM finding_revisions WHERE finding_id=%s",
+                            (new_id,)).fetchall()
+        assert any("revise" in (r[0] or {}).get("action", "") for r in revs)
     finally:
         conn.close()

@@ -216,8 +216,17 @@ def revise_finding(conn, finding_id: str, *, statement: str, reviewer: str,
                 supersedes_finding_id)
                VALUES (%s,%s,%s,%s,'pending_review',%s,%s) RETURNING id""",
             (old[0], old[1], old[2], statement, actor, finding_id)).fetchone()[0])
-        for eid in sorted(set(str(x) for x in (evidence_ids or []))):
-            _link_evidence(conn, new_id, eid)
+        if evidence_ids is None:
+            # Preserve the original evidence relations by default; a revision
+            # must not silently detach the evidence that justified the original.
+            for eid, relation in conn.execute(
+                    """SELECT evidence_id,relation FROM finding_evidence
+                       WHERE finding_id=%s ORDER BY evidence_id,relation""",
+                    (finding_id,)).fetchall():
+                _link_evidence(conn, new_id, str(eid), relation)
+        else:
+            for eid in sorted(set(str(x) for x in evidence_ids)):
+                _link_evidence(conn, new_id, eid)
         conn.execute(
             """INSERT INTO finding_revisions
                (finding_id,status,statement,detail)

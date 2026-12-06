@@ -88,9 +88,16 @@ def _persist(conn, parsing_run_id: str, outdir: str, manifest: Dict[str, str],
     version = conn.execute(
         "SELECT coalesce(max(version), 0) + 1 FROM documents WHERE source_file_id=%s",
         (source_file_id,)).fetchone()[0]
+    old_doc_ids = [r[0] for r in conn.execute(
+        "SELECT id FROM documents WHERE source_file_id=%s AND is_current",
+        (source_file_id,)).fetchall()]
     conn.execute(
         "UPDATE documents SET is_current=false WHERE source_file_id=%s AND is_current",
         (source_file_id,))
+    if old_doc_ids and conn.execute("SELECT to_regclass('public.chunk_embeddings')").fetchone()[0]:
+        conn.execute("""UPDATE chunk_embeddings SET status='stale'
+                        WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id=ANY(%s))""",
+                     (old_doc_ids,))
     document_id = conn.execute(
         """INSERT INTO documents
            (source_id, source_file_id, parsing_run_id, version, is_current, kind,

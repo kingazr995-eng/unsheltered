@@ -179,6 +179,7 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
         links = [("overview", "/p/" + pid, "Workspace"), ("sources", "/p/" + pid + "/sources", "Source Library"),
                  ("documents", "/p/" + pid + "/documents", "Documents"),
                  ("review", "/p/" + pid + "/review", "Evidence Review"),
+                 ("evidence-integrity", "/p/" + pid + "/evidence-integrity", "Evidence Integrity"),
                  ("knowledge", "/p/" + pid + "/knowledge", "Knowledge"),
                  ("analysis", "/p/" + pid + "/analysis", "Analysis"),
                  ("findings", "/p/" + pid + "/findings", "Findings"),

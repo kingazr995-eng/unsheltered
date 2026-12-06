@@ -520,6 +520,8 @@ def reader(conn, p, document_id, selected_chunk_id=None):
     if doc[5]:
         body += "<div class='toolbar'><a class='button small' target='_blank' href='/p/%s/file/%s'>Open original PDF</a><span class='meta'>source file served locally; no upload</span></div>" % (
             p["project_id"], ui.esc(doc[5]))
+        body += "<form class='toolbar' method='post' action='/p/%s/reparse'><input type='hidden' name='document_id' value='%s'><input type='hidden' name='source_file_id' value='%s'><label>Re-parse<select name='parser'><option value='pymupdf'>pymupdf</option><option value='pdfplumber'>pdfplumber</option></select></label><button class='alt small'>Re-parse document</button><span class='meta'>creates a new Document version; old vectors/evidence are not silently reused</span></form>" % (
+            p["project_id"], ui.esc(document_id), ui.esc(doc[5]))
     body += "<div class='reader'><nav class='reader-toc' aria-label='Chunk outline'><p class='meta'>CHUNKS / PAGE</p>%s</nav>" % (toc or "<p class='meta'>No chunks</p>")
     if selected:
         body += "<main class='reader-main' id='content'><div class='meta'>%s · %s · chunk %s</div><h2>%s</h2><div class='quote'>%s</div></main>" % (
@@ -768,30 +770,64 @@ def feeds_page(conn, p):
 
 
 def embeddings_page(conn, p, q=""):
-    from .services.embeddings import MODEL_NAME, vector_search
-    count = conn.execute("""SELECT count(*) FROM chunk_embeddings ce
-                            JOIN chunks c ON c.id=ce.chunk_id JOIN documents d ON d.id=c.document_id
-                            WHERE d.source_id=ANY(%s)""",
-                         ([x["source_id"] for x in p.get("sources", [])],)).fetchone()[0] if p.get("sources") else 0
+    from .services.embeddings import MODEL_NAME, MODEL_REVISION, vector_search
+    from .services.embedding_jobs import coverage, job_status
+    try:
+        cov = coverage(conn, p["project_id"])
+    except Exception:
+        cov = {"coverage": 0, "current_chunks": 0, "current_vectors": 0,
+               "missing": 0, "duplicate_vectors": 0, "stale_vectors": 0,
+               "other_model_vectors": 0}
+    jobs = conn.execute("""SELECT id,status,total_chunks,processed,created,skipped,failed,
+                                  last_error FROM embedding_jobs
+                           WHERE project_id=%s ORDER BY created_at DESC LIMIT 1""",
+                        (p["project_id"],)).fetchall()
     hits = []
     if q:
         try:
-            from .services.embeddings import vector_search
             hits = vector_search(conn, p["project_id"], q, top_k=10)
         except Exception:
             hits = []
-    body = ui.page_head("Embeddings", "Semantic index", "%s · vector(1024) · pgvector HNSW" % MODEL_NAME)
-    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>chunk vectors</div></div><div class='item'><div class='n'>1024</div><div class='l'>dimensions</div></div></div>" % count
-    body += "<div class='grid'><section class='panel col-6'><h2>Build index</h2><form method='post' action='/p/%s/embeddings/sync'><label>Chunk limit（单次最多 1000）<input name='limit' type='number' value='100' min='1' max='1000'></label><button>Embed current chunks</button></form><p class='meta'>Duplicate generation is skipped by chunk content SHA-256. Real fastembed ONNX model; no mock vectors.</p></section>" % p["project_id"]
-    body += "<aside class='panel col-6'><h2>Vector search</h2><form method='get' action='/p/%s/embeddings'><input name='q' value='%s' placeholder='语义检索'><button>Search</button></form>%s</aside></div>" % (
+    body = ui.page_head("Embeddings", "Semantic index", "%s · revision %s · vector(1024) · pgvector HNSW" % (
+        MODEL_NAME, MODEL_REVISION[:12]))
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>current chunks</div></div><div class='item'><div class='n'>%s</div><div class='l'>vectors</div></div><div class='item'><div class='n'>%s%%</div><div class='l'>coverage</div></div><div class='item'><div class='n'>%s</div><div class='l'>missing</div></div></div>" % (
+        cov.get("current_chunks"), cov.get("current_vectors"),
+        round(100 * float(cov.get("coverage", 0)), 2), cov.get("missing"))
+    body += "<div class='grid'><section class='panel col-6'><h2>Index</h2><form method='post' action='/p/%s/embeddings/job'><input type='hidden' name='action' value='start'><button>Start / resume incremental job</button></form><form method='post' action='/p/%s/embeddings/job'><input type='hidden' name='action' value='run'><label>Batches in this request<input name='batches' type='number' value='2' min='1' max='10'></label><button class='alt'>Run bounded batch</button></form><p class='meta'>Idempotent by chunk/content/model/project. Batch size fixed at 16; no formal-DB writes unless this environment is configured to it.</p></section>" % (p["project_id"], p["project_id"])
+    if jobs:
+        j = jobs[0]
+        body += "<section class='panel col-6'><h2>Latest job</h2><p class='mono'>%s</p><p>%s · processed %s / %s · created %s · skipped %s · failed %s</p><p class='meta'>%s</p></section>" % (
+            ui.esc(str(j[0])), ui.status_tag(j[1]), j[3], j[2], j[4], j[5], j[6], ui.esc(j[7] or ""))
+    else:
+        body += "<section class='panel col-6'><p class='meta'>No embedding job yet.</p></section>"
+    body += "<section class='panel'><h2>Vector search</h2><form method='get' action='/p/%s/embeddings'><input name='q' value='%s' placeholder='语义检索'><button>Search</button></form>%s</section>" % (
         p["project_id"], ui.esc(q),
-        "".join("<p><a href='/p/%s/doc/%s?chunk=%s'>%s · %s</a><br><span class='meta'>score distance %.4f</span></p>" % (
+        "".join("<p><a href='/p/%s/doc/%s?chunk=%s'>%s · %s</a><br><span class='meta'>distance %.4f</span></p>" % (
             p["project_id"], ui.esc(h["document_id"]), ui.esc(h["chunk_id"]),
             ui.esc(h["source_title"]), ui.esc(h["locator"]), h["distance"]) for h in hits)
         or ("<p class='meta'>No vector hit.</p>" if q else ""))
     return page("Embeddings", body, project=p, project_active="overview")
 
-
+def evidence_integrity_page(conn, p):
+    from .services.evidence_integrity import EvidenceIntegrityError, classify_evidence
+    try:
+        report = classify_evidence(conn, p["project_id"])
+        err = None
+    except Exception as exc:
+        report = {"total": 0, "counts": {}, "items": []}; err = str(exc)
+    body = ui.page_head("Evidence Integrity", "Locator completeness", "精确定位、引用待补、不可验证、失效来源分类；不伪造 span。")
+    if err:
+        body += "<div class='notice warn'>%s</div>" % ui.esc(err)
+    body += "<div class='status-strip'>%s</div>" % "".join(
+        "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (
+            report["counts"].get(k, 0), k) for k in ("precise", "quote_only", "unverifiable_quote", "source_missing", "stale_document"))
+    body += "<form class='toolbar' method='post' action='/p/%s/evidence-integrity'><button name='action' value='dry' class='alt small'>Dry-run repair</button><button name='action' value='repair' class='small'>Repair verifiable quote_only spans</button></form>" % p["project_id"]
+    rows = "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td class='serif'>%s</td><td>%s</td></tr>" % (
+        ui.esc(x["evidence_id"]), ui.status_tag(x["class"]), ui.esc(x.get("document_id") or ""),
+        ui.esc((x.get("quote") or "")[:140]), ui.esc(x.get("reason") or "")) for x in report["items"][:200])
+    body += "<section class='panel'><table><thead><tr><th>Evidence</th><th>Class</th><th>Document</th><th>Quote</th><th>Reason</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        rows or "<tr><td colspan='5'>No Evidence.</td></tr>")
+    return page("Evidence Integrity", body, project=p, project_active="review")
 
 
 def retrieval_page(conn, p, q=""):
@@ -819,6 +855,7 @@ def retrieval_page(conn, p, q=""):
             h.get("distance", h.get("rrf", 0))) for i, h in enumerate(hits))
         or "<p class='meta'>Search first; only hits from project-bound sources are shown.</p>")
     return page("Retrieval", body, project=p, project_active="overview")
+
 
 def report_models_page(conn, p):
     from .services.reports import list_reports
@@ -1596,6 +1633,7 @@ def finding_detail_page(conn, finding_id):
         body += "<form method='post' action='/findings/%s/confirm'><label>Reviewer<input name='reviewer' required></label><label>Human note<textarea name='human_note' rows='3'></textarea></label><button>Confirm finding</button></form>" % ui.esc(f["id"])
         body += "<form method='post' action='/findings/%s/reject'><label>Reviewer<input name='reviewer' required></label><label>Reason<input name='reason' required></label><button class='ghost'>Reject</button></form>" % ui.esc(f["id"])
     body += "<form method='post' action='/findings/%s/evidence'><label>Evidence ID<input name='evidence_id' required></label><label>Relation<select name='relation'><option>supports</option><option>refutes</option><option>context</option></select></label><button class='small'>Add evidence</button></form>" % ui.esc(f["id"])
+    body += "<h2>Revise</h2><form method='post' action='/findings/%s/revise'><label>New statement<textarea name='statement' rows='4' required>%s</textarea></label><label>Reviewer<input name='reviewer' required></label><label>Reason<input name='reason' required></label><button class='alt'>Create revision</button></form><p class='meta'>Revision creates a new pending Finding; original evidence links are preserved and supersession is recorded.</p>" % (ui.esc(f["id"]), ui.esc(f["statement"]))
     body += "</aside></div>"
     return page("Finding", body, active="/findings")
 
@@ -1840,6 +1878,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(text, 200, ctype)
                     if parts[2] == "review":
                         return self._send(review_page(conn, p, (q.get("evidence_id") or [None])[0]))
+                    if parts[2] == "evidence-integrity":
+                        return self._send(evidence_integrity_page(conn, p))
                     if parts[2] in ("analysis", "conflicts"):
                         return self._send(analysis_page(conn, p))
                     if parts[2] == "candidates":
@@ -1966,6 +2006,22 @@ class Handler(BaseHTTPRequestHandler):
                         project_id=fget(form, "project_id", "") or None,
                         evidence_ids=[fget(form, "evidence_id", "")] if fget(form, "evidence_id", "") else [],
                         actor="web")
+                    return self._redirect("/findings/" + f["id"])
+                finally:
+                    conn.close()
+            if len(parts) == 3 and parts[0] == "findings" and parts[2] == "revise":
+                from .services.findings import FindingError, revise_finding
+                conn = conn_ctx()
+                try:
+                    finding_project = _finding_project(conn, parts[1])
+                    if user is not None and not local_auth.can(user["username"],
+                                                               finding_project, "write"):
+                        return self._error("Forbidden", 403)
+                    reviewer = (user["username"] if user is not None
+                                else fget(form, "reviewer", ""))
+                    f = revise_finding(conn, parts[1], statement=fget(form, "statement", ""),
+                                       reviewer=reviewer, reason=fget(form, "reason", ""),
+                                       actor="web", evidence_ids=None)
                     return self._redirect("/findings/" + f["id"])
                 finally:
                     conn.close()
@@ -2142,6 +2198,28 @@ class Handler(BaseHTTPRequestHandler):
                             or "<tr><td colspan='3'>No source in project metadata.</td></tr>")
                         body += "<p><a href='/p/%s/sources'>← Sources</a></p>" % p["project_id"]
                         return self._send(page("A1 backfill", body, project=p, project_active="sources"))
+                    if parts[2] == "reparse":
+                        from .services.parse import parse_document
+                        doc_id = fget(form, "document_id", "")
+                        sfid = fget(form, "source_file_id", "")
+                        row = conn.execute("""SELECT d.source_id FROM documents d
+                                              WHERE d.id=%s AND d.source_file_id=%s""",
+                                           (doc_id, sfid)).fetchone()
+                        if not row:
+                            return self._error("Document/Source 不属于该项目或不存在", 404)
+                        try:
+                            from .services.project_sources import assert_source
+                            assert_source(conn, pid, str(row[0]))
+                        except Exception:
+                            return self._error("Document 不属于该项目", 403)
+                        out = parse_document(conn, sfid, parser=fget(form, "parser", "pymupdf"),
+                                             actor="web-reparse", new_run=True)
+                        return self._redirect("/p/%s/doc/%s" % (pid, out["document_id"]))
+                    if parts[2] == "evidence-integrity":
+                        from .services.evidence_integrity import repair_spans
+                        dry = fget(form, "action", "dry") != "repair"
+                        out = repair_spans(conn, pid, dry_run=dry, actor="web")
+                        return self._redirect("/p/%s/evidence-integrity" % pid)
                     if parts[2] == "manual":
                         return self._manual(conn, p, form)
                     if parts[2] == "review":

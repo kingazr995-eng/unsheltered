@@ -328,7 +328,8 @@ def test_project_route_permission_matrix(authweb):
     auth.grant_project("admin", p1, "viewer", "viewer", path=authweb["auth_file"])
     suffixes = ["", "sources", "documents", "reader", "review", "analysis",
                 "findings", "reports", "feeds", "embeddings", "retrieval",
-                "candidates", "operations", "knowledge", "tasks", "ai"]
+                "candidates", "operations", "knowledge", "tasks", "ai",
+                "evidence-integrity"]
     for suffix in suffixes:
         path = "/p/%s" % p1 + (("/" + suffix) if suffix else "")
         assert anon.get(path)["status"] == 401, path
@@ -346,6 +347,8 @@ def test_project_route_permission_matrix(authweb):
     assert viewer.post("/p/%s/reports/generate" % p1, {})["status"] == 403
     assert viewer.post("/p/%s/conflicts" % p1, {
         "issue": "x", "claim_a": "a", "claim_b": "b"})["status"] == 403
+    assert viewer.post("/p/%s/reparse" % p1, {})["status"] == 403
+    assert viewer.post("/p/%s/evidence-integrity" % p1, {})["status"] == 403
     # 全局管理员页面仍然只允许 admin；普通研究者走项目内页面。
     assert alice.get("/sources")["status"] == 403
     assert alice.get("/api/diagnostics")["status"] == 403

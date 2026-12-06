@@ -35,3 +35,4 @@
 036_chunk_embeddings.sql
 037_embedding_versions_projects.sql
 038_retrieval_candidates.sql
+039_embedding_jobs.sql
