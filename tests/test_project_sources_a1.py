@@ -134,3 +134,19 @@ def test_db_blocks_cross_project_relation_and_supersede(conn, tmp_path):
                 (research_id,project_id,finding_type,statement,status,supersedes_finding_id)
                 VALUES (%s,%s,'evidence_lead','cross','pending_review',%s)""",
                 (p2["project_id"], p2["project_id"], f1["id"]))
+
+
+def test_backfill_preview_dry_run_then_apply(conn, tmp_path):
+    from unsheltered.services.project_sources import backfill_preview
+    p = proj.create_project(name="backfill-preview", research_question="b", root=str(tmp_path))
+    seed, _ev = _evidence(conn)
+    p["sources"] = [{"source_id": str(seed["sid"]), "title": "legacy"}]
+    proj.save_project(p, root=str(tmp_path))
+    preview = backfill_preview(conn, p)
+    assert preview["dry_run"] is True
+    assert preview["would_bind"] == 1 and preview["already_bound"] == 0
+    assert source_ids(conn, p["project_id"]) == []      # dry-run 不写库
+    from unsheltered.services.project_sources import backfill_project
+    assert backfill_project(conn, p) == 1
+    preview2 = backfill_preview(conn, p)
+    assert preview2["already_bound"] == 1 and preview2["would_bind"] == 0

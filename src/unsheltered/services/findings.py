@@ -148,6 +148,13 @@ def confirm_finding(conn, finding_id: str, *, reviewer: str, human_note: str = "
             raise FindingError("Finding 的 supporting Evidence 没有 accepted 最新审核")
         if row[2] == "verified_fact" and not human_note:
             raise FindingError("verified_fact 确认必须提供 human_note")
+        # Q1–Q10：把研究质量规则放进真实确认路径，而不是只存在于 benchmark 期望值里。
+        from .claim_quality import evaluate_finding
+        quality = evaluate_finding(conn, finding_id)
+        if quality.get("blocked"):
+            detail = "；".join("%s %s" % (i["rule"], i["message"])
+                              for i in quality.get("issues", []) if i["severity"] == "block")
+            raise FindingError("研究质量规则拒绝确认：%s" % detail)
         conn.execute(
             """UPDATE research_findings
                SET status='confirmed', reviewer=%s, human_note=%s, updated_at=now()
@@ -157,7 +164,11 @@ def confirm_finding(conn, finding_id: str, *, reviewer: str, human_note: str = "
                (finding_id,status,statement,reviewer,human_note,detail)
                VALUES (%s,'confirmed',%s,%s,%s,%s)""",
             (finding_id, row[3], reviewer, human_note or None,
-             json.dumps({"action": "confirm", "actor": actor})))
+             json.dumps({"action": "confirm", "actor": actor,
+                         "quality_rules": [i["rule"] for i in quality.get("issues", [])],
+                         "quality_warnings": [i["message"] for i in quality.get("issues", [])
+                                              if i["severity"] == "warning"]},
+                        ensure_ascii=False)))
         conn.execute(
             """INSERT INTO audit_log (actor,action,entity,entity_id,detail)
                VALUES (%s,'finding.confirm','research_findings',%s,%s)""",

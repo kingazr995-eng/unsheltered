@@ -86,3 +86,22 @@ def backfill_project(conn, project: dict, actor: str = "backfill") -> int:
         bind_source(conn, project["project_id"], sid, actor=actor)
         count += 1
     return count
+
+
+def backfill_preview(conn, project: dict) -> dict:
+    """A1 backfill dry-run：只读，列出项目 JSON 中存在但尚未正式绑定的 Source。"""
+    items, bound = [], 0
+    for item in project.get("sources", []) or []:
+        sid = item.get("source_id")
+        if not sid:
+            continue
+        exists = conn.execute(
+            """SELECT 1 FROM project_sources WHERE project_id=%s AND source_id=%s""",
+            (project["project_id"], str(sid))).fetchone()
+        if exists:
+            bound += 1
+        items.append({"source_id": str(sid), "title": item.get("title"),
+                      "already_bound": bool(exists)})
+    return {"project_id": project["project_id"], "items": items,
+            "total": len(items), "already_bound": bound,
+            "would_bind": len(items) - bound, "dry_run": True}

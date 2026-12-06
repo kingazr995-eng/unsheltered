@@ -197,14 +197,17 @@ def list_conflicts(conn, project_id: str, *, status: Optional[str] = None) -> Li
     if status:
         clauses.append("status=%s"); params.append(status)
     rows = conn.execute("""SELECT id,project_id,legacy_key,issue,description,conflict_type,
-                                  status,version,created_at,updated_at,resolved_by,resolved_at
+                                  status,version,created_at,updated_at,resolved_by,resolved_at,
+                                  claim_a,claim_b,resolution,resolution_reason
                            FROM conflicts WHERE %s ORDER BY created_at DESC""" % " AND ".join(clauses),
                         tuple(params)).fetchall()
     return [{"id": str(r[0]), "project_id": r[1], "legacy_key": r[2], "issue": r[3],
              "description": r[4], "conflict_type": r[5], "status": r[6],
              "version": r[7], "created_at": r[8].isoformat(),
              "updated_at": r[9].isoformat(), "resolved_by": r[10],
-             "resolved_at": r[11].isoformat() if r[11] else None} for r in rows]
+             "resolved_at": r[11].isoformat() if r[11] else None,
+             "claim_a": r[12], "claim_b": r[13], "resolution": r[14],
+             "resolution_reason": r[15]} for r in rows]
 
 
 def get_conflict(conn, conflict_id: str, *, project_id: Optional[str] = None) -> Dict[str, Any]:
