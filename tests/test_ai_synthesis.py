@@ -13,6 +13,16 @@ from unsheltered.services.evidence_store import record_review
 from unsheltered.services.findings import create_finding, confirm_finding
 from unsheltered.services.project_sources import bind_source
 from unsheltered.services.reports import get_version
+from test_gateway_integration import build, payload
+from unsheltered.transport import FakeTransport
+from dbtest import open_guarded
+
+
+@pytest.fixture
+def db(pg_env):
+    conn = open_guarded(pg_env["settings"], pg_env["pgdata"], autocommit=True)
+    yield conn
+    conn.close()
 
 
 class FakeGateway:
@@ -21,7 +31,7 @@ class FakeGateway:
         self.text = text
         self.calls = []
     def call(self, messages, params=None, **kwargs):
-        self.calls.append((messages, params))
+        self.calls.append((messages, params, kwargs))
         return SimpleNamespace(status="success", request_id="fake-request",
                                completion=SimpleNamespace(text=self.text, usage=None),
                                error=None)
@@ -67,6 +77,8 @@ def test_ai_synthesis_persists_evidence_linked_report(conn, tmp_path):
     assert any(p.get("evidence_id") == eid for s in v["sections"] for p in s["paragraphs"])
     assert "AI 执行摘要" in [s["title"] for s in v["sections"]]
     assert gateway.calls and gateway.calls[0][1]["max_tokens"] == 4096
+    assert gateway.calls[0][2]["prompt_version_id"] is None
+    assert len(gateway.calls[0][2]["prompt_sha256"]) == 64
 
 
 def test_synthesis_validation_rejects_unknown_ids():
@@ -89,3 +101,11 @@ def test_build_input_excludes_non_accepted_evidence(conn, tmp_path):
     record_review(conn, eid, "needs_revision", "synthesis-test", "changed mind")
     with pytest.raises(SynthesisError):
         build_input(conn, pid, [fid])
+
+
+def test_real_gateway_accepts_prompt_sha_without_prompt_uuid(db):
+    gateway, transport = build(db, [FakeTransport.json(200, payload("ok"))])
+    result = gateway.call([{"role": "user", "content": "x"}],
+                          prompt_version_id=None,
+                          prompt_sha256="a" * 64)
+    assert result.ok

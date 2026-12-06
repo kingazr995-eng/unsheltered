@@ -6,6 +6,7 @@ belong to the project. A real call requires the normal audit/budget Gateway.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -131,8 +132,8 @@ def synthesize(conn, *, project_id: str, title: str,
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": _prompt(data)}]
     result = gateway.call(messages, params={"max_tokens": 4096, "temperature": 0.2},
-                          prompt_version_id=PROMPT_VERSION,
-                          prompt_sha256=__import__("hashlib").sha256(SYSTEM_PROMPT.encode()).hexdigest())
+                          prompt_version_id=None,
+                          prompt_sha256=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest())
     if result.status != "success" or not result.completion:
         raise SynthesisError("AI 调用失败：%s" % (result.error or result.status))
     text = result.completion.text or ""
