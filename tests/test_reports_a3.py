@@ -156,3 +156,58 @@ def test_report_ui_renders_versions_and_paragraph_trace(conn, tmp_path):
     assert "发现" in detail and "这是有证据支持的结论" in detail
     assert fid in detail and eid in detail
     assert "Create version" in detail and "Versions" in detail
+
+
+def test_generate_formal_report_from_findings_traceability(conn, tmp_path):
+    from unsheltered.services.conflicts import resolve_conflict
+    from unsheltered.services.reports import (
+        generate_from_findings, render_version_markdown,
+    )
+    p = _project(tmp_path)
+    eid, fid = _data(conn, p)
+    c = create_conflict(conn, project_id=p["project_id"], issue="口径冲突",
+                        claim_a="A 来源 100", claim_b="B 来源 120",
+                        conflict_type="value", actor="alice",
+                        evidence=[{"evidence_id": eid, "side": "a"}])
+    resolve_conflict(conn, c["id"], status="retained", resolution="口径差异，保留",
+                     reviewer="alice", reason="scope", project_id=p["project_id"])
+    v = generate_from_findings(conn, project_id=p["project_id"], title="正式报告",
+                               project=p, actor="alice")
+    titles = [s["title"] for s in v["sections"]]
+    assert titles[0] == "研究问题"
+    assert any(t.startswith("发现 1：") for t in titles)
+    assert "跨来源比较与冲突" in titles and "来源清单" in titles
+    # 每条结论段落必须能回溯到 Finding / Evidence。
+    claim_para = next(par for s in v["sections"] if s["title"].startswith("发现 1：")
+                      for par in s["paragraphs"] if par["finding_id"] == fid)
+    assert claim_para["relation"] == "claim"
+    evidence_para = next(par for s in v["sections"] if s["title"].startswith("发现 1：")
+                         for par in s["paragraphs"] if par["evidence_id"] == eid)
+    assert evidence_para["finding_id"] == fid
+    assert evidence_para["locator"]
+    # 冲突必须以 report_conflicts 进入同一版本。
+    assert any(x["conflict_id"] == c["id"] for x in v["conflicts"])
+    assert v["findings"] and v["evidence"]
+    md = render_version_markdown(conn, v["id"])
+    assert "evidence_id=%s" % eid in md and "finding_id=%s" % fid in md
+    assert "正式报告" in md
+    # 影响分析：未变化 → stale False
+    imp = impact_analysis(conn, v["id"])
+    assert imp["stale"] is False
+    # 另一个项目不能借用该 report_id 生成版本。
+    other = _project(tmp_path)
+    with pytest.raises(ReportError):
+        generate_from_findings(conn, project_id=other["project_id"], title="x",
+                               project=other, report_id=v["report_id"])
+
+
+def test_generate_formal_report_rejects_pending_finding(conn, tmp_path):
+    from unsheltered.services.reports import generate_from_findings
+    p = _project(tmp_path)
+    eid, fid = _data(conn, p)
+    pending = create_finding(conn, research_id=p["project_id"], project_id=p["project_id"],
+                             statement="未确认", finding_type="evidence_lead",
+                             evidence_ids=[eid])
+    with pytest.raises(ReportError):
+        generate_from_findings(conn, project_id=p["project_id"], title="x",
+                               finding_ids=[pending["id"]], project=p)

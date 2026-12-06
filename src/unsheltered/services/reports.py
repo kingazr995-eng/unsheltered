@@ -325,3 +325,231 @@ def import_legacy_project(conn, project: Dict[str, Any], *, actor: str = "backfi
                              "error": "%s: %s" % (type(exc).__name__, exc)})
     return {"project_id": project_id, "created": created, "skipped": 0,
             "failures": failures, "dry_run": False}
+
+
+# ---------------------------------------------------------------------------
+# A3: Findings/Evidence/Conflict → formal Report（统一模型，不再平行写 JSON）
+# ---------------------------------------------------------------------------
+def _confirmed_findings(conn, project_id: str, finding_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """读取可进入正式报告的 Finding：confirmed + 至少一条 accepted 支持证据。"""
+    from .findings import finding_detail
+    if finding_ids:
+        ids = []
+        for fid in finding_ids:
+            row = conn.execute(
+                "SELECT id FROM research_findings WHERE id=%s AND project_id=%s",
+                (str(fid), project_id)).fetchone()
+            if not row:
+                raise ReportError("Finding 不属于项目或不存在：%s" % fid)
+            ids.append(str(fid))
+    else:
+        ids = [str(r[0]) for r in conn.execute(
+            """SELECT id FROM research_findings
+               WHERE project_id=%s AND status='confirmed'
+               ORDER BY created_at, id""", (project_id,)).fetchall()]
+    out = []
+    for fid in ids:
+        f = finding_detail(conn, fid)
+        if f["status"] != "confirmed":
+            raise ReportError("报告只能使用 confirmed Finding：%s" % fid)
+        supports = [e for e in f["evidences"] if e["relation"] == "supports"]
+        accepted = [e for e in supports
+                    if (e.get("latest_review") or {}).get("decision") == "accepted"]
+        if not supports:
+            raise ReportError("Finding 没有 supporting Evidence：%s" % fid)
+        if not accepted:
+            raise ReportError("Finding 没有 accepted supporting Evidence：%s" % fid)
+        if any((e.get("latest_review") or {}).get("decision") == "rejected"
+               for e in f["evidences"]):
+            raise ReportError("Finding 引用了已拒绝 Evidence：%s" % fid)
+        f["_accepted_supports"] = accepted
+        out.append(f)
+    return out
+
+
+def generate_from_findings(conn, *, project_id: str, title: str,
+                           finding_ids: Optional[List[str]] = None,
+                           project: Optional[Dict[str, Any]] = None,
+                           actor: str = "human", report_id: Optional[str] = None,
+                           change_summary: str = "") -> Dict[str, Any]:
+    """用已确认 Findings 生成正式 ReportVersion（Section/Paragraph 带追溯引用）。
+
+    这是"研究综合 → 报告"的业务入口：不写 JSON 副本，不绕过 Evidence Review，
+    不把未确认 Finding 或 pending Evidence 写成结论。
+    """
+    try:
+        assert_project(conn, project_id)
+    except ProjectBindingError as exc:
+        raise ReportError(str(exc)) from None
+    findings = _confirmed_findings(conn, project_id, finding_ids)
+    if not findings:
+        raise ReportError("没有可作为报告内容的 confirmed Finding")
+
+    meta = project or {}
+    sections: List[Dict[str, Any]] = []
+    sections.append({"title": "研究问题", "paragraphs": [
+        {"body": meta.get("research_question") or "（项目未填写研究问题）"}]})
+    method = meta.get("method") or "资料入库 → 解析 → 检索 → Evidence 审核 → Finding → 报告"
+    scope = meta.get("scope") or ""
+    sections.append({"title": "研究范围与方法", "paragraphs": [
+        {"body": "研究范围：%s。方法：%s。" % (scope or "未单独限定", method)},
+        {"body": "本报告只使用经人工审核接受的 Evidence 和已确认的 Finding；"
+                 "pending/rejected Evidence 与被拒绝的 Finding 不进入结论。"},
+    ]})
+
+    for idx, f in enumerate(findings, 1):
+        paragraphs = [{"body": f["statement"], "finding_id": f["id"],
+                       "relation": "claim"}]
+        for e in f["evidences"]:
+            if e["relation"] not in ("supports", "refutes", "context"):
+                continue
+            if (e.get("latest_review") or {}).get("decision") == "rejected":
+                continue
+            if e["relation"] == "supports" and (e.get("latest_review") or {}).get("decision") != "accepted":
+                continue
+            label = {"supports": "支持证据", "refutes": "反驳证据",
+                     "context": "背景证据"}[e["relation"]]
+            paragraphs.append({
+                "body": "%s：%s — %s（%s）" % (label, e["quote"],
+                                              e["source_title"], e["locator"]),
+                "finding_id": f["id"], "evidence_id": e["evidence_id"],
+                "relation": e["relation"], "locator": e["locator"]})
+        if any(e["relation"] == "refutes" for e in f["evidences"]):
+            paragraphs.append({
+                "body": "注意：该 Finding 存在反驳证据，结论不是单边支持；"
+                        "报告保留反证，不将其合并为确定事实。",
+                "finding_id": f["id"], "relation": "inference"})
+        heading = "发现 %d：%s" % (idx, (f["statement"] or "")[:60])
+        sections.append({"title": heading, "paragraphs": paragraphs})
+
+    # 多来源比较：说明每个来源支撑了哪些 Finding，不做跨年份/跨层级合并。
+    by_source: Dict[str, List[str]] = {}
+    for f in findings:
+        for e in f["evidences"]:
+            if e["relation"] not in ("supports", "refutes", "context"):
+                continue
+            by_source.setdefault(e["source_title"], []).append(f["statement"])
+    compare_paras = []
+    for source_title, statements in sorted(by_source.items()):
+        uniq = list(dict.fromkeys(statements))
+        compare_paras.append({
+            "body": "来源《%s》支撑 %d 条 Finding：%s" % (
+                source_title, len(uniq), "；".join(x[:80] for x in uniq))})
+    compare_paras.append({
+        "body": "不同来源的数值按年份、统计口径和地理层级分别引用；"
+                "报告不把跨年份数据合成单一数值，也不把县级数据外推为州级结论。"})
+    sections.append({"title": "多来源比较", "paragraphs": compare_paras})
+
+    # 判断层级：事实、证据线索、推断、研究假设分开计数。
+    type_counts: Dict[str, int] = {}
+    for f in findings:
+        type_counts[f["finding_type"]] = type_counts.get(f["finding_type"], 0) + 1
+    labels = {"verified_fact": "已验证事实", "evidence_lead": "证据线索",
+              "inference": "推断", "research_hypothesis": "研究假设", "unknown": "未知"}
+    hierarchy = "；".join("%s %d 条" % (labels.get(k, k), v)
+                          for k, v in sorted(type_counts.items()))
+    sections.append({"title": "判断层级", "paragraphs": [
+        {"body": "本报告包含：%s。" % hierarchy},
+        {"body": "verified_fact 需要人工 reviewer、human_note 与 verified span；"
+                 "research_hypothesis 是待检验目标或假设，不是已实现结果。"},
+    ]})
+
+    from .conflicts import get_conflict, list_conflicts
+    conflict_rows = [get_conflict(conn, c["id"], project_id=project_id)
+                     for c in list_conflicts(conn, project_id)]
+    conflict_paras = []
+    for c in conflict_rows:
+        a = next((e for e in c["evidence"] if e["side"] == "a"), None)
+        body = "冲突：%s。一方：%s；另一方：%s。状态：%s。" % (
+            c["issue"], c["claim_a"], c["claim_b"], c["status"])
+        if c.get("resolution"):
+            body += "处理：%s。" % c["resolution"]
+        if c.get("resolution_reason"):
+            body += "理由：%s。" % c["resolution_reason"]
+        if a:
+            body += "原始证据：%s — %s（%s）。" % (a["quote"], a["source_title"], a["locator"])
+        conflict_paras.append({"body": body,
+                               "evidence_id": a["evidence_id"] if a else None,
+                               "relation": "context" if a else None})
+    sections.append({"title": "跨来源比较与冲突",
+                     "paragraphs": conflict_paras or [
+                         {"body": "本项目当前没有已记录的跨来源冲突。"}]})
+
+    limitation = ["本报告的结论只覆盖已确认 Finding 与其支持 Evidence。"]
+    if conflict_rows:
+        unresolved = [c for c in conflict_rows if c["status"] == "unresolved"]
+        limitation.append("未解决冲突 %d 项，保留在报告中，不强行合并。" % len(unresolved))
+    limitation.append("没有原始引文的模型推断不得视为已验证事实。")
+    limitation.append("统计口径、时间范围与地理层级以各来源原文为准。")
+    sections.append({"title": "不确定性与局限",
+                     "paragraphs": [{"body": x} for x in limitation]})
+
+    sections.append({"title": "结论", "paragraphs": [{
+        "body": "本报告不新增未经证据支持的结论。结论由以下 confirmed Finding 组成："
+                + "；".join("%s（证据 %d 条）" % (f["statement"][:80], len(f["evidences"]))
+                            for f in findings),
+        "relation": "inference"}]})
+
+    src_rows = conn.execute(
+        """SELECT s.id,s.title,s.kind,s.year,d.id
+           FROM project_sources ps
+           JOIN sources s ON s.id=ps.source_id
+           LEFT JOIN documents d ON d.source_id=s.id AND d.is_current
+           WHERE ps.project_id=%s ORDER BY s.title""", (project_id,)).fetchall()
+    def _display_year(row):
+        if row[3]:
+            return row[3]
+        import re as _re
+        m = _re.search(r"(19|20)\d{2}", row[1] or "")
+        return (m.group(0) + "（题名）") if m else "年份未记录"
+
+    sections.append({"title": "来源清单", "paragraphs": [
+        {"body": "%s · %s · %s · source_id=%s%s" % (
+            r[1], r[2], _display_year(r), r[0],
+            (" · document_id=" + str(r[4])) if r[4] else "")}
+        for r in src_rows] or [{"body": "未登记来源。"}]})
+
+    if report_id is None:
+        report = create_report(conn, project_id=project_id,
+                               title=title or "研究报告", report_type="research",
+                               actor=actor)
+        report_id = report["id"]
+    else:
+        get_report(conn, report_id, project_id=project_id)
+
+    refs = [{"conflict_id": c["id"],
+             "role": "unresolved" if c["status"] == "unresolved" else
+                     ("retained" if c["status"] == "retained" else "resolved")}
+            for c in conflict_rows]
+    return create_version(conn, report_id, sections=sections, actor=actor,
+                          change_summary=change_summary or
+                          "generated from %d confirmed findings" % len(findings),
+                          conflicts=refs)
+
+
+def render_version_markdown(conn, version_id: str) -> str:
+    """把正式 ReportVersion 渲染为 Markdown；每条引用带 evidence/source 坐标。"""
+    v = get_version(conn, version_id)
+    report = get_report(conn, v["report_id"])
+    lines = ["# %s" % report["title"], "",
+             "> Report v%s · status=%s · created_by=%s · id=%s" % (
+                 v["version"], v["status"], v["created_by"], v["id"]), ""]
+    for s in v["sections"]:
+        lines.append("## %s" % s["title"])
+        for p in s["paragraphs"]:
+            lines.append(p["body"])
+            refs = []
+            if p.get("finding_id"):
+                refs.append("finding_id=%s" % p["finding_id"])
+            if p.get("evidence_id"):
+                refs.append("evidence_id=%s" % p["evidence_id"])
+            if p.get("locator"):
+                refs.append("locator=%s" % p["locator"])
+            if refs:
+                lines.append("_[%s]_" % " · ".join(refs))
+            lines.append("")
+    if v["conflicts"]:
+        lines.append("## 引用冲突索引")
+        for c in v["conflicts"]:
+            lines.append("- conflict_id=%s role=%s" % (c["conflict_id"], c["role"]))
+    return "\n".join(lines) + "\n"
