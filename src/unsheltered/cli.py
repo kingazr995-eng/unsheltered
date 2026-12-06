@@ -656,6 +656,32 @@ def cmd_g2a_brief(args) -> int:
     return 0
 
 
+def cmd_ai_synthesis(args) -> int:
+    """Guardrailed real DeepSeek synthesis; requires explicit --confirm-paid."""
+    from .db import connect
+    from .services.ai_synthesis import SynthesisError, synthesize
+
+    if not args.confirm_paid:
+        print("AI synthesis 会发送真实资料并产生 API 费用；需显式 --confirm-paid。",
+              file=sys.stderr)
+        return 2
+    if not os.environ.get("DEEPSEEK_API_KEY"):
+        print("DEEPSEEK_API_KEY 未配置；未发起调用。", file=sys.stderr)
+        return 2
+    settings = load_settings()
+    conn = connect(settings, autocommit=True)
+    try:
+        result = synthesize(conn, project_id=args.project_id, title=args.title,
+                            actor=args.actor, report_id=args.report_id)
+    except SynthesisError as exc:
+        print("AI synthesis 失败：%s" % exc, file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print(json.dumps(result, ensure_ascii=False, default=str))
+    return 0
+
+
 def cmd_web(args) -> int:
     from .web import serve
     return serve(host=args.host, port=args.port)
@@ -1185,6 +1211,17 @@ def main(argv=None) -> int:
     brief.add_argument("--out", required=True)
     brief.add_argument("--limit", type=int, default=5)
     brief.set_defaults(func=cmd_g2a_brief)
+
+    ai = sub.add_parser("ai", help="AI 研究生产")
+    ai_sub = ai.add_subparsers(dest="ai_cmd", required=True)
+    syn = ai_sub.add_parser("synthesize", help="用 DeepSeek 生成证据链接的研究综合报告")
+    syn.add_argument("--project-id", required=True)
+    syn.add_argument("--title", required=True)
+    syn.add_argument("--actor", default="ai-synthesis")
+    syn.add_argument("--report-id")
+    syn.add_argument("--confirm-paid", action="store_true",
+                     help="明确确认发送资料并产生真实 API 费用")
+    syn.set_defaults(func=cmd_ai_synthesis)
 
     args = parser.parse_args(argv)
     try:
