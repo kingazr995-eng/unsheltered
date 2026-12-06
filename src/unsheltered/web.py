@@ -2374,12 +2374,18 @@ class Handler(BaseHTTPRequestHandler):
     def _manual(self, conn, p, form):
         chunk_id = fget(form, "chunk_id", "")
         row = conn.execute(
-            """SELECT c.id,c.document_id,c.body,c.locator
+            """SELECT c.id,c.document_id,c.body,c.locator,d.source_id
                FROM chunks c JOIN documents d ON d.id=c.document_id
-               WHERE c.id=%s AND d.id = ANY(%s)""",
-            (chunk_id, p.get("documents", []))).fetchone()
+               WHERE c.id=%s""", (chunk_id,)).fetchone()
         if not row:
-            raise ValueError("chunk 不在本项目文档中")
+            raise ValueError("chunk 不存在")
+        from .services.project_sources import ProjectBindingError, assert_source
+        try:
+            assert_source(conn, p["project_id"], str(row[4]))
+        except ProjectBindingError:
+            # 没有正式绑定的 legacy 项目才回退到 JSON 文档列表。
+            if str(row[1]) not in [str(x) for x in p.get("documents", [])]:
+                raise ValueError("chunk 不在本项目文档中") from None
         body, locator = row[2] or "", row[3]
         quote = (fget(form, "quote") or "").strip()
         if not quote:
@@ -2393,13 +2399,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("statement 不能为空")
         fingerprint = hashlib.sha256(("%s|%s|%s|%s" % (p["project_id"], chunk_id, quote, statement)).encode("utf-8")).hexdigest()
         code = "MAN-%s-%s" % (p["project_id"].split("-")[-1], fingerprint[:8])
-        from .services.project_sources import ProjectBindingError, assert_source
-        source_id = str(conn.execute("SELECT source_id FROM documents WHERE id=%s",
-                                     (row[1],)).fetchone()[0])
-        try:
-            assert_source(conn, p["project_id"], source_id)
-        except ProjectBindingError as exc:
-            raise ValueError("Source 不属于当前项目") from None
+        source_id = str(row[4])
         item = {
             "item_id": str(uuid.uuid4()),
             "source_id": source_id,

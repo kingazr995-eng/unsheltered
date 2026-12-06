@@ -475,6 +475,15 @@ def test_reparse_creates_new_version_and_reader_uses_current(e2e, tmp_path):
         assert c.get("/p/%s/doc/%s" % (pid, current))["status"] == 200
         page = c.get("/p/%s/reader" % pid)
         assert page["status"] == 200 and out["document_id"].encode() in page["body"]
+        # 重解析后的新文档也必须能添加手工 Evidence（不能只看旧 JSON document id）
+        chunk = conn.execute("""SELECT id,body,locator FROM chunks WHERE document_id=%s
+                                ORDER BY ordinal LIMIT 1""", (current,)).fetchone()
+        add = c.post_form("/p/%s/manual" % pid, {
+            "document_id": current, "chunk_id": chunk[0],
+            "quote": chunk[1][:60].strip(), "statement": "重解析后手工证据",
+            "claim_type": "direct_quote", "source_quality": "primary",
+            "freshness": "period"})
+        assert add["status"] == 303, add["body"].decode()
         old = conn.execute("SELECT is_current FROM documents WHERE id=%s", (first,)).fetchone()[0]
         assert old is False
     finally:
