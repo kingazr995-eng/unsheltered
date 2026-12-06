@@ -459,20 +459,30 @@ def generate_from_findings(conn, *, project_id: str, title: str,
                      for c in list_conflicts(conn, project_id)]
     conflict_paras = []
     for c in conflict_rows:
-        a = next((e for e in c["evidence"] if e["side"] == "a"), None)
-        if a:
+        def accepted_side(side):
+            e = next((x for x in c["evidence"] if x["side"] == side), None)
+            if not e:
+                return None
             rev = conn.execute("SELECT decision FROM v_evidence_latest_review WHERE evidence_id=%s",
-                               (a["evidence_id"],)).fetchone()
-            if not rev or rev[0] != "accepted":
-                a = None
-        body = "冲突：%s。一方：%s；另一方：%s。状态：%s。" % (
-            c["issue"], c["claim_a"], c["claim_b"], c["status"])
-        if c.get("resolution"):
-            body += "处理：%s。" % c["resolution"]
-        if c.get("resolution_reason"):
-            body += "理由：%s。" % c["resolution_reason"]
-        if a:
-            body += "原始证据：%s — %s（%s）。" % (a["quote"], a["source_title"], a["locator"])
+                               (e["evidence_id"],)).fetchone()
+            return e if rev and rev[0] == "accepted" else None
+        a, b = accepted_side("a"), accepted_side("b")
+        if not (a and b):
+            # Both sides must be accepted before any numeric conflict claim is
+            # repeated in a formal report.
+            body = ("冲突候选（未验证，未纳入正式结论）：%s。状态：%s。"
+                    "该候选未达到 accepted Evidence 支持标准。") % (
+                        c["issue"], c["status"])
+        else:
+            body = "冲突：%s。一方：%s；另一方：%s。状态：%s。" % (
+                c["issue"], c["claim_a"], c["claim_b"], c["status"])
+            if c.get("resolution"):
+                body += "处理：%s。" % c["resolution"]
+            if c.get("resolution_reason"):
+                body += "理由：%s。" % c["resolution_reason"]
+            if a:
+                body += "原始证据：%s — %s（%s）。" % (
+                    a["quote"], a["source_title"], a["locator"])
         conflict_paras.append({"body": body,
                                "evidence_id": a["evidence_id"] if a else None,
                                "relation": "context" if a else None})
