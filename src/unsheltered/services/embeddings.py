@@ -98,7 +98,8 @@ def embed_passages(texts: List[str]) -> List[List[float]]:
     return [list(map(float, v)) for v in out]
 
 
-def _chunks(conn, project_id: str, limit: int = 100):
+def _chunks(conn, project_id: str, limit: int = 100,
+            chunk_ids: Optional[List[str]] = None):
     """只返回本项目尚未嵌入（按 chunk+内容哈希）的 chunk。
 
     旧实现每次都取 `ORDER BY ... LIMIT n` 的前 n 个，已嵌入时永远跳过同一批，
@@ -109,10 +110,18 @@ def _chunks(conn, project_id: str, limit: int = 100):
         "SELECT source_id FROM project_sources WHERE project_id=%s", (project_id,)).fetchall()]
     if not sids:
         return []
-    rows = conn.execute("""SELECT c.id,c.body,d.id,d.source_id,c.locator
-                           FROM chunks c JOIN documents d ON d.id=c.document_id
-                           WHERE d.is_current AND d.source_id=ANY(%s)
-                           ORDER BY c.document_id,c.ordinal""", (sids,)).fetchall()
+    if chunk_ids:
+        rows = conn.execute("""SELECT c.id,c.body,d.id,d.source_id,c.locator
+                               FROM chunks c JOIN documents d ON d.id=c.document_id
+                               WHERE d.is_current AND d.source_id=ANY(%s)
+                                 AND c.id=ANY(%s)
+                               ORDER BY c.document_id,c.ordinal""",
+                            (sids, chunk_ids)).fetchall()
+    else:
+        rows = conn.execute("""SELECT c.id,c.body,d.id,d.source_id,c.locator
+                               FROM chunks c JOIN documents d ON d.id=c.document_id
+                               WHERE d.is_current AND d.source_id=ANY(%s)
+                               ORDER BY c.document_id,c.ordinal""", (sids,)).fetchall()
     done = {(str(r[0]), r[1]) for r in conn.execute(
         """SELECT chunk_id,content_sha256 FROM chunk_embeddings
            WHERE project_id=%s AND model=%s AND model_revision=%s AND status='current'""",
@@ -129,8 +138,9 @@ def _chunks(conn, project_id: str, limit: int = 100):
 
 
 def sync_project_embeddings(conn, project_id: str, *, limit: int = 100,
-                            batch_size: int = 16) -> Dict[str, Any]:
-    rows = _chunks(conn, project_id, limit=limit)
+                            batch_size: int = 16,
+                            chunk_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+    rows = _chunks(conn, project_id, limit=limit, chunk_ids=chunk_ids)
     created, skipped, failures = 0, 0, []
     for start in range(0, len(rows), batch_size):
         batch = rows[start:start + batch_size]
