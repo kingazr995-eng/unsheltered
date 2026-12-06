@@ -747,6 +747,26 @@ def cmd_migrate(_args) -> int:
     from .migrations import MigrationError, apply_all
 
     settings = load_settings()
+    # Safety gate: once the evidence-era schema exists, refuse to migrate when
+    # preflight finds data that would make the target schema unsafe.
+    try:
+        from .db import connect
+        from .services.migration_preflight import preflight
+        gate = connect(settings, autocommit=True)
+        try:
+            exists = gate.execute(
+                "SELECT to_regclass('public.schema_migrations')").fetchone()[0]
+            if exists:
+                result = preflight(gate)
+                if not result.get("safe_to_migrate"):
+                    print("迁移被 preflight 阻断：%s" % result.get("status"), file=sys.stderr)
+                    return 1
+                print("Preflight：PASS（%s）" % result.get("current_version"))
+        finally:
+            gate.close()
+    except Exception as exc:  # noqa: BLE001 - fail closed for this gate
+        print("Preflight 无法安全执行：%s" % exc, file=sys.stderr)
+        return 1
     if settings.pg_socket_dir:
         print("迁移目标：unix socket %s / 库 %s" % (settings.pg_socket_dir, settings.pg_db))
     else:
