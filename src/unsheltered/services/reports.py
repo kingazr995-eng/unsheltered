@@ -403,9 +403,9 @@ def generate_from_findings(conn, *, project_id: str, title: str,
         for e in f["evidences"]:
             if e["relation"] not in ("supports", "refutes", "context"):
                 continue
-            if (e.get("latest_review") or {}).get("decision") == "rejected":
-                continue
-            if e["relation"] == "supports" and (e.get("latest_review") or {}).get("decision") != "accepted":
+            # Deterministic report versions must never cite pending/rejected
+            # Evidence, even when it is only context or a counter-example.
+            if (e.get("latest_review") or {}).get("decision") != "accepted":
                 continue
             label = {"supports": "支持证据", "refutes": "反驳证据",
                      "context": "背景证据"}[e["relation"]]
@@ -460,6 +460,11 @@ def generate_from_findings(conn, *, project_id: str, title: str,
     conflict_paras = []
     for c in conflict_rows:
         a = next((e for e in c["evidence"] if e["side"] == "a"), None)
+        if a:
+            rev = conn.execute("SELECT decision FROM v_evidence_latest_review WHERE evidence_id=%s",
+                               (a["evidence_id"],)).fetchone()
+            if not rev or rev[0] != "accepted":
+                a = None
         body = "冲突：%s。一方：%s；另一方：%s。状态：%s。" % (
             c["issue"], c["claim_a"], c["claim_b"], c["status"])
         if c.get("resolution"):

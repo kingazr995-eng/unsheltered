@@ -26,6 +26,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # 显式空字符串会阻止 load_settings() 的 .env 填充；需要 Key 的测试自行传入 env。
 os.environ["DEEPSEEK_API_KEY"] = ""
 os.environ["UNSHELTERED_TEST_MODE"] = "1"
+# Tests must not inherit a developer's local web auth file; auth tests set
+# UNSHELTERED_AUTH_FILE explicitly and restore the previous value.
+os.environ["UNSHELTERED_AUTH_FILE"] = os.path.join(
+    tempfile.gettempdir(), "unsheltered-test-no-auth.json")
 os.environ.pop("UNSHELTERED_ALLOW_REAL_PROVIDER", None)
 
 # 第二层网络哨兵：即使有人绕过 Transport 环境闸门，也不能建立真实 HTTPS。
