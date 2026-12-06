@@ -101,8 +101,6 @@ def validate_output(obj: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             eid = p.get("evidence_ids") or []
             if not isinstance(fid, list) or not isinstance(eid, list):
                 raise SynthesisError("引用字段必须是数组")
-            if len(fid) > 1 or len(eid) > 1:
-                raise SynthesisError("每个段落最多引用一个 Finding 和一个 Evidence")
             if any(x not in known_f for x in fid) or any(x not in known_e for x in eid):
                 raise SynthesisError("AI 引用了不存在或不属于本项目的 ID")
             rel = p.get("relation") or ("claim" if fid or eid else "inference")
@@ -111,12 +109,12 @@ def validate_output(obj: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             # Only an explicit supports/refutes claim must match the evidence
             # relation. "claim", "context" and "inference" are presentation
             # relations and may legitimately use an accepted evidence item.
-            if eid and rel in {"supports", "refutes"}:
-                if known_e[eid[0]] != rel:
-                    raise SynthesisError("报告 relation 与 Evidence 关系不一致")
-            paras.append({"body": p["body"].strip(),
-                          "finding_id": fid[0] if fid else None,
-                          "evidence_id": eid[0] if eid else None, "relation": rel})
+            if rel in {"supports", "refutes"}:
+                for x in eid:
+                    if known_e[x] != rel:
+                        raise SynthesisError("报告 relation 与 Evidence 关系不一致")
+            paras.append({"body": p["body"].strip(), "finding_ids": fid,
+                          "evidence_ids": eid, "relation": rel})
         out_sections.append({"title": sec["title"].strip(), "paragraphs": paras})
     return {"summary": summary, "sections": out_sections,
             "limitations": [str(x) for x in (obj.get("limitations") or [])],
@@ -134,8 +132,31 @@ def persist_validated(conn, *, project_id: str, title: str, output: Any,
         report = create_report(conn, project_id=project_id, title=title, actor=actor,
                                report_type="research")
         report_id = report["id"]
+    quote_by_id = {e["evidence_id"]: e for f in data["findings"] for e in f["evidences"]}
+    expanded_sections = []
+    for sec in validated["sections"]:
+        out_paras = []
+        for par in sec["paragraphs"]:
+            fids = par.get("finding_ids") or ([par["finding_id"]] if par.get("finding_id") else [])
+            eids = par.get("evidence_ids") or ([par["evidence_id"]] if par.get("evidence_id") else [])
+            first = (fids[0] if fids else None, eids[0] if eids else None)
+            out_paras.append({"body": par["body"],
+                              "finding_id": first[0], "evidence_id": first[1],
+                              "relation": par.get("relation"),
+                              "locator": quote_by_id.get(first[1], {}).get("locator")})
+            for eid in eids[1:]:
+                e = quote_by_id.get(eid, {})
+                out_paras.append({"body": "补充引用证据：%s — %s（%s）" % (
+                    e.get("quote", ""), e.get("source_title", ""), e.get("locator", "")),
+                    "finding_id": fids[0] if fids else None, "evidence_id": eid,
+                    "relation": "context", "locator": e.get("locator")})
+            for fid in fids[1:]:
+                out_paras.append({"body": "补充 Finding 引用：%s" % fid,
+                                  "finding_id": fid, "evidence_id": None,
+                                  "relation": "context"})
+        expanded_sections.append({"title": sec["title"], "paragraphs": out_paras})
     sections = [{"title": "AI 执行摘要", "paragraphs": [{"body": validated["summary"],
-                "relation": "inference"}]}] + validated["sections"]
+                "relation": "inference"}]}] + expanded_sections
     if validated["limitations"]:
         sections.append({"title": "AI 识别的研究限制",
                          "paragraphs": [{"body": x, "relation": "inference"}

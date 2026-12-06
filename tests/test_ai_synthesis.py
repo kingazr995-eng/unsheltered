@@ -112,3 +112,14 @@ def test_real_gateway_accepts_prompt_sha_without_prompt_uuid(db):
                           prompt_version_id=None,
                           prompt_sha256="a" * 64)
     assert result.ok
+
+
+def test_validate_allows_multi_source_citations():
+    data = {"findings": [
+        {"finding_id": "f1", "evidences": [{"evidence_id": "e1", "relation": "supports"}]},
+        {"finding_id": "f2", "evidences": [{"evidence_id": "e2", "relation": "supports"}]},
+    ]}
+    out = validate_output({"summary": "x", "sections": [{"title": "s", "paragraphs": [
+        {"body": "two sources", "finding_ids": ["f1", "f2"],
+         "evidence_ids": ["e1", "e2"], "relation": "context"}]}]}, data)
+    assert out["sections"][0]["paragraphs"][0]["evidence_ids"] == ["e1", "e2"]
