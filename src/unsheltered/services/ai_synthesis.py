@@ -105,7 +105,10 @@ def validate_output(obj: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             rel = p.get("relation") or ("claim" if fid or eid else "inference")
             if rel not in {"claim", "inference", "context", "supports", "refutes"}:
                 raise SynthesisError("非法 relation")
-            if eid and rel in {"supports", "refutes", "context"}:
+            # Only an explicit supports/refutes claim must match the evidence
+            # relation. "claim", "context" and "inference" are presentation
+            # relations and may legitimately use an accepted evidence item.
+            if eid and rel in {"supports", "refutes"}:
                 if known_e[eid[0]] != rel:
                     raise SynthesisError("报告 relation 与 Evidence 关系不一致")
             paras.append({"body": p["body"].strip(),
@@ -115,6 +118,33 @@ def validate_output(obj: Any, data: Dict[str, Any]) -> Dict[str, Any]:
     return {"summary": summary, "sections": out_sections,
             "limitations": [str(x) for x in (obj.get("limitations") or [])],
             "further_questions": [str(x) for x in (obj.get("further_questions") or [])]}
+
+
+def persist_validated(conn, *, project_id: str, title: str, output: Any,
+                      finding_ids: Optional[Iterable[str]] = None,
+                      actor: str = "ai-synthesis", report_id: Optional[str] = None,
+                      change_summary: str = "") -> Dict[str, Any]:
+    """Persist an already validated AI output without making another paid call."""
+    data = build_input(conn, project_id, finding_ids)
+    validated = validate_output(output, data)
+    if report_id is None:
+        report = create_report(conn, project_id=project_id, title=title, actor=actor,
+                               report_type="research")
+        report_id = report["id"]
+    sections = [{"title": "AI 执行摘要", "paragraphs": [{"body": validated["summary"],
+                "relation": "inference"}]}] + validated["sections"]
+    if validated["limitations"]:
+        sections.append({"title": "AI 识别的研究限制",
+                         "paragraphs": [{"body": x, "relation": "inference"}
+                                        for x in validated["limitations"]]})
+    if validated["further_questions"]:
+        sections.append({"title": "进一步研究问题",
+                         "paragraphs": [{"body": x, "relation": "inference"}
+                                        for x in validated["further_questions"]]})
+    version = create_version(conn, report_id, sections=sections, actor=actor,
+                             change_summary=change_summary or "validated AI synthesis")
+    return {"status": "ok", "report_id": report_id, "version_id": version["id"],
+            "version": version["version"], "sections": len(sections)}
 
 
 def synthesize(conn, *, project_id: str, title: str,
@@ -141,25 +171,12 @@ def synthesize(conn, *, project_id: str, title: str,
         raw = json.loads(text)
     except json.JSONDecodeError as exc:
         raise SynthesisError("AI 输出不是合法 JSON：%s" % exc) from None
-    validated = validate_output(raw, data)
-    if report_id is None:
-        report = create_report(conn, project_id=project_id, title=title, actor=actor,
-                               report_type="research")
-        report_id = report["id"]
-    sections = [{"title": "AI 执行摘要", "paragraphs": [{"body": validated["summary"],
-                "relation": "inference"}]}] + validated["sections"]
-    if validated["limitations"]:
-        sections.append({"title": "AI 识别的研究限制",
-                         "paragraphs": [{"body": x, "relation": "inference"}
-                                        for x in validated["limitations"]]})
-    if validated["further_questions"]:
-        sections.append({"title": "进一步研究问题",
-                         "paragraphs": [{"body": x, "relation": "inference"}
-                                        for x in validated["further_questions"]]})
-    version = create_version(conn, report_id, sections=sections, actor=actor,
-                             change_summary="AI synthesis %s" % PROMPT_VERSION)
-    return {"status": "ok", "report_id": report_id, "version_id": version["id"],
-            "version": version["version"], "request_id": result.request_id,
-            "model": gateway.model_name, "prompt_version": PROMPT_VERSION,
-            "usage": (result.completion.usage.__dict__ if result.completion.usage else None),
-            "sections": len(sections)}
+    saved = persist_validated(conn, project_id=project_id, title=title, output=raw,
+                              finding_ids=finding_ids, actor=actor, report_id=report_id,
+                              change_summary="AI synthesis %s request=%s" % (
+                                  PROMPT_VERSION, result.request_id))
+    saved.update({"request_id": result.request_id, "model": gateway.model_name,
+                  "prompt_version": PROMPT_VERSION,
+                  "usage": (result.completion.usage.__dict__
+                            if result.completion.usage else None)})
+    return saved

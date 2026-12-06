@@ -92,6 +92,9 @@ def test_synthesis_validation_rejects_unknown_ids():
     with pytest.raises(Exception):
         validate_output({"summary": "x", "sections": [{"title": "s", "paragraphs": [
             {"body": "x", "finding_ids": [], "evidence_ids": ["e1"], "relation": "refutes"}]}]}, data)
+    # context is a presentation relation and may use an accepted supports evidence
+    validate_output({"summary": "x", "sections": [{"title": "s", "paragraphs": [
+        {"body": "x", "finding_ids": [], "evidence_ids": ["e1"], "relation": "context"}]}]}, data)
 
 
 def test_build_input_excludes_non_accepted_evidence(conn, tmp_path):
