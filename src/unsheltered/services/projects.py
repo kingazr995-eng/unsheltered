@@ -120,7 +120,33 @@ def _append_event(project: Dict[str, Any], action: str, actor: str,
     project["updated_at"] = _now()
 
 
-def list_projects(root: Optional[str] = None) -> List[Dict[str, Any]]:
+def archive_project(project_id: str, *, actor: str = "web", reason: str = "",
+                    root: Optional[str] = None) -> Dict[str, Any]:
+    """Safely archive a project; never delete project JSON or source relations."""
+    with mutate_project(project_id, root) as p:
+        if p.get("archived_at"):
+            return get_project(project_id, root)
+        p["archived_prior_status"] = p.get("status", "created")
+        p["status"] = "archived"
+        p["archived_at"] = _now()
+        _append_event(p, "project.archived", actor,
+                      {"reason": reason, "prior_status": p["archived_prior_status"]})
+    return get_project(project_id, root)
+
+
+def restore_project(project_id: str, *, actor: str = "web", reason: str = "",
+                    root: Optional[str] = None) -> Dict[str, Any]:
+    with mutate_project(project_id, root) as p:
+        if not p.get("archived_at"):
+            return get_project(project_id, root)
+        p["status"] = p.get("archived_prior_status") or "created"
+        p.pop("archived_at", None)
+        p.pop("archived_prior_status", None)
+        _append_event(p, "project.restored", actor, {"reason": reason})
+    return get_project(project_id, root)
+
+
+def list_projects(root: Optional[str] = None, include_archived: bool = False) -> List[Dict[str, Any]]:
     base = _root(root)
     if not os.path.isdir(base):
         return []
@@ -130,7 +156,7 @@ def list_projects(root: Optional[str] = None) -> List[Dict[str, Any]]:
             p = _read_json(os.path.join(base, name, "project.json"))
         except (OSError, ValueError):
             p = None
-        if p:
+        if p and (include_archived or not p.get("archived_at")):
             projects.append(p)
     return projects
 

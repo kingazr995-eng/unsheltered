@@ -53,3 +53,11 @@ def test_retrieval_candidate_reject_and_cross_project(conn, tmp_path):
                                     hit=hits[0], rank=1)
     set_candidate_status(conn, p1["project_id"], rc["candidate_key"], "rejected")
     assert list_retrieval_candidates(conn, p1["project_id"])[0]["status"] == "rejected"
+
+
+def test_long_chunk_candidate_uses_bounded_exact_excerpt(conn, tmp_path):
+    from unsheltered.services.retrieval_candidates import _candidate_quote
+    body = "x" * 300 + " evidence " + "y" * 300
+    q = _candidate_quote(body, "evidence")
+    assert len(q) <= 200 and "evidence" in q
+    assert body.find(q) >= 0

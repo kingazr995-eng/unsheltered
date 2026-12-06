@@ -459,6 +459,10 @@ def dashboard(conn, p):
         s.get("unresolved_conflicts", 0), p["project_id"])
     body += "<section class='panel col-6'><h2>Reports</h2><p class='meta'>%s formal report(s) · %s legacy version(s)</p><p><a href='/p/%s/reports'>Formal reports →</a> · <a href='/p/%s/report'>Legacy digest</a></p></section></div>" % (
         s.get("formal_reports", 0), len(p.get("report_versions", [])), p["project_id"], p["project_id"])
+    if p.get("archived_at"):
+        body += "<form class='toolbar' method='post' action='/p/%s/restore'><button class='small'>Restore project</button><span class='meta'>archived %s</span></form>" % (p["project_id"], ui.esc(p.get("archived_at")))
+    else:
+        body += "<form class='toolbar' method='post' action='/p/%s/archive'><input name='reason' placeholder='archive reason'><button class='ghost small'>Archive project</button><span class='meta'>Non-destructive; data and reports remain.</span></form>" % p["project_id"]
     body += "<h2>Recent project activity</h2><table><thead><tr><th>When</th><th>Project</th><th>Action</th><th>Actor</th></tr></thead><tbody>%s</tbody></table>" % _events_html([p], 8)
     return page(p["name"], body, project=p, project_active="overview")
 
@@ -2198,6 +2202,14 @@ class Handler(BaseHTTPRequestHandler):
                             or "<tr><td colspan='3'>No source in project metadata.</td></tr>")
                         body += "<p><a href='/p/%s/sources'>← Sources</a></p>" % p["project_id"]
                         return self._send(page("A1 backfill", body, project=p, project_active="sources"))
+                    if parts[2] == "archive":
+                        proj.archive_project(pid, actor="web", reason=fget(form, "reason", ""),
+                                             root=PROJECTS_ROOT)
+                        return self._redirect("/projects")
+                    if parts[2] == "restore":
+                        proj.restore_project(pid, actor="web", reason=fget(form, "reason", ""),
+                                             root=PROJECTS_ROOT)
+                        return self._redirect("/p/%s" % pid)
                     if parts[2] == "reparse":
                         from .services.parse import parse_document
                         doc_id = fget(form, "document_id", "")

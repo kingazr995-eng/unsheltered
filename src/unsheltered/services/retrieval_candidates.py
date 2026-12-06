@@ -14,6 +14,25 @@ class RetrievalCandidateError(RuntimeError):
     pass
 
 
+def _candidate_quote(body: str, query: str, limit: int = 200) -> str:
+    """Return an exact, bounded quote while keeping the full chunk elsewhere.
+
+    extraction_candidates has a 200-character quote contract. The original
+    chunk body is never truncated in chunks; retrieval_candidates' listing keeps
+    the full body. This function chooses a contiguous excerpt around the query
+    when possible so a long chunk does not make candidate creation fail.
+    """
+    body = body or ""
+    if len(body) <= limit:
+        return body
+    q = (query or "").strip().lower()
+    start = body.lower().find(q) if q else -1
+    if start < 0:
+        start = 0
+    start = max(0, min(start - limit // 4, len(body) - limit))
+    return body[start:start + limit]
+
+
 def create_retrieval_candidate(conn, *, project_id: str, query: str, hit: Dict[str, Any],
                                rank: int, method: str = "vector",
                                actor: str = "retrieval") -> Dict[str, Any]:
@@ -38,6 +57,7 @@ def create_retrieval_candidate(conn, *, project_id: str, query: str, hit: Dict[s
     if not row:
         raise RetrievalCandidateError("Chunk/Source 不存在")
     body = row[0] or ""
+    candidate_quote = _candidate_quote(body, query)
     statement = "检索候选：%s" % (query or "")[:300]
     with conn.transaction():
         run = str(conn.execute("""INSERT INTO extraction_runs (document_id,status,created_by)
@@ -45,7 +65,7 @@ def create_retrieval_candidate(conn, *, project_id: str, query: str, hit: Dict[s
                                (document_id, actor)).fetchone()[0])
         ids = persist_candidates(conn, {"extraction_run_id": run, "candidates": [{
             "candidate_id": key, "document_id": document_id, "chunk_id": chunk_id,
-            "source_id": source_id, "quote": body, "statement": statement,
+            "source_id": source_id, "quote": candidate_quote, "statement": statement,
             "evidence_type": "direct", "temporal": {}, "subjects": [], "uncertainty": "high"}]})
         if not ids:
             cid = conn.execute("SELECT id FROM extraction_candidates WHERE candidate_key=%s",
