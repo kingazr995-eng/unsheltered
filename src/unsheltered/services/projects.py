@@ -189,6 +189,25 @@ def mutate_project(project_id: str, root: Optional[str] = None):
         _write_project(p, root)
 
 
+def update_project(project_id: str, *, name: Optional[str] = None,
+                   research_question: Optional[str] = None,
+                   goals: Optional[str] = None, scope: Optional[str] = None,
+                   method: Optional[str] = None, actor: str = "web",
+                   root: Optional[str] = None) -> Dict[str, Any]:
+    with mutate_project(project_id, root) as p:
+        changed = {}
+        for key, value in (("name", name), ("research_question", research_question),
+                           ("goals", goals), ("scope", scope), ("method", method)):
+            if value is not None:
+                value = value.strip()
+                if key in ("name", "research_question") and not value:
+                    raise ProjectError("%s 不能为空" % key)
+                p[key] = value
+                changed[key] = value
+        _append_event(p, "project.updated", actor, changed)
+    return get_project(project_id, root)
+
+
 def update_status(project_id: str, status: str, *, actor: str = "web",
                  root: Optional[str] = None) -> Dict[str, Any]:
     if status not in STATUSES:

@@ -27,3 +27,10 @@ def test_archive_restore_is_idempotent_and_preserves_events(tmp_path):
     actions = [e["action"] for e in q["events"]]
     assert actions.count("project.archived") == 1
     assert actions.count("project.restored") == 1
+
+
+def test_project_update_metadata(tmp_path):
+    p = proj.create_project(name="edit", research_question="old", root=str(tmp_path))
+    q = proj.update_project(p["project_id"], name="new", scope="prefecture", root=str(tmp_path))
+    assert q["name"] == "new" and q["scope"] == "prefecture"
+    assert any(e["action"] == "project.updated" for e in q["events"])

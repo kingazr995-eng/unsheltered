@@ -459,6 +459,10 @@ def dashboard(conn, p):
         s.get("unresolved_conflicts", 0), p["project_id"])
     body += "<section class='panel col-6'><h2>Reports</h2><p class='meta'>%s formal report(s) · %s legacy version(s)</p><p><a href='/p/%s/reports'>Formal reports →</a> · <a href='/p/%s/report'>Legacy digest</a></p></section></div>" % (
         s.get("formal_reports", 0), len(p.get("report_versions", [])), p["project_id"], p["project_id"])
+    if not p.get("archived_at"):
+        body += "<details><summary>Edit project metadata</summary><form method='post' action='/p/%s/edit'><label>Name<input name='name' value='%s'></label><label>Research question<textarea name='research_question'>%s</textarea></label><label>Goals<textarea name='goals'>%s</textarea></label><label>Scope<textarea name='scope'>%s</textarea></label><label>Method<textarea name='method'>%s</textarea></label><button class='small'>Save metadata</button></form></details>" % (
+            p["project_id"], ui.esc(p.get("name")), ui.esc(p.get("research_question")), ui.esc(p.get("goals") or ""),
+            ui.esc(p.get("scope") or ""), ui.esc(p.get("method") or ""))
     if p.get("archived_at"):
         body += "<form class='toolbar' method='post' action='/p/%s/restore'><button class='small'>Restore project</button><span class='meta'>archived %s</span></form>" % (p["project_id"], ui.esc(p.get("archived_at")))
     else:
@@ -916,6 +920,8 @@ def report_version_page(conn, p, report_id, version_id):
     except Exception as exc:
         return page("Report version", "<h1>Report version</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 404
     body = ui.page_head("Report version", "v%s" % v["version"], v["change_summary"] or "")
+    body += "<div class='toolbar'><a class='button small' href='/p/%s/reports/%s/version/%s/export'>Export Markdown</a></div>" % (
+        p["project_id"], report_id, version_id)
     body += "<div class='notice'><strong>Traceability</strong> · %d Finding · %d Evidence · %d Conflict 在快照中被引用。段落下方给出 finding_id / evidence_id / locator。</div>" % (
         len(v["findings"]), len(v["evidence"]), len(v["conflicts"]))
     for s in v["sections"]:
@@ -1904,6 +1910,14 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             return self._error("Forbidden", 403)
                         return self._send(report_version_page(conn, p, parts[3], parts[5]))
+                    if parts[2] == "reports" and len(parts) == 7 and parts[4] == "version" and parts[6] == "export":
+                        from .services.reports import get_report, get_version, render_version_markdown
+                        v = get_version(conn, parts[5])
+                        if v["report_id"] != parts[3]:
+                            return self._error("Report version 不属于该 Report", 404)
+                        get_report(conn, parts[3], project_id=pid)
+                        return self._send(render_version_markdown(conn, parts[5]),
+                                          ctype="text/markdown; charset=utf-8")
                     if parts[2] in ("report", "reports") and len(parts) == 3:
                         return self._send(reports_page(conn, p))
                     if parts[2] == "report" and len(parts) == 4 and parts[3] == "findings":
@@ -2202,6 +2216,14 @@ class Handler(BaseHTTPRequestHandler):
                             or "<tr><td colspan='3'>No source in project metadata.</td></tr>")
                         body += "<p><a href='/p/%s/sources'>← Sources</a></p>" % p["project_id"]
                         return self._send(page("A1 backfill", body, project=p, project_active="sources"))
+                    if parts[2] == "edit":
+                        proj.update_project(pid, name=fget(form, "name", p.get("name")),
+                                            research_question=fget(form, "research_question", p.get("research_question")),
+                                            goals=fget(form, "goals", p.get("goals", "")),
+                                            scope=fget(form, "scope", p.get("scope", "")),
+                                            method=fget(form, "method", p.get("method", "")),
+                                            actor="web", root=PROJECTS_ROOT)
+                        return self._redirect("/p/%s" % pid)
                     if parts[2] == "archive":
                         proj.archive_project(pid, actor="web", reason=fget(form, "reason", ""),
                                              root=PROJECTS_ROOT)
