@@ -191,6 +191,9 @@ def test_csrf_host_and_full_web_workflow(e2e):
         assert c.post_form("/p/%s/review" % pid, {"evidence_id": new_ev, "decision": "accepted", "reason": "accepted"})["status"] == 303
         assert c.post_form("/p/%s/conflicts" % pid, {"issue": "definition", "claim_a": "A", "claim_b": "B",
                                                      "type": "definition", "status": "unresolved", "note": "keep"})["status"] == 303
+        analysis = c.get("/p/%s/analysis" % pid)
+        assert analysis["status"] == 200
+        assert b"A" in analysis["body"] and b"B" in analysis["body"]
         assert c.post_form("/p/%s/report" % pid, {})["status"] == 303
         report2 = open(os.path.join(e2e["projects"], pid, "reports", "v2.md"), encoding="utf-8").read()
         assert q1 in report2 and q2 in report2.split("## 已接受证据")[1].split("## 待审核证据")[0]
@@ -209,6 +212,16 @@ def test_csrf_host_and_full_web_workflow(e2e):
         assert c.post_form("/p/%s/extract" % pid, {"document_id": doc[0], "max_chunks": "1"})["status"] == 503
         after_cand = conn.execute("SELECT count(*) FROM extraction_candidates WHERE source_id=(SELECT source_id FROM documents WHERE id=%s)", (doc[0],)).fetchone()[0]
         assert before_cand == after_cand == 0
+        # duplicate import: same file content cannot be attached to a second source.
+        # The failed transaction must not leave an orphan Source row behind.
+        before_sources = conn.execute("SELECT count(*) FROM sources").fetchone()[0]
+        dup = c.upload("/p/%s/sources" % pid, PDF, "P1 重复导入")
+        assert dup["status"] == 400
+        after_sources = conn.execute("SELECT count(*) FROM sources").fetchone()[0]
+        assert after_sources == before_sources
+        # temp upload copy is removed, no stray files under the project uploads dir
+        uploads = os.path.join(e2e["projects"], pid, "uploads")
+        assert not os.path.isdir(uploads) or not os.listdir(uploads)
     finally:
         conn.close()
 
@@ -373,3 +386,96 @@ def test_reader_serves_original_pdf(e2e, tmp_path):
     r = c.get("/p/%s/file/%s" % (pid, sfid))
     assert r["status"] == 200
     assert r["body"].startswith(b"%PDF")
+
+
+def test_formal_report_ui_generates_traceable_version(e2e, tmp_path):
+    """Findings → 正式 ReportVersion：段落必须带 finding/evidence/locator。"""
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    create = c.post_form("/projects", {"name": "Formal report UI",
+                                       "research_question": "正式报告能否回溯到证据？"})
+    pid = create["location"].split("/p/")[1]
+    # 同一模块的 e2e 已登记过 P1.pdf；追加一条注释改变内容哈希，保持 PDF 仍可解析。
+    variant = tmp_path / "formal.pdf"
+    variant.write_bytes(open(PDF, "rb").read() + b"\n% formal-report-variant\n")
+    up = c.upload("/p/%s/sources" % pid, str(variant), "Formal 报告资料")
+    assert up["status"] == 303, up["body"].decode()
+    conn = _db(e2e)
+    try:
+        doc = conn.execute("""SELECT d.id,d.source_id FROM documents d
+                              JOIN sources s ON s.id=d.source_id
+                              WHERE s.title='Formal 报告资料' ORDER BY d.created_at DESC LIMIT 1""").fetchone()
+        chunk = conn.execute("""SELECT id,body,locator FROM chunks WHERE document_id=%s
+                                ORDER BY ordinal LIMIT 1""", (doc[0],)).fetchone()
+        quote = chunk[1][:80].strip()
+        assert c.post_form("/p/%s/manual" % pid, {
+            "document_id": doc[0], "chunk_id": chunk[0], "quote": quote,
+            "statement": "正式报告测试事实", "claim_type": "author_claim",
+            "source_quality": "primary", "freshness": "period"})["status"] == 303
+        ev = conn.execute("""SELECT e.id FROM knowledge_evidence e
+                             JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                             WHERE e.chunk_id=%s ORDER BY e.created_at DESC LIMIT 1""",
+                          (chunk[0],)).fetchone()[0]
+        assert c.post_form("/p/%s/review" % pid, {
+            "evidence_id": ev, "decision": "accepted", "reason": "checked"})["status"] == 303
+        assert c.post_form("/findings", {
+            "research_id": pid, "project_id": pid, "statement": "正式报告测试事实",
+            "finding_type": "evidence_lead", "evidence_id": ev})["status"] == 303
+        fid = conn.execute("""SELECT id FROM research_findings WHERE project_id=%s
+                              ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()[0]
+        assert c.post_form("/findings/%s/confirm" % fid, {
+            "reviewer": "e2e", "human_note": "checked"})["status"] == 303
+        gen = c.post_form("/p/%s/reports/generate" % pid,
+                          {"title": "正式研究报告"})
+        assert gen["status"] == 303, gen["body"].decode()
+        version_url = gen["location"]
+        page = c.get(version_url)
+        assert page["status"] == 200
+        html = page["body"].decode()
+        assert "finding_id=%s" % fid in html
+        assert "evidence_id=%s" % ev in html
+        assert "locator=" in html
+        # immutable version structure + report references
+        rid = version_url.split("/reports/")[1].split("/")[0]
+        vid = version_url.rsplit("/", 1)[1]
+        assert conn.execute("SELECT count(*) FROM report_paragraphs p JOIN report_sections s "
+                            "ON s.id=p.section_id WHERE s.report_version_id=%s "
+                            "AND p.finding_id=%s AND p.evidence_id=%s",
+                            (vid, fid, ev)).fetchone()[0] >= 1
+        assert conn.execute("SELECT count(*) FROM report_findings WHERE report_version_id=%s",
+                            (vid,)).fetchone()[0] == 1
+        detail = c.get("/p/%s/reports/%s" % (pid, rid))
+        assert detail["status"] == 200 and b"Generate from confirmed findings" in detail["body"]
+    finally:
+        conn.close()
+
+
+def test_reparse_creates_new_version_and_reader_uses_current(e2e, tmp_path):
+    """重复解析生成新 Document 版本后，Reader 必须打开当前版本而不是旧 JSON id。"""
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    create = c.post_form("/projects", {"name": "Reparse UI",
+                                       "research_question": "重复解析后还能读原文吗？"})
+    pid = create["location"].split("/p/")[1]
+    variant = tmp_path / "reparse.pdf"
+    variant.write_bytes(open(PDF, "rb").read() + b"\n% reparse-variant\n")
+    assert c.upload("/p/%s/sources" % pid, str(variant), "Reparse 资料")["status"] == 303
+    conn = _db(e2e)
+    try:
+        sf = conn.execute("""SELECT f.id FROM source_files f JOIN sources s ON s.id=f.source_id
+                             WHERE s.title='Reparse 资料' LIMIT 1""").fetchone()[0]
+        first = conn.execute("""SELECT id FROM documents WHERE source_file_id=%s
+                                AND is_current=true""", (sf,)).fetchone()[0]
+        assert c.get("/p/%s/doc/%s" % (pid, first))["status"] == 200
+        out = parse_svc.parse_document(conn, str(sf), parser="pymupdf",
+                                       actor="e2e", new_run=True)
+        current = conn.execute("""SELECT id FROM documents WHERE source_file_id=%s
+                                  AND is_current=true""", (sf,)).fetchone()[0]
+        assert str(current) == out["document_id"]
+        assert c.get("/p/%s/doc/%s" % (pid, current))["status"] == 200
+        page = c.get("/p/%s/reader" % pid)
+        assert page["status"] == 200 and out["document_id"].encode() in page["body"]
+        old = conn.execute("SELECT is_current FROM documents WHERE id=%s", (first,)).fetchone()[0]
+        assert old is False
+    finally:
+        conn.close()

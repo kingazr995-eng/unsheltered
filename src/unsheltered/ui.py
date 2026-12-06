@@ -51,7 +51,7 @@ p{margin:0 0 12px}
 .lede{font-size:18px;line-height:1.45;max-width:70ch;color:var(--steel)}
 .meta{font:11px/1.5 ui-monospace,monospace;color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
-.col-3{grid-column:span 3}.col-4{grid-column:span 4}.col-6{grid-column:span 6}.col-8{grid-column:span 8}.col-12{grid-column:span 12}
+.col-3{grid-column:span 3}.col-4{grid-column:span 4}.col-5{grid-column:span 5}.col-6{grid-column:span 6}.col-7{grid-column:span 7}.col-8{grid-column:span 8}.col-12{grid-column:span 12}
 .panel{border:2px solid var(--line);background:var(--white);padding:16px;min-width:0;overflow-x:auto}
 .panel.tight{padding:12px}.panel.ink{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .panel.ink .meta,.panel.ink a{color:#e6e0d2}.panel.ink a{color:#ffb4ad}
@@ -132,8 +132,8 @@ dialog::backdrop{background:rgba(17,17,15,.45)}
 .status-dot.bad{background:var(--signal)}.status-dot.pending{background:var(--ochre)}
 @media(max-width:1100px){.module-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:760px){.module-grid{grid-template-columns:1fr}.global-nav a{font-size:10px;padding:5px 6px}}
-@media(max-width:1100px){.shell{grid-template-columns:180px minmax(0,1fr)}.main{padding:22px 20px 60px}.reader{grid-template-columns:200px minmax(0,1fr)}.reader-side{grid-column:1/-1;border-left:0;border-top:2px solid var(--line);max-height:none}.col-4,.col-3{grid-column:span 6}}
-@media(max-width:760px){.site-header{display:block;padding:14px 16px}.global-nav{margin-top:12px}.shell{display:block}.sidebar{border-right:0;border-bottom:3px solid var(--line);padding:12px 16px}.project-nav{flex-direction:row;flex-wrap:wrap}.main{padding:18px 16px 50px}.grid{gap:10px}.col-3,.col-4,.col-6,.col-8,.col-12{grid-column:1/-1}.reader{grid-template-columns:1fr}.reader-toc{border-right:0;border-bottom:2px solid var(--line);max-height:none}.reader-main{max-height:none}.form-row{grid-template-columns:1fr}.split{grid-template-columns:1fr}.status-strip .item{flex:1 1 45%}h1{font-size:30px}}
+@media(max-width:1100px){.shell{grid-template-columns:180px minmax(0,1fr)}.main{padding:22px 20px 60px}.reader{grid-template-columns:200px minmax(0,1fr)}.reader-side{grid-column:1/-1;border-left:0;border-top:2px solid var(--line);max-height:none}.col-4,.col-3,.col-5,.col-7{grid-column:span 6}}
+@media(max-width:760px){.site-header{display:block;padding:14px 16px}.global-nav{margin-top:12px}.shell{display:block}.sidebar{border-right:0;border-bottom:3px solid var(--line);padding:12px 16px}.project-nav{flex-direction:row;flex-wrap:wrap}.main{padding:18px 16px 50px}.grid{gap:10px}.col-3,.col-4,.col-5,.col-6,.col-7,.col-8,.col-12{grid-column:1/-1}.reader{grid-template-columns:1fr}.reader-toc{border-right:0;border-bottom:2px solid var(--line);max-height:none}.reader-main{max-height:none}.form-row{grid-template-columns:1fr}.split{grid-template-columns:1fr}.status-strip .item{flex:1 1 45%}h1{font-size:30px}}
 @media print{.site-header,.sidebar,.global-nav,.toolbar,form,button,.footer{display:none!important}.shell{display:block}.main{padding:0}body{background:#fff}}
 """
 
@@ -183,7 +183,7 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
                  ("analysis", "/p/" + pid + "/analysis", "Analysis"),
                  ("findings", "/p/" + pid + "/findings", "Findings"),
                  ("conflicts", "/p/" + pid + "/conflicts", "Conflicts"),
-                 ("reports", "/p/" + pid + "/report", "Report Studio"),
+                 ("reports", "/p/" + pid + "/reports", "Reports"),
                  ("tasks", "/p/" + pid + "/tasks", "Task Center"),
                  ("ai", "/p/" + pid + "/ai", "AI Gateway"),
                  ("operations", "/p/" + pid + "/operations", "Operations")]

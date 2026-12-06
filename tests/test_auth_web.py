@@ -191,3 +191,161 @@ def test_retrieval_candidate_accept_reject_http(authweb):
         assert reviewer and reviewer[0] == "user:alice"
     finally:
         conn.close()
+
+
+def _foreign_project_objects(authweb, project_id):
+    """在 admin 的另一个项目里造 Finding/Report/RetrievalCandidate，用于跨项目写入测试。"""
+    from dbtest import open_guarded
+    from unsheltered.services.evidence_store import record_review
+    from unsheltered.services.findings import create_finding
+    from unsheltered.services.project_sources import bind_source
+    from unsheltered.services.reports import create_report, create_version
+    from unsheltered.services.retrieval_candidates import create_retrieval_candidate
+    conn = open_guarded(authweb["settings"], authweb["pgdata"], autocommit=True)
+    try:
+        tag = uuid.uuid4().hex[:10]
+        sid = conn.execute("""INSERT INTO sources (kind,title,year,language,access)
+                              VALUES ('report',%s,2025,'zh','public') RETURNING id""",
+                           ("异项目来源 " + tag,)).fetchone()[0]
+        sf = conn.execute("""INSERT INTO source_files (source_id,sha256,size_bytes,mime,storage_path)
+                             VALUES (%s,%s,20,'text/plain','/tmp/foreign.txt') RETURNING id""",
+                          (sid, hashlib_sha(tag))).fetchone()[0]
+        did = conn.execute("""INSERT INTO documents
+            (source_id,source_file_id,file_sha256,version,is_current,kind,parser,page_count,status,language)
+            VALUES (%s,%s,%s,1,true,'manual','manual',1,'parsed','zh') RETURNING id""",
+            (sid, sf, hashlib_sha(tag))).fetchone()[0]
+        body = "异项目证据：2024年某县粮食产量为1000吨。"
+        chunk = conn.execute("""INSERT INTO chunks
+            (document_id,ordinal,kind,body,char_start,char_end,page_start,page_end,locator,ranges)
+            VALUES (%s,0,'paragraph',%s,0,%s,1,1,'p.1',%s::jsonb) RETURNING id""",
+            (did, body, len(body), json.dumps([[0, len(body)]]))).fetchone()[0]
+        unit = conn.execute("""INSERT INTO knowledge_units
+            (code,kind,statement,source_id,locator,quote,source_quality,freshness,evidence_status,provenance)
+            VALUES (%s,'fact',%s,%s,'p.1',%s,'primary','period','single_source','human') RETURNING id""",
+            ("XPROJ-" + tag, body, sid, body)).fetchone()[0]
+        ev = conn.execute("""INSERT INTO knowledge_evidence (knowledge_unit_id,chunk_id,stance,locator,quote)
+                             VALUES (%s,%s,'supports','p.1',%s) RETURNING id""",
+                          (unit, chunk, body)).fetchone()[0]
+        record_review(conn, str(ev), "accepted", "admin", "foreign seed")
+        bind_source(conn, project_id, str(sid), actor="test")
+        finding = create_finding(conn, research_id=project_id, project_id=project_id,
+                                 statement="异项目 Finding：2024年某县粮食产量为1000吨。",
+                                 finding_type="evidence_lead", evidence_ids=[str(ev)])
+        report = create_report(conn, project_id=project_id, title="异项目报告 " + tag,
+                               report_type="research", actor="test")
+        version = create_version(conn, report["id"], sections=[{
+            "title": "发现", "paragraphs": [{"body": body, "finding_id": finding["id"],
+                                            "evidence_id": str(ev), "relation": "supports"}]}],
+            actor="test", change_summary="foreign version")
+        cand = create_retrieval_candidate(conn, project_id=project_id, query="异项目检索 " + tag,
+                                          hit={"chunk_id": str(chunk), "source_id": str(sid),
+                                               "document_id": str(did), "source_title": "x",
+                                               "locator": "p.1", "distance": 0.1},
+                                          rank=1)
+        return {"source_id": str(sid), "evidence_id": str(ev), "finding_id": finding["id"],
+                "report_id": report["id"], "version_id": version["id"],
+                "candidate_key": cand["candidate_key"], "unit_code": "XPROJ-UNIT-" + tag}
+    finally:
+        conn.close()
+
+
+def hashlib_sha(tag):
+    import hashlib
+    return hashlib.sha256(tag.encode()).hexdigest()
+
+
+def test_cross_project_finding_report_candidate_writes_blocked(authweb):
+    from dbtest import open_guarded
+    admin = Client(authweb["port"], "admin", "adminpass123")
+    alice = Client(authweb["port"], "alice", "alicepass123")
+    p_mine = _project(admin, "Mine")
+    p_other = _project(admin, "Other")
+    auth.grant_project("admin", p_mine, "alice", "researcher", path=authweb["auth_file"])
+    objects = _foreign_project_objects(authweb, p_other)
+    alice.token = json.loads(alice.get("/api/csrf")["body"])["csrf_token"]
+
+    conn = open_guarded(authweb["settings"], authweb["pgdata"], autocommit=True)
+    try:
+        # 1) 对别人的 Finding 确认/拒绝/挂证据：必须 403，状态不变。
+        for action in ("confirm", "reject", "evidence"):
+            r = alice.post("/findings/%s/%s" % (objects["finding_id"], action),
+                           {"reviewer": "alice", "human_note": "x", "reason": "x",
+                            "evidence_id": objects["evidence_id"], "relation": "supports"})
+            assert r["status"] == 403, (action, r["status"], r["body"][:200])
+        status = conn.execute("SELECT status FROM research_findings WHERE id=%s",
+                              (objects["finding_id"],)).fetchone()[0]
+        assert status == "pending_review"
+
+        # 2) 用自己的项目路径操作别人的 ReportVersion：必须 403 且不新增版本。
+        before = conn.execute("SELECT count(*) FROM report_versions WHERE report_id=%s",
+                              (objects["report_id"],)).fetchone()[0]
+        r = alice.post("/p/%s/reports/%s/versions" % (p_mine, objects["report_id"]),
+                       {"section_title": "hijack", "body": "hijack", "change_summary": "x"})
+        assert r["status"] == 403, (r["status"], r["body"][:200])
+        after = conn.execute("SELECT count(*) FROM report_versions WHERE report_id=%s",
+                             (objects["report_id"],)).fetchone()[0]
+        assert after == before
+
+        # 3) 读取别人的 ReportVersion：不能通过自己的项目路径拿到内容。
+        r = alice.get("/p/%s/reports/%s/version/%s" % (
+            p_mine, objects["report_id"], objects["version_id"]))
+        assert r["status"] == 403
+
+        # 4) 从别人的 Report 生成新版本：403，不新增版本。
+        r = alice.post("/p/%s/reports/%s/generate" % (p_mine, objects["report_id"]), {})
+        assert r["status"] == 403
+        assert conn.execute("SELECT count(*) FROM report_versions WHERE report_id=%s",
+                            (objects["report_id"],)).fetchone()[0] == before
+
+        # 5) 把别人的检索候选提升进自己的项目：拒绝且不产生 Evidence。
+        r = alice.post("/p/%s/retrieval/%s/accept" % (p_mine, objects["candidate_key"]),
+                       {"unit_code": objects["unit_code"], "reason": "cross"})
+        assert r["status"] in (400, 403), (r["status"], r["body"][:200])
+        assert conn.execute("SELECT count(*) FROM knowledge_units WHERE code=%s",
+                            (objects["unit_code"],)).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM extraction_candidates c "
+                            "JOIN retrieval_candidates r ON r.candidate_id=c.id "
+                            "WHERE r.candidate_key=%s AND c.source_id=%s",
+                            (objects["candidate_key"], objects["source_id"])).fetchone()[0] == 1
+
+        # 6) 别人的候选不能出现在自己的项目页面。
+        page = alice.get("/p/%s/retrieval" % p_mine)
+        assert page["status"] == 200
+        assert objects["candidate_key"].encode() not in page["body"]
+    finally:
+        conn.close()
+
+
+def test_project_route_permission_matrix(authweb):
+    """项目内所有主要页面：匿名 401、无权限 403、viewer 只读 200、researcher 200。"""
+    admin = Client(authweb["port"], "admin", "adminpass123")
+    alice = Client(authweb["port"], "alice", "alicepass123")
+    viewer = Client(authweb["port"], "viewer", "viewerpass123")
+    anon = Client(authweb["port"])
+    p1 = _project(admin, "Matrix P1")
+    p2 = _project(admin, "Matrix P2")
+    auth.grant_project("admin", p1, "alice", "researcher", path=authweb["auth_file"])
+    auth.grant_project("admin", p1, "viewer", "viewer", path=authweb["auth_file"])
+    suffixes = ["", "sources", "documents", "reader", "review", "analysis",
+                "findings", "reports", "feeds", "embeddings", "retrieval",
+                "candidates", "operations", "knowledge", "tasks", "ai"]
+    for suffix in suffixes:
+        path = "/p/%s" % p1 + (("/" + suffix) if suffix else "")
+        assert anon.get(path)["status"] == 401, path
+        assert alice.get(path)["status"] == 200, path
+        assert viewer.get(path)["status"] == 200, path
+        foreign = "/p/%s" % p2 + (("/" + suffix) if suffix else "")
+        assert alice.get(foreign)["status"] == 403, foreign
+    # viewer 不能通过任何项目写入口写入；researcher 至少通过 ACL（业务错误 400 可接受）。
+    viewer.token = json.loads(viewer.get("/api/csrf")["body"])["csrf_token"]
+    alice.token = json.loads(alice.get("/api/csrf")["body"])["csrf_token"]
+    body = {"research_id": p1, "project_id": p1, "statement": "matrix",
+            "finding_type": "evidence_lead"}
+    assert viewer.post("/findings", body)["status"] == 403
+    assert alice.post("/findings", body)["status"] in (303, 400)
+    assert viewer.post("/p/%s/reports/generate" % p1, {})["status"] == 403
+    assert viewer.post("/p/%s/conflicts" % p1, {
+        "issue": "x", "claim_a": "a", "claim_b": "b"})["status"] == 403
+    # 全局管理员页面仍然只允许 admin；普通研究者走项目内页面。
+    assert alice.get("/sources")["status"] == 403
+    assert alice.get("/api/diagnostics")["status"] == 403

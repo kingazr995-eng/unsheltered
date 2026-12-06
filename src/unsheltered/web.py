@@ -138,8 +138,14 @@ def _safe_error(exc):
     from .services.evidence_store import EvidenceStoreError
     from .services.ingest import IngestError
     from .services.parse import ParseError
+    from .services.findings import FindingError
+    from .services.conflicts import ConflictError
+    from .services.reports import ReportError
+    from .services.auth import AuthError
+    from .services.retrieval_candidates import RetrievalCandidateError
     if isinstance(exc, (ValueError, proj.ProjectError, EvidenceStoreError,
-                        IngestError, ParseError)):
+                        IngestError, ParseError, FindingError, ConflictError,
+                        ReportError, AuthError, RetrievalCandidateError)):
         return str(exc)
     if isinstance(exc, DatabaseUnavailable):
         return "数据库不可用。请确认 PostgreSQL 已启动，检查 .env 中的连接设置。"
@@ -165,7 +171,13 @@ def _summarize(conn, project):
               "documents": len(project.get("documents", [])),
               "units": 0, "evidence": 0, "pending": 0, "accepted": 0,
               "rejected": 0, "needs_revision": 0, "candidates": 0,
-              "conflicts": 0, "unresolved_conflicts": 0}
+              "conflicts": 0, "unresolved_conflicts": 0, "formal_reports": 0}
+    try:
+        result["formal_reports"] = conn.execute(
+            "SELECT count(*) FROM reports WHERE project_id=%s",
+            (project["project_id"],)).fetchone()[0]
+    except Exception:
+        result["formal_reports"] = 0
     try:
         from .services.conflicts import list_conflicts
         conf = list_conflicts(conn, project["project_id"])
@@ -221,6 +233,30 @@ def _evidence_rows(conn, project):
                     "meta": meta.get(str(r[0]), {})})
     return out
 
+def _finding_project(conn, finding_id):
+    row = conn.execute("SELECT project_id FROM research_findings WHERE id=%s",
+                       (finding_id,)).fetchone()
+    if not row:
+        raise ValueError("Finding 不存在")
+    return row[0]
+
+
+def _assert_document_project(conn, project, document_id):
+    """Document 必须属于项目的已绑定 Source；用于 extract / OCR 等入口。"""
+    from .services.project_sources import ProjectBindingError, assert_source
+    if not project.get("project_id"):
+        raise ValueError("项目缺少 project_id")
+    row = conn.execute("SELECT source_id FROM documents WHERE id=%s",
+                       (document_id,)).fetchone()
+    if not row:
+        raise ValueError("文档不存在")
+    try:
+        assert_source(conn, project["project_id"], str(row[0]))
+    except ProjectBindingError as exc:
+        raise ValueError("文档不属于当前研究项目，拒绝处理") from None
+    return str(row[0])
+
+
 def _assert_evidence_project(conn, project, evidence_id):
     from .services.project_sources import ProjectBindingError, assert_source
     row = conn.execute("""SELECT u.source_id FROM knowledge_evidence e
@@ -252,13 +288,25 @@ def _assert_candidate_project(conn, project, candidate_key):
 
 
 def _documents(conn, project):
-    dids = [x for x in project.get("documents", []) if x]
-    if not dids: return []
+    """项目当前文档：优先用 DB 的 project_sources + is_current（重解析后仍可见），
+    没有正式绑定时回退到项目 JSON（legacy 项目）。"""
+    pid = project.get("project_id")
     rows = conn.execute(
         """SELECT d.id,s.title,d.page_count,d.created_at,sf.id
            FROM documents d JOIN sources s ON s.id=d.source_id
            LEFT JOIN source_files sf ON sf.id=d.source_file_id
-           WHERE d.id = ANY(%s) ORDER BY d.created_at DESC""", (dids,)).fetchall()
+           WHERE d.is_current AND d.source_id IN
+                 (SELECT source_id FROM project_sources WHERE project_id=%s)
+           ORDER BY d.created_at DESC""", (pid,)).fetchall() if pid else []
+    if not rows:
+        dids = [x for x in project.get("documents", []) if x]
+        if not dids:
+            return []
+        rows = conn.execute(
+            """SELECT d.id,s.title,d.page_count,d.created_at,sf.id
+               FROM documents d JOIN sources s ON s.id=d.source_id
+               LEFT JOIN source_files sf ON sf.id=d.source_file_id
+               WHERE d.id = ANY(%s) ORDER BY d.created_at DESC""", (dids,)).fetchall()
     return [{"document_id": str(r[0]), "title": r[1], "pages": r[2],
              "created_at": r[3].isoformat() if r[3] else "",
              "source_file_id": str(r[4]) if r[4] else ""} for r in rows]
@@ -304,9 +352,9 @@ def _next_action(s, p):
         return "至少接受一条 Evidence 后再生成报告", "/p/%s/analysis" % p["project_id"]
     if s.get("unresolved_conflicts", 0):
         return "处理未解决的跨来源争议", "/p/%s/analysis" % p["project_id"]
-    if not p.get("report_versions"):
-        return "生成研究报告 v1", "/p/%s/report" % p["project_id"]
-    return "查看最新报告与版本", "/p/%s/report" % p["project_id"]
+    if not p.get("report_versions") and not s.get("formal_reports"):
+        return "从已确认 Finding 生成正式报告", "/p/%s/reports" % p["project_id"]
+    return "查看正式报告与版本", "/p/%s/reports" % p["project_id"]
 
 
 def _recent(projects, limit=10):
@@ -394,7 +442,7 @@ def dashboard(conn, p):
         "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (v, k) for k, v in
         (("status", ui.status_tag(p.get("status"))), ("sources", s["sources"]), ("documents", s["documents"]),
          ("evidence", s["evidence"]), ("review queue", s["pending"] + s.get("needs_revision", 0)), ("accepted", s["accepted"]),
-         ("conflicts", s.get("conflicts", 0)), ("reports", len(p.get("report_versions", [])))))
+         ("conflicts", s.get("conflicts", 0)), ("formal reports", s.get("formal_reports", 0))))
     body += "<div class='grid'><section class='panel col-8'><h2>Research brief</h2>"
     body += "<dl><dt class='meta'>Question</dt><dd>%s</dd><dt class='meta'>Goals</dt><dd>%s</dd><dt class='meta'>Scope</dt><dd>%s</dd><dt class='meta'>Method</dt><dd>%s</dd></dl>" % (
         ui.esc(p.get("research_question")), ui.esc(p.get("goals") or "—"), ui.esc(p.get("scope") or "—"), ui.esc(p.get("method") or "—"))
@@ -409,8 +457,8 @@ def dashboard(conn, p):
         or ui.empty("No parsed documents."), p["project_id"])
     body += "<div class='grid'><section class='panel col-6'><h2>Conflicts</h2><p class='meta'>%s unresolved</p><p><a href='/p/%s/analysis'>Analysis →</a></p></section>" % (
         s.get("unresolved_conflicts", 0), p["project_id"])
-    body += "<section class='panel col-6'><h2>Reports</h2><p class='meta'>%s version(s)</p><p><a href='/p/%s/report'>Report Studio →</a></p></section></div>" % (
-        len(p.get("report_versions", [])), p["project_id"])
+    body += "<section class='panel col-6'><h2>Reports</h2><p class='meta'>%s formal report(s) · %s legacy version(s)</p><p><a href='/p/%s/reports'>Formal reports →</a> · <a href='/p/%s/report'>Legacy digest</a></p></section></div>" % (
+        s.get("formal_reports", 0), len(p.get("report_versions", [])), p["project_id"], p["project_id"])
     body += "<h2>Recent project activity</h2><table><thead><tr><th>When</th><th>Project</th><th>Action</th><th>Actor</th></tr></thead><tbody>%s</tbody></table>" % _events_html([p], 8)
     return page(p["name"], body, project=p, project_active="overview")
 
@@ -422,11 +470,14 @@ def sources_page(p):
       <label>File<input type='file' name='file' required></label><label>Title<input name='title' required></label>
       <div class='form-row'><div><label>Kind<select name='kind'><option>report</option><option>book</option><option>paper</option><option>news</option><option>data</option><option>interview</option></select></label></div>
       <div><label>Language<input name='language' value='zh'></label></div></div>
-      <label>Page count (book only)<input name='page_count' type='number'></label>
+      <div class='form-row'><div><label>Year<input name='year' type='number' min='-3000' max='2200' placeholder='如 2024'></label></div>
+      <div><label>Page count (book only)<input name='page_count' type='number'></label></div></div>
       <label>Parse now<select name='parse'><option value='1'>yes</option><option value='0'>no</option></select></label>
       <button>Ingest and parse</button></form>
       <p class='meta'>Existing ingest/parse services. No OCR for scanned files.</p></aside></div>""" % p["project_id"]
     body += "<h2>Parse and failure policy</h2><div class='notice warn'><p>Parse failures are recorded on the source row; a source with no document cannot be read or reviewed. Re-parse is available through the existing parse service, not through an auto-retry loop.</p></div>"
+    body += "<section class='panel'><h2>A1 Project-Source binding</h2><form method='post' action='/p/%s/bind-sources'><input type='hidden' name='dry_run' value='1'><button class='alt small'>Preview backfill (dry run)</button></form><form method='post' action='/p/%s/bind-sources'><button class='small'>Apply binding for registered sources</button></form><p class='meta'>Backfill 只处理项目 JSON 中已有 source_id 的条目；dry-run 不写数据库。</p></section>" % (
+        p["project_id"], p["project_id"])
     body += "<section class='panel'><h2>OCR an image-only PDF</h2><form method='post' action='/p/%s/ocr'><label>Source file ID<input name='source_file_id' required placeholder='uuid'></label><button>Run macOS Vision OCR</button></form><p class='meta'>Uses the local macOS Vision framework and PyMuPDF rasterization; no OCR model is downloaded. Page/chunk records enter the existing Document model.</p></section>" % p["project_id"]
     return page("Source Library", body, project=p, project_active="sources")
 
@@ -441,8 +492,16 @@ def reader_index(conn, p):
 
 
 def reader(conn, p, document_id, selected_chunk_id=None):
-    if document_id not in p.get("documents", []):
-        raise ValueError("document 不属于本项目")
+    # 文档归属以 DB 的 project_sources 为准；重解析产生新版本后旧 JSON id 会过期。
+    from .services.project_sources import ProjectBindingError, assert_source
+    row = conn.execute("SELECT source_id FROM documents WHERE id=%s", (document_id,)).fetchone()
+    if not row:
+        raise ValueError("document 不存在")
+    try:
+        assert_source(conn, p["project_id"], str(row[0]))
+    except ProjectBindingError:
+        if document_id not in p.get("documents", []):
+            raise ValueError("document 不属于本项目") from None
     doc = conn.execute("""SELECT d.id,s.title,d.page_count,d.status,d.parser,
                                  d.source_file_id,sf.mime
                           FROM documents d JOIN sources s ON s.id=d.source_id
@@ -535,6 +594,40 @@ def analysis_page(conn, p):
         "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (ui.esc(e["evidence_id"]), ui.esc(e["superseded_by"]), ui.status_tag(e["decision"])) for e in superseded) or "<tr><td colspan='3'>No revisions.</td></tr>")
     body += "<section class='panel'><h2>Recorded conflicts</h2><table><thead><tr><th>ID</th><th>Issue</th><th>A</th><th>B</th><th>Type</th><th>Status</th></tr></thead><tbody>%s</tbody></table></section>" % (
         rows or "<tr><td colspan='6'>No conflicts recorded.</td></tr>")
+    # Q3：跨来源数值冲突候选。只建议，不自动建 Conflict；人工确认后才写入。
+    try:
+        from .services.claim_quality import suggest_numeric_conflicts
+        suggestions = suggest_numeric_conflicts(conn, p["project_id"])
+    except Exception:
+        suggestions = []
+    sug_parts = []
+    for x in suggestions:
+        form_html = (
+            "<form method='post' action='/p/%s/conflicts' style='display:inline'>"
+            "<input type='hidden' name='issue' value='%s'>"
+            "<input type='hidden' name='claim_a' value='%s'>"
+            "<input type='hidden' name='claim_b' value='%s'>"
+            "<input type='hidden' name='type' value='value'>"
+            "<input type='hidden' name='status' value='unresolved'>"
+            "<input type='hidden' name='evidence_a_id' value='%s'>"
+            "<input type='hidden' name='evidence_b_id' value='%s'>"
+            "<input type='hidden' name='note' value='系统检测到同指标不同数值，需人工判断口径'>"
+            "<button class='small'>Review as conflict</button></form>"
+        ) % (p["project_id"], ui.esc(x["issue"]), ui.esc(x["claim_a"]),
+             ui.esc(x["claim_b"]), ui.esc(x["evidence_a_id"]),
+             ui.esc(x["evidence_b_id"]))
+        sug_parts.append(
+            "<tr><td>%s</td><td class='serif'>%s<br><span class='meta'>%s · %s</span></td>"
+            "<td class='serif'>%s<br><span class='meta'>%s · %s</span></td><td>%s</td></tr>"
+            % (ui.esc(x["issue"]), ui.esc(x["claim_a"]), ui.esc(x["source_title_a"]),
+               ui.esc(x["locator_a"]), ui.esc(x["claim_b"]), ui.esc(x["source_title_b"]),
+               ui.esc(x["locator_b"]), form_html))
+    sug_rows = "".join(sug_parts)
+    body += ("<section class='panel'><h2>Suggested numeric conflicts (Q3)</h2>"
+             "<p class='meta'>同项目、不同来源、同单位但数值不同的候选；阈值以内不自动裁决。</p>"
+             "<table><thead><tr><th>Indicator</th><th>Source A</th><th>Source B</th>"
+             "<th>Action</th></tr></thead><tbody>%s</tbody></table></section>") % (
+                 sug_rows or "<tr><td colspan='4'>No cross-source numeric conflict candidate.</td></tr>")
     body += """<section class='panel'><h2>Record a conflict</h2><form method='post' action='/p/%s/conflicts'>
       <div class='form-row'><div><label>Issue<input name='issue' required></label></div><div><label>Type<select name='type'><option>definition</option><option>period</option><option>unit</option><option>source_dependency</option><option>causal_interpretation</option></select></label></div></div>
       <label>Claim A<textarea name='claim_a' rows='2' required></textarea></label><label>Claim B<textarea name='claim_b' rows='2' required></textarea></label>
@@ -566,11 +659,13 @@ def reports_page(conn, p):
     ev = _evidence_rows(conn, p)
     accepted = [e for e in ev if e["decision"] == "accepted"]
     pending = [e for e in ev if e["decision"] == "pending_review"]
-    body = ui.page_head("Report Studio", "Research report", "报告从已接受 Evidence 生成；版本保留，未解决争议不合并。")
+    body = ui.page_head("Legacy evidence digest", "Legacy report (JSON)",
+                        "这是旧的 Evidence 摘要模型，不是统一 Report 模型；正式报告请用 /reports。")
+    body += "<div class='notice warn'><strong>LEGACY MODEL</strong> · 旧报告以 JSON 文件保存，只能作为历史兼容/导入来源；新研究请使用正式 Report（Version → Section → Paragraph，带 Finding/Evidence 引用）。<a href='/p/%s/reports'>打开正式 Reports →</a></div>" % p["project_id"]
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>accepted evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>pending</div></div><div class='item'><div class='n'>%s</div><div class='l'>conflicts</div></div><div class='item'><div class='n'>%s</div><div class='l'>versions</div></div></div>" % (
         len(accepted), len(pending), len(_list_conflicts(conn, p["project_id"])), len(p.get("report_versions", [])))
     body += "<div class='toolbar'><a class='button' href='/p/%s/reports'>Formal Report models</a></div>" % p["project_id"]
-    body += "<div class='grid'><section class='panel col-8'><h2>Report structure</h2><ol><li>研究问题与方法</li><li>来源目录</li><li>已接受证据与引用</li><li>待审核与拒绝证据</li><li>跨来源争议</li><li>未解决问题</li><li>限制与适用范围</li></ol><p class='meta'>The generated report contains only accepted Evidence as findings; pending/rejected remain visibly separate.</p><form method='post' action='/p/%s/report'><button>Generate report version</button></form></section>" % p["project_id"]
+    body += "<div class='grid'><section class='panel col-8'><h2>Report structure</h2><ol><li>研究问题与方法</li><li>来源目录</li><li>已接受证据与引用</li><li>待审核与拒绝证据</li><li>跨来源争议</li><li>未解决问题</li><li>限制与适用范围</li></ol><p class='meta'>The generated report contains only accepted Evidence as findings; pending/rejected remain visibly separate.</p><form method='post' action='/p/%s/report'><button class='alt'>Generate legacy evidence digest</button></form></section>" % p["project_id"]
     finding_rows = []
     try:
         from .services.findings import list_findings
@@ -687,7 +782,7 @@ def embeddings_page(conn, p, q=""):
             hits = []
     body = ui.page_head("Embeddings", "Semantic index", "%s · vector(1024) · pgvector HNSW" % MODEL_NAME)
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>chunk vectors</div></div><div class='item'><div class='n'>1024</div><div class='l'>dimensions</div></div></div>" % count
-    body += "<div class='grid'><section class='panel col-6'><h2>Build index</h2><form method='post' action='/p/%s/embeddings/sync'><button>Embed current chunks</button></form><p class='meta'>Duplicate generation is skipped by chunk content SHA-256. Real fastembed ONNX model; no mock vectors.</p></section>" % p["project_id"]
+    body += "<div class='grid'><section class='panel col-6'><h2>Build index</h2><form method='post' action='/p/%s/embeddings/sync'><label>Chunk limit（单次最多 1000）<input name='limit' type='number' value='100' min='1' max='1000'></label><button>Embed current chunks</button></form><p class='meta'>Duplicate generation is skipped by chunk content SHA-256. Real fastembed ONNX model; no mock vectors.</p></section>" % p["project_id"]
     body += "<aside class='panel col-6'><h2>Vector search</h2><form method='get' action='/p/%s/embeddings'><input name='q' value='%s' placeholder='语义检索'><button>Search</button></form>%s</aside></div>" % (
         p["project_id"], ui.esc(q),
         "".join("<p><a href='/p/%s/doc/%s?chunk=%s'>%s · %s</a><br><span class='meta'>score distance %.4f</span></p>" % (
@@ -734,7 +829,7 @@ def report_models_page(conn, p):
             ui.esc(r["title"]), ui.esc(r["report_type"]), ui.status_tag(r["status"]),
             r["current_version"], ui.esc(p["project_id"]), ui.esc(r["id"])) for r in rows)
         or "<tr><td colspan='5'>No formal reports.</td></tr>")
-    body += "<aside class='panel col-5'><h2>Create report</h2><form method='post' action='/p/%s/reports'><label>Title<input name='title' required></label><label>Type<select name='report_type'><option>research</option><option>evidence</option><option>findings</option><option>other</option></select></label><button>Create report</button></form><p class='meta'>Legacy JSON reports are migrated separately; they are not the primary model.</p></aside></div>" % p["project_id"]
+    body += "<aside class='panel col-5'><h2>Create report</h2><form method='post' action='/p/%s/reports'><label>Title<input name='title' required></label><label>Type<select name='report_type'><option>research</option><option>evidence</option><option>findings</option><option>other</option></select></label><button>Create report</button></form><h2>Legacy JSON reports</h2><form method='post' action='/p/%s/reports/import-legacy'><label class='check'><input type='checkbox' name='dry_run' value='1' checked> dry run</label><button class='alt small'>Preview / import legacy reports</button></form><p class='meta'>Legacy is imported into the formal model explicitly; original JSON files are never modified. <a href='/p/%s/report'>Open legacy evidence digest →</a></p></aside></div>" % (p["project_id"], p["project_id"], p["project_id"])
     return page("Report models", body, project=p, project_active="reports")
 
 
@@ -755,10 +850,21 @@ def report_model_detail(conn, p, report_id):
                 ui.esc(par["body"]), ui.esc(par["finding_id"] or "—"), ui.esc(par["evidence_id"] or "—"), ui.esc(par["locator"] or "—")) for par in s["paragraphs"])) for s in current["sections"])
         body += secs
     body += "<div class='grid'><section class='panel col-7'><h2>Versions</h2><table><thead><tr><th>Version</th><th>Status</th><th>Summary</th><th>Open</th></tr></thead><tbody>%s</tbody></table></section>" % (
-        "".join("<tr><td>v%s</td><td>%s</td><td>%s</td><td><a href='/p/%s/reports/%s/version/%s'>open</a> · <a href='/p/%s/reports/%s/restore/%s'>restore</a></td></tr>" % (
+        "".join("<tr><td>v%s</td><td>%s</td><td>%s</td><td><a href='/p/%s/reports/%s/version/%s'>open</a> · <form method='post' action='/p/%s/reports/%s/restore/%s' style='display:inline'><button class='small ghost'>restore</button></form></td></tr>" % (
             x["version"], ui.status_tag(x["status"]), ui.esc(x["change_summary"]), ui.esc(p["project_id"]), ui.esc(report_id), ui.esc(x["id"]), ui.esc(p["project_id"]), ui.esc(report_id), ui.esc(x["id"])) for x in versions)
         or "<tr><td colspan='4'>No versions.</td></tr>")
-    body += "<aside class='panel col-5'><h2>Create version</h2><form method='post' action='/p/%s/reports/%s/versions'><label>Section title<input name='section_title' required></label><label>Paragraph<body><textarea name='body' rows='4' required></textarea></label><label>Finding ID<input name='finding_id'></label><label>Evidence ID<input name='evidence_id'></label><label>Relation<select name='relation'><option>claim</option><option>supports</option><option>refutes</option><option>context</option><option>inference</option></select></label><label>Change summary<input name='change_summary'></label><button>Save new version</button></form><p class='meta'>Editing creates a new immutable version; old versions are never overwritten.</p></aside></div>" % (p["project_id"], report_id)
+    # 统一模型：从已确认 Findings 生成正式版本（带 finding/evidence 引用）。
+    try:
+        from .services.findings import list_findings
+        confirmed = [f for f in list_findings(conn, project_id=p["project_id"], limit=100)
+                     if f["status"] == "confirmed"]
+    except Exception:
+        confirmed = []
+    checks = "".join("<label class='check'><input type='checkbox' name='finding_id' value='%s' checked> %s <span class='meta'>%s</span></label>" % (
+        ui.esc(f["id"]), ui.esc(f["statement"][:90]), ui.esc(f["finding_type"])) for f in confirmed)
+    body += "<section class='panel'><h2>Generate from confirmed findings</h2><form method='post' action='/p/%s/reports/%s/generate'>%s<label>Change summary<input name='change_summary' placeholder='自动生成说明'></label><button>Generate new formal version</button></form><p class='meta'>只有 confirmed 且至少有一条 accepted supporting Evidence 的 Finding 会进入报告；paragraph 记录 finding_id / evidence_id / locator。</p></section>" % (
+        p["project_id"], report_id, checks or "<p class='meta'>No confirmed Finding in this project.</p>")
+    body += "<aside class='panel col-5'><h2>Create version (manual)</h2><form method='post' action='/p/%s/reports/%s/versions'><label>Section title<input name='section_title' required></label><label>Paragraph<body><textarea name='body' rows='4' required></textarea></label><label>Finding ID<input name='finding_id'></label><label>Evidence ID<input name='evidence_id'></label><label>Relation<select name='relation'><option>claim</option><option>supports</option><option>refutes</option><option>context</option><option>inference</option></select></label><label>Change summary<input name='change_summary'></label><button>Save new version</button></form><p class='meta'>Editing creates a new immutable version; old versions are never overwritten.</p></aside></div>" % (p["project_id"], report_id)
     return page("Report", body, project=p, project_active="reports")
 
 
@@ -769,8 +875,25 @@ def report_version_page(conn, p, report_id, version_id):
     except Exception as exc:
         return page("Report version", "<h1>Report version</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 404
     body = ui.page_head("Report version", "v%s" % v["version"], v["change_summary"] or "")
-    body += "".join("<section class='panel'><h2>%s</h2><p class='serif'>%s</p></section>" % (
-        ui.esc(s["title"]), "".join(ui.esc(par["body"]) + "<br>" for par in s["paragraphs"])) for s in v["sections"])
+    body += "<div class='notice'><strong>Traceability</strong> · %d Finding · %d Evidence · %d Conflict 在快照中被引用。段落下方给出 finding_id / evidence_id / locator。</div>" % (
+        len(v["findings"]), len(v["evidence"]), len(v["conflicts"]))
+    for s in v["sections"]:
+        paras = []
+        for par in s["paragraphs"]:
+            refs = []
+            if par.get("finding_id"):
+                refs.append("finding_id=%s" % par["finding_id"])
+            if par.get("evidence_id"):
+                refs.append("evidence_id=%s" % par["evidence_id"])
+            if par.get("locator"):
+                refs.append("locator=%s" % par["locator"])
+            if par.get("relation"):
+                refs.append("relation=%s" % par["relation"])
+            paras.append("<p class='serif'>%s</p>%s" % (
+                ui.esc(par["body"]),
+                ("<p class='meta mono'>%s</p>" % ui.esc(" · ".join(refs))) if refs else ""))
+        body += "<section class='panel'><h2>%s</h2>%s</section>" % (ui.esc(s["title"]), "".join(paras))
+    body += "<p><a href='/p/%s/reports/%s'>← Report</a></p>" % (ui.esc(p["project_id"]), ui.esc(report_id))
     return page("Report version", body, project=p, project_active="reports")
 
 
@@ -973,6 +1096,7 @@ def inbox_page(conn, projects):
             "<label>File<input type='file' name='file' required></label><label>Title<input name='title' required></label>" \
             "<div class='form-row'><div><label>Kind<select name='kind'><option>report</option><option>book</option><option>paper</option><option>news</option><option>data</option><option>video</option><option>interview</option></select></label></div>" \
             "<div><label>Language<input name='language' value='zh'></label></div></div>" \
+            "<label>Year<input name='year' type='number' min='-3000' max='2200'></label>" \
             "<label>Parse now<select name='parse'><option value='1'>yes</option><option value='0'>no</option></select></label>" \
             "<button>Register and parse</button></form><p class='meta'>No automatic registration without an explicit project. A1 remains blocked.</p></aside></div>" % (
                 options or "<option value=''>No project — create one first</option>")
@@ -1169,14 +1293,24 @@ def _list_conflicts(conn, project_id):
 
 
 def reports_page_global(conn, projects):
-    rows = [(p, r) for p in projects for r in p.get("report_versions", [])]
-    body = ui.page_head("Reports", "Reports", "版本化研究报告；只把 accepted Evidence 作为 findings，未解决争议不合并。")
-    body += "<table><thead><tr><th>Project</th><th>Version</th><th>Status</th><th>Created</th><th>Open</th></tr></thead><tbody>%s</tbody></table>" % (
+    by_id = {p["project_id"]: p for p in projects}
+    formal = conn.execute("""SELECT r.id,r.project_id,r.title,r.current_version,r.status,r.updated_at
+                             FROM reports r ORDER BY r.updated_at DESC LIMIT 200""").fetchall()
+    legacy = [(p, r) for p in projects for r in p.get("report_versions", [])]
+    body = ui.page_head("Reports", "Reports", "统一 Report 模型：Report → Version → Section → Paragraph；legacy JSON 仅作历史兼容。")
+    body += "<div class='toolbar'><span class='tag'>%d formal reports</span><span class='tag'>%d legacy versions</span></div>" % (
+        len(formal), len(legacy))
+    body += "<table><thead><tr><th>Project</th><th>Title</th><th>Current version</th><th>Status</th><th>Updated</th><th>Open</th></tr></thead><tbody>%s</tbody></table>" % (
+        "".join("<tr><td>%s</td><td>%s</td><td>v%s</td><td>%s</td><td class='meta'>%s</td><td><a href='/p/%s/reports/%s'>open</a></td></tr>" % (
+            ui.esc((by_id.get(r[1]) or {}).get("name") or r[1]), ui.esc(r[2]), ui.esc(r[3]),
+            ui.status_tag(r[4]), ui.esc(str(r[5])[:19].replace("T", " ")), ui.esc(r[1]), ui.esc(r[0])) for r in formal)
+        or "<tr><td colspan='6'>No formal report.</td></tr>")
+    body += "<h2>Legacy JSON report versions</h2><table><thead><tr><th>Project</th><th>Version</th><th>Status</th><th>Created</th><th>Open</th></tr></thead><tbody>%s</tbody></table>" % (
         "".join("<tr><td>%s</td><td>v%s</td><td>%s</td><td class='meta'>%s</td><td><a href='/p/%s/report/%s'>open</a> · <a href='/p/%s/report/%s/download'>md</a></td></tr>" % (
             ui.esc(p["name"]), ui.esc(r.get("version")), ui.status_tag(r.get("status") or "draft"),
             ui.esc(str(r.get("created_at") or "")[:19].replace("T", " ")), ui.esc(p["project_id"]), ui.esc(r.get("version")),
-            ui.esc(p["project_id"]), ui.esc(r.get("version"))) for p, r in rows)
-        or "<tr><td colspan='5'>No report versions.</td></tr>")
+            ui.esc(p["project_id"]), ui.esc(r.get("version"))) for p, r in legacy)
+        or "<tr><td colspan='5'>No legacy report versions.</td></tr>")
     return page("Reports", body, active="/reports")
 
 
@@ -1252,16 +1386,26 @@ def search_page(conn, projects, query=""):
     body += "<form class='toolbar' method='get' action='/search'><input name='q' value='%s' placeholder='汉字 / 数字 / 术语' style='min-width:360px'><button>Search</button><span class='meta'>跨全部当前文档与知识卡</span></form>" % ui.esc(q)
     if q:
         from .services.search import search_all
+        pids = [x["project_id"] for x in projects]
         try:
-            data = search_all(conn, q, limit=80)
+            scoped = conn.execute(
+                "SELECT DISTINCT source_id FROM project_sources WHERE project_id = ANY(%s)",
+                (pids,)).fetchall() if pids else []
+            scoped_sids = [str(r[0]) for r in scoped]
+            data = search_all(conn, q, limit=80, source_ids=scoped_sids)
         except Exception:
             data = {"chunks": [], "knowledge": [], "sources": [], "engine": "error", "fallback": []}
         chunks = data.get("chunks", [])
         k = {"records": data.get("knowledge", [])}
-        rows = "".join("<tr><td><a href='/p/%s/doc/%s'>%s</a></td><td>%s</td><td>%s</td><td class='serif'>%s</td></tr>" % (
-            _project_for_source(projects, c["source_id"]), ui.esc(c["document_id"]),
-            ui.esc(c["locator"]), ui.esc(c["obj_type"]), ui.esc(c["document_id"][:8]),
-            ui.esc(c["quote"][:300])) for c in chunks)
+        def _hit_html(c):
+            pid = _project_for_source(projects, c["source_id"])
+            label = ui.esc(c["document_id"][:8])
+            if pid:
+                label = "<a href='/p/%s/doc/%s'>%s</a>" % (ui.esc(pid), ui.esc(c["document_id"]), label)
+            return "<tr><td>%s</td><td>%s</td><td>%s</td><td class='serif'>%s</td></tr>" % (
+                label, ui.esc(c["locator"]), ui.esc(c.get("obj_type") or ""),
+                ui.esc((c.get("quote") or "")[:300]))
+        rows = "".join(_hit_html(c) for c in chunks)
         body += "<div class='grid'><section class='panel col-7'><h2>Chunk hits / %d</h2><table><thead><tr><th>Locator</th><th>Type</th><th>Document</th><th>Text</th></tr></thead><tbody>%s</tbody></table></section>" % (
             len(chunks), rows or "<tr><td colspan='4'>No chunk hit.</td></tr>")
         krows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
@@ -1333,8 +1477,35 @@ def project_ai(conn, p):
 
 
 def project_findings(conn, p):
-    body = ui.page_head("Findings", "Project findings", "Findings are research artifacts, not Evidence. verified_fact requires human confirmation and supporting evidence.")
-    body += "<div class='notice warn'>Findings are produced in the Research workspace. This view intentionally does not auto-promote findings from Evidence.</div><p><a class='button' href='/research'>Open Research</a></p>"
+    from .services.findings import list_findings
+    rows = []
+    try:
+        rows = list_findings(conn, project_id=p["project_id"], limit=200)
+    except Exception:
+        rows = []
+    evs = [e for e in _evidence_rows(conn, p)
+           if e["decision"] == "accepted" and not e.get("superseded_by")]
+    body = ui.page_head("Findings", "Project findings",
+                        "Finding 是研究判断，不是 Evidence；确认必须由人工完成并通过 Q1–Q10 质量守卫。")
+    body += "<div class='status-strip'>%s</div>" % "".join(
+        "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (
+            sum(1 for f in rows if f["status"] == s), s.replace("_", " "))
+        for s in ("pending_review", "confirmed", "rejected", "needs_evidence"))
+    body += "<div class='grid'><section class='panel col-8'><h2>Findings</h2><table><thead><tr><th>Statement</th><th>Type</th><th>Status</th><th>Evidence</th><th>Reviewer</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td><a href='/findings/%s'>%s</a><div class='meta mono'>%s</div></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(f["id"]), ui.esc(f["statement"][:160]), ui.esc(f["id"]),
+            ui.esc(f["finding_type"]), ui.status_tag(f["status"]),
+            ui.esc(f["supports_count"]), ui.esc(f["reviewer"] or "—")) for f in rows)
+        or "<tr><td colspan='5'>No Findings. Create one from accepted Evidence.</td></tr>")
+    body += "<aside class='panel col-4'><h2>New Finding</h2><form method='post' action='/findings'>"
+    body += "<input type='hidden' name='research_id' value='%s'><input type='hidden' name='project_id' value='%s'>" % (
+        ui.esc(p["project_id"]), ui.esc(p["project_id"]))
+    body += "<label>Statement<textarea name='statement' rows='4' required></textarea></label>"
+    body += "<label>Type<select name='finding_type'><option>evidence_lead</option><option>verified_fact</option><option>inference</option><option>research_hypothesis</option><option>unknown</option></select></label>"
+    body += "<label>Accepted Evidence (optional)<select name='evidence_id'><option value=''>—</option>%s</select></label>" % (
+        "".join("<option value='%s'>%s · %s</option>" % (
+            ui.esc(e["evidence_id"]), ui.esc(e["code"]), ui.esc(e["quote"][:60])) for e in evs[:200]))
+    body += "<button>Create pending Finding</button></form><p class='meta'>Created as pending_review. Confirmation happens on the Finding page and must pass Q1–Q10 (numbers, measures, years, geography, causality, model interpretation).</p></aside></div>"
     return page("Findings", body, project=p, project_active="findings")
 
 
@@ -1344,7 +1515,7 @@ def project_research(conn, p):
         "<a class='module' href='%s'><div class='kicker'>%s</div><strong>%s</strong></a>" % (href, ui.esc(k), ui.esc(k)) for k, href in (
             ("Sources", "/p/%s/sources" % p["project_id"]), ("Documents", "/p/%s/documents" % p["project_id"]),
             ("Evidence", "/p/%s/review" % p["project_id"]), ("Analysis", "/p/%s/analysis" % p["project_id"]),
-            ("Conflicts", "/p/%s/conflicts" % p["project_id"]), ("Reports", "/p/%s/report" % p["project_id"]),
+            ("Conflicts", "/p/%s/conflicts" % p["project_id"]), ("Reports", "/p/%s/reports" % p["project_id"]),
             ("Tasks", "/p/%s/tasks" % p["project_id"]), ("AI Gateway", "/p/%s/ai" % p["project_id"])))
     return page("Research", body, project=p, project_active="overview")
 
@@ -1409,6 +1580,17 @@ def finding_detail_page(conn, finding_id):
     body += "<div class='grid'><section class='panel col-8'><h2>Statement</h2><p class='serif'>%s</p><h2>Evidence</h2><table><thead><tr><th>Evidence</th><th>Relation</th><th>Source</th><th>Locator</th><th>Quote</th></tr></thead><tbody>%s</tbody></table><h2>Revisions</h2><table><thead><tr><th>Status</th><th>Reviewer</th><th>Note</th><th>When</th></tr></thead><tbody>%s</tbody></table></section>" % (
         ui.esc(f["statement"]), evrows or "<tr><td colspan='5'>No evidence linked.</td></tr>",
         revisions or "<tr><td colspan='4'>No revisions.</td></tr>")
+    try:
+        from .services.claim_quality import evaluate_finding
+        quality = evaluate_finding(conn, finding_id)
+    except Exception:
+        quality = {"issues": []}
+    if quality.get("issues"):
+        qrows = "".join("<li><strong>%s</strong> · %s · %s</li>" % (
+            ui.esc(i["rule"]), ui.esc(i["severity"]), ui.esc(i["message"]))
+            for i in quality["issues"])
+        body += "<div class='notice %s'><strong>Q1–Q10 quality check</strong><ul>%s</ul></div>" % (
+            "warn" if quality.get("blocked") else "", qrows)
     body += "<aside class='panel col-4'><h2>Actions</h2>"
     if f["status"] in ("pending_review", "needs_evidence"):
         body += "<form method='post' action='/findings/%s/confirm'><label>Reviewer<input name='reviewer' required></label><label>Human note<textarea name='human_note' rows='3'></textarea></label><button>Confirm finding</button></form>" % ui.esc(f["id"])
@@ -1669,6 +1851,14 @@ class Handler(BaseHTTPRequestHandler):
                     if parts[2] == "reports" and len(parts) == 4:
                         return self._send(report_model_detail(conn, p, parts[3]))
                     if parts[2] == "reports" and len(parts) == 6 and parts[4] == "version":
+                        from .services.reports import get_report, get_version
+                        v = get_version(conn, parts[5])
+                        if v["report_id"] != parts[3]:
+                            return self._error("Report version 不属于该 Report", 404)
+                        try:
+                            get_report(conn, parts[3], project_id=pid)
+                        except Exception:
+                            return self._error("Forbidden", 403)
                         return self._send(report_version_page(conn, p, parts[3], parts[5]))
                     if parts[2] in ("report", "reports") and len(parts) == 3:
                         return self._send(reports_page(conn, p))
@@ -1784,6 +1974,11 @@ class Handler(BaseHTTPRequestHandler):
                 conn = conn_ctx()
                 try:
                     fid = parts[1]
+                    # 跨项目写入防线：确认/拒绝/挂证据都必须对 Finding 所属项目有 write 权限。
+                    finding_project = _finding_project(conn, fid)
+                    if user is not None and not local_auth.can(user["username"],
+                                                               finding_project, "write"):
+                        return self._error("Forbidden", 403)
                     if parts[2] == "confirm":
                         f = confirm_finding(conn, fid, reviewer=fget(form, "reviewer", ""),
                                             human_note=fget(form, "human_note", ""), actor="web")
@@ -1863,10 +2058,15 @@ class Handler(BaseHTTPRequestHandler):
                             set_candidate_status(conn, pid, parts[3], "rejected")
                         else:
                             from .services.evidence_store import promote_candidate
-                            promote_candidate(conn, parts[3], unit_code=fget(form, "unit_code", ""),
-                                              reviewer=self._reviewer(user),
-                                              reason=fget(form, "reason", ""))
-                            set_candidate_status(conn, pid, parts[3], "accepted")
+                            # promotion 与 candidate 状态必须同一事务：否则状态更新失败会留下
+                            # 已提升的 Evidence（跨项目或重复操作时的数据污染）。
+                            with conn.transaction():
+                                promote_candidate(conn, parts[3],
+                                                  unit_code=fget(form, "unit_code", ""),
+                                                  reviewer=self._reviewer(user),
+                                                  reason=fget(form, "reason", ""),
+                                                  project_id=pid)
+                                set_candidate_status(conn, pid, parts[3], "accepted")
                             proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/retrieval" % pid)
                     if parts[2] == "retrieval":
@@ -1884,11 +2084,25 @@ class Handler(BaseHTTPRequestHandler):
                         return self._redirect("/p/%s/retrieval?q=%s" % (pid, __import__("urllib.parse").parse.quote(fget(form, "q", ""))))
                     if len(parts) == 4 and parts[2] == "embeddings" and parts[3] == "sync":
                         from .services.embeddings import sync_project_embeddings
-                        sync_project_embeddings(conn, pid)
+                        try:
+                            limit = int(fget(form, "limit", "100") or 100)
+                        except ValueError:
+                            limit = 100
+                        limit = max(1, min(limit, 1000))
+                        sync_project_embeddings(conn, pid, limit=limit)
                         return self._redirect("/p/%s/embeddings" % pid)
                     if parts[2] == "ocr":
                         from .services.ocr import persist_ocr_document
                         sfid = fget(form, "source_file_id", "")
+                        sf = conn.execute("SELECT source_id FROM source_files WHERE id=%s",
+                                          (sfid,)).fetchone()
+                        if not sf:
+                            raise ValueError("source file 不存在")
+                        from .services.project_sources import ProjectBindingError, assert_source
+                        try:
+                            assert_source(conn, pid, str(sf[0]))
+                        except ProjectBindingError:
+                            raise ValueError("source file 不属于当前研究项目") from None
                         out = persist_ocr_document(conn, sfid, actor="web")
                         src = conn.execute("SELECT source_id FROM source_files WHERE id=%s", (sfid,)).fetchone()
                         if src:
@@ -1907,6 +2121,27 @@ class Handler(BaseHTTPRequestHandler):
                         return self._redirect("/p/%s/report" % pid)
                     if parts[2] == "sources":
                         return self._upload(conn, p, form)
+                    if len(parts) == 3 and parts[2] == "bind-sources":
+                        from .services.project_sources import backfill_preview, backfill_project
+                        if fget(form, "dry_run", "") == "1":
+                            result = backfill_preview(conn, p)
+                        else:
+                            result = backfill_preview(conn, p)
+                            n = backfill_project(conn, p, actor="web")
+                            result["bound_now"] = n
+                            result["dry_run"] = False
+                        body = ui.page_head("A1 backfill", "Project-Source binding",
+                                            "只绑定项目 JSON 中已登记的 source_id；不创建 Source，不修改原始资料。")
+                        body += "<div class='notice'><strong>%s</strong> · total=%s already_bound=%s would_bind=%s</div>" % (
+                            "DRY RUN" if result["dry_run"] else "APPLIED", result["total"],
+                            result["already_bound"], result["would_bind"])
+                        body += "<table><thead><tr><th>Source</th><th>Title</th><th>State</th></tr></thead><tbody>%s</tbody></table>" % (
+                            "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td></tr>" % (
+                                ui.esc(x["source_id"]), ui.esc(x["title"] or ""),
+                                "bound" if x["already_bound"] else "will bind") for x in result["items"])
+                            or "<tr><td colspan='3'>No source in project metadata.</td></tr>")
+                        body += "<p><a href='/p/%s/sources'>← Sources</a></p>" % p["project_id"]
+                        return self._send(page("A1 backfill", body, project=p, project_active="sources"))
                     if parts[2] == "manual":
                         return self._manual(conn, p, form)
                     if parts[2] == "review":
@@ -1950,10 +2185,52 @@ class Handler(BaseHTTPRequestHandler):
                                           report_type=fget(form, "report_type", "research"),
                                           actor="web")
                         return self._redirect("/p/%s/reports/%s" % (pid, r["id"]))
+                    if len(parts) == 4 and parts[2] == "reports" and parts[3] == "import-legacy":
+                        from .services.reports import import_legacy_project
+                        dry = fget(form, "dry_run", "") == "1"
+                        result = import_legacy_project(conn, p, actor="web", dry_run=dry)
+                        body = ui.page_head("Report import", "Legacy → formal report",
+                                            "把项目 JSON 历史报告导入统一 Report 模型；原 JSON 不改动。")
+                        body += "<div class='notice'><strong>%s</strong> · created=%s skipped=%s failures=%s</div>" % (
+                            "DRY RUN" if dry else "IMPORTED", result["created"],
+                            result["skipped"], len(result["failures"]))
+                        body += "<pre>%s</pre><p><a href='/p/%s/reports'>← Formal reports</a></p>" % (
+                            ui.esc(json.dumps(result, ensure_ascii=False, indent=2)), p["project_id"])
+                        return self._send(page("Report import", body, project=p, project_active="reports"))
+                    if len(parts) == 4 and parts[2] == "reports" and parts[3] == "generate":
+                        from .services.reports import create_report, generate_from_findings
+                        r = create_report(conn, project_id=pid,
+                                          title=fget(form, "title", "") or (p["name"] + " 研究报告"),
+                                          report_type="research", actor="web")
+                        ids = form.getlist("finding_id") if hasattr(form, "getlist") else []
+                        ids = [x for x in ids if x]
+                        v = generate_from_findings(
+                            conn, project_id=pid, title=fget(form, "title", "") or r["title"],
+                            finding_ids=ids or None, project=p, actor="web",
+                            report_id=r["id"])
+                        return self._redirect("/p/%s/reports/%s/version/%s" % (pid, r["id"], v["id"]))
+                    if len(parts) == 5 and parts[2] == "reports" and parts[4] == "generate":
+                        from .services.reports import generate_from_findings, get_report
+                        try:
+                            get_report(conn, parts[3], project_id=pid)
+                        except Exception:
+                            return self._error("Forbidden", 403)
+                        ids = form.getlist("finding_id") if hasattr(form, "getlist") else []
+                        ids = [x for x in ids if x]
+                        v = generate_from_findings(
+                            conn, project_id=pid, title=p["name"],
+                            finding_ids=ids or None, project=p, actor="web",
+                            report_id=parts[3],
+                            change_summary=fget(form, "change_summary", "") or "generated from confirmed findings")
+                        return self._redirect("/p/%s/reports/%s/version/%s" % (pid, parts[3], v["id"]))
                     if len(parts) == 4 and parts[2] == "reports" and parts[3] != "versions":
                         return self._redirect("/p/%s/reports/%s" % (pid, parts[3]))
                     if len(parts) == 5 and parts[2] == "reports" and parts[4] == "versions":
-                        from .services.reports import create_version
+                        from .services.reports import create_version, get_report
+                        try:
+                            get_report(conn, parts[3], project_id=pid)
+                        except Exception:
+                            return self._error("Forbidden", 403)
                         body = fget(form, "body", "")
                         sections = [{"title": fget(form, "section_title", "Section"),
                                      "paragraphs": [{"body": body,
@@ -1964,7 +2241,14 @@ class Handler(BaseHTTPRequestHandler):
                                        change_summary=fget(form, "change_summary", ""))
                         return self._redirect("/p/%s/reports/%s" % (pid, parts[3]))
                     if len(parts) == 6 and parts[2] == "reports" and parts[4] == "restore":
-                        from .services.reports import restore_version
+                        from .services.reports import get_report, get_version, restore_version
+                        try:
+                            get_report(conn, parts[3], project_id=pid)
+                        except Exception:
+                            return self._error("Forbidden", 403)
+                        old_v = get_version(conn, parts[5])
+                        if old_v["report_id"] != parts[3]:
+                            raise ValueError("Report version 不属于该 Report")
                         restore_version(conn, parts[5], actor="web")
                         return self._redirect("/p/%s/reports/%s" % (pid, parts[3]))
                     if len(parts) == 5 and parts[2] == "report" and parts[4] == "edit":
@@ -1991,14 +2275,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self._extract(conn, p, form)
                     if len(parts) == 4 and parts[2] == "candidate" and parts[3] == "promote":
                         _assert_candidate_project(conn, p, fget(form, "candidate_key"))
-                        promoted = promote_candidate(conn, fget(form, "candidate_key"), unit_code=fget(form, "unit_code"),
-                                                     reviewer=self._reviewer(user),
-                                                     reason=fget(form, "reason", ""))
-                        from .services.retrieval_candidates import set_candidate_status
-                        try:
-                            set_candidate_status(conn, pid, fget(form, "candidate_key"), "accepted")
-                        except Exception:
-                            pass
+                        with conn.transaction():
+                            promote_candidate(conn, fget(form, "candidate_key"),
+                                              unit_code=fget(form, "unit_code"),
+                                              reviewer=self._reviewer(user),
+                                              reason=fget(form, "reason", ""),
+                                              project_id=pid)
                         proj.update_status(pid, "reviewing", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/review" % pid)
                 finally:
@@ -2051,6 +2333,11 @@ class Handler(BaseHTTPRequestHandler):
         kind = fget(form, "kind", "report")
         language = fget(form, "language", "zh")
         page_count = int(fget(form, "page_count")) if fget(form, "page_count") else None
+        year_raw = (fget(form, "year", "") or "").strip()
+        try:
+            year = int(year_raw) if year_raw else None
+        except ValueError:
+            raise ValueError("Year 必须是整数")
         tmpdir = os.path.join(proj._path(PROJECTS_ROOT, p["project_id"]), "uploads")
         os.makedirs(tmpdir, exist_ok=True)
         suffix = os.path.splitext(file_item.filename)[1] or ".bin"
@@ -2058,24 +2345,31 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "wb") as fh:
             shutil.copyfileobj(file_item.file, fh)
         spec = SourceSpec(kind=kind, title=title, language=language, page_count=page_count,
-                          access="internal")
-        result = ingest(conn, STORAGE_ROOT, path, spec, actor="web")
-        from .services.project_sources import bind_source
-        bind_source(conn, p["project_id"], result["source_id"], actor="web")
-        proj.add_source(p["project_id"], source_id=result["source_id"],
-                        source_file_id=result["source_file_id"], title=title, kind=kind,
-                        root=PROJECTS_ROOT)
-        if fget(form, "parse", "1") == "1":
+                          year=year, access="internal")
+        try:
+            result = ingest(conn, STORAGE_ROOT, path, spec, actor="web")
+            from .services.project_sources import bind_source
+            bind_source(conn, p["project_id"], result["source_id"], actor="web")
+            proj.add_source(p["project_id"], source_id=result["source_id"],
+                            source_file_id=result["source_file_id"], title=title, kind=kind,
+                            root=PROJECTS_ROOT)
+            if fget(form, "parse", "1") == "1":
+                try:
+                    parsed = parse_document(conn, result["source_file_id"], actor="web")
+                    proj.set_document(p["project_id"], result["source_id"],
+                                      parsed["document_id"], parse_status="parsed", root=PROJECTS_ROOT)
+                except Exception as exc:  # noqa: BLE001
+                    proj.set_document(p["project_id"], result["source_id"], None,
+                                      parse_status="failed:%s" % str(exc)[:120], root=PROJECTS_ROOT)
+                    p = proj.get_project(p["project_id"], PROJECTS_ROOT)
+                    return self._send(page("Parse failed", "<h1>Parse failed</h1><div class='notice'><pre>%s</pre></div><p><a href='/p/%s'>Project</a></p>" % (esc(exc), p["project_id"])), 400)
+            return self._redirect("/p/%s" % p["project_id"])
+        finally:
+            # 上传的临时副本已进入内容寻址存储，失败时也不能留在项目目录里。
             try:
-                parsed = parse_document(conn, result["source_file_id"], actor="web")
-                proj.set_document(p["project_id"], result["source_id"],
-                                  parsed["document_id"], parse_status="parsed", root=PROJECTS_ROOT)
-            except Exception as exc:  # noqa: BLE001
-                proj.set_document(p["project_id"], result["source_id"], None,
-                                  parse_status="failed:%s" % str(exc)[:120], root=PROJECTS_ROOT)
-                p = proj.get_project(p["project_id"], PROJECTS_ROOT)
-                return self._send(page("Parse failed", "<h1>Parse failed</h1><div class='notice'><pre>%s</pre></div><p><a href='/p/%s'>Project</a></p>" % (esc(exc), p["project_id"])), 400)
-        return self._redirect("/p/%s" % p["project_id"])
+                os.remove(path)
+            except OSError:
+                pass
 
     def _manual(self, conn, p, form):
         chunk_id = fget(form, "chunk_id", "")
@@ -2139,6 +2433,7 @@ class Handler(BaseHTTPRequestHandler):
         except ModelConfigError as exc:
             return self._send(page("AI extraction", "<h1>AI extraction unavailable</h1><div class='notice'>%s</div><p class='meta'>No API call was made. Configure DEEPSEEK_API_KEY to enable real extraction.</p><p><a href='/p/%s/candidates'>Back</a></p>" % (esc(exc), p["project_id"])), 503)
         doc = fget(form, "document_id", "")
+        _assert_document_project(conn, p, doc)
         max_chunks = int(fget(form, "max_chunks") or 3)
         import hashlib as _hashlib
         prompt_sha = _hashlib.sha256(BUILTIN_PROMPT.encode("utf-8")).hexdigest()

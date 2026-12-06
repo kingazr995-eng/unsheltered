@@ -18,9 +18,9 @@ def test_next_action_pending_then_conflict_then_report():
     assert "争议" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1,
                                    "accepted": 1, "unresolved_conflicts": 1}, p)[0]
     p["conflicts"] = []
-    assert "生成研究报告" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1, "accepted": 1}, p)[0]
+    assert "正式报告" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1, "accepted": 1}, p)[0]
     p["report_versions"] = [{"version": 1}]
-    assert "最新报告" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1, "accepted": 1}, p)[0]
+    assert "正式报告" in _next_action({"sources": 1, "documents": 1, "pending": 0, "evidence": 1, "accepted": 1}, p)[0]
 
 
 def test_assert_evidence_project_rejects_foreign():
@@ -36,3 +36,15 @@ def test_assert_evidence_project_rejects_foreign():
         assert "project_id" in str(exc) or "不属于" in str(exc)
     else:
         raise AssertionError("legacy project without project_id accepted")
+
+
+def test_all_grid_column_classes_are_defined():
+    """Web 页面用到的 col-N 必须都在 ui.CSS 中定义，否则布局会挤成窄列。"""
+    import re
+    from unsheltered import ui
+    from unsheltered import web
+    source = open(web.__file__, encoding="utf-8").read()
+    used = set(re.findall(r"col-(\d+)", source))
+    defined = set(re.findall(r"\.col-(\d+)\{", ui.CSS))
+    missing = used - defined
+    assert not missing, "未定义的栅格列：%s" % sorted(missing)
