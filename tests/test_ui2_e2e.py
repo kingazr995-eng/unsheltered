@@ -345,7 +345,9 @@ def test_full_product_global_navigation(e2e, tmp_path):
         assert r["status"] == 200, (suffix, r["status"], r["body"][:200])
     assert c.get("/search?q=UNSHELTERED")["status"] == 200
     assert c.get("/api/diagnostics")["status"] == 200
-    assert c.get("/p/%s/graph" % pid)["status"] == 200
+    graph = c.get("/p/%s/graph" % pid)
+    assert graph["status"] == 200
+    assert b"<svg" in graph["body"] and "Project graph".encode() in graph["body"]
     # A1: project must have a formally bound source before a Finding can be created.
     unique_pdf = tmp_path / "a1-ui.pdf"
     unique_pdf.write_bytes(open(PDF, "rb").read() + b"\n% " + uuid.uuid4().hex.encode())
@@ -532,3 +534,29 @@ def test_finding_revise_ui_preserves_evidence_and_history(e2e):
         assert any("revise" in (r[0] or {}).get("action", "") for r in revs)
     finally:
         conn.close()
+
+
+def test_rights_ui_requires_explicit_manual_update(e2e, tmp_path):
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    p = c.post_form("/projects", {"name": "Rights UI", "research_question": "权利是否明确？"})
+    pid = p["location"].split("/p/")[1]
+    pdf = tmp_path / "rights.pdf"
+    pdf.write_bytes(open(PDF, "rb").read() + b"\n% " + uuid.uuid4().hex.encode())
+    uploaded = c.upload("/p/%s/sources" % pid, str(pdf), "Rights source")
+    assert uploaded["status"] == 303
+    page = c.get("/p/%s/rights" % pid)
+    assert page["status"] == 200
+    body = page["body"].decode("utf-8")
+    import re
+    m = re.search(r"name='source_id' value='([^']+)'", body)
+    assert m, body[:1000]
+    sid = m.group(1)
+    assert "unknown" in body
+    saved = c.post_form("/p/%s/rights" % pid, {
+        "source_id": sid, "rights_status": "processing_allowed",
+        "external_ai_processing_allowed": "1", "external_publish_allowed": "",
+        "basis": "test explicit authorization", "notes": "internal only"})
+    assert saved["status"] == 303
+    after = c.get("/p/%s/rights" % pid)["body"].decode("utf-8")
+    assert "processing_allowed" in after and "test explicit authorization" in after

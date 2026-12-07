@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import cgi
+from datetime import date
 import hashlib
 import html
 import json
@@ -471,6 +472,44 @@ def dashboard(conn, p):
     return page(p["name"], body, project=p, project_active="overview")
 
 
+
+def rights_page(conn, p):
+    """Explicit, per-source Rights review. No UNKNOWN -> ALLOWED transition is automatic."""
+    from .services.source_rights import get_rights
+    sources = p.get("sources", [])
+    saved = False
+    rows = []
+    for s in sources:
+        r = get_rights(conn, s["source_id"])
+        ai = "allowed" if r.get("external_ai_processing_allowed") else "blocked"
+        pub = "allowed" if r.get("external_publish_allowed") else "blocked"
+        rows.append("""<tr><td><strong>%s</strong><div class='meta mono'>%s</div></td>
+<td>%s</td><td>%s</td><td>%s</td><td>%s</td>
+<td><form method='post' action='/p/%s/rights' class='rights-form'>
+<input type='hidden' name='source_id' value='%s'>
+<label>Status<select name='rights_status'>%s</select></label>
+<label class='check'><input type='checkbox' name='external_ai_processing_allowed' value='1'%s> external AI</label>
+<label class='check'><input type='checkbox' name='external_publish_allowed' value='1'%s> publish</label>
+<label>Basis<input name='basis' value='%s' required></label>
+<label>Notes<input name='notes' value='%s'></label>
+<button class='small alt'>Save rights</button></form></td></tr>""" % (
+            ui.esc(s.get("title") or s["source_id"]), ui.esc(s["source_id"]),
+            ui.status_tag(r.get("rights_status", "unknown")), ui.tag(ai), ui.tag(pub),
+            ui.esc(r.get("basis") or "—"), p["project_id"], ui.esc(s["source_id"]),
+            "".join("<option value='%s'%s>%s</option>" % (
+                ui.esc(x), " selected" if r.get("rights_status") == x else "", ui.esc(x))
+                for x in ("unknown", "processing_allowed", "external_ai_processing_allowed",
+                          "publication_allowed", "licensed", "open_license", "denied")),
+            " checked" if r.get("external_ai_processing_allowed") else "",
+            " checked" if r.get("external_publish_allowed") else "",
+            ui.esc(r.get("basis") or ""), ui.esc(r.get("notes") or "")))
+    body = ui.page_head("Project settings", "Source rights",
+                        "权利状态只能由人明确设置；UNKNOWN 不会自动变成 ALLOWED。external AI 与 publication 分开控制。")
+    body += "<div class='notice'><strong>当前项目绑定 %d 个 Source。</strong> 修改会写入现有 rights 服务并保留 recorded_by；不会自动扩大权限。</div>" % len(sources)
+    body += "<section class='panel'><table><thead><tr><th>Source</th><th>Status</th><th>External AI</th><th>Publish</th><th>Basis</th><th>Edit</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join(rows) or "<tr><td colspan='6'>No bound sources.</td></tr>")
+    return page("Source rights", body, project=p, project_active="rights")
+
 def sources_page(p):
     body = ui.page_head("Source Library", "Sources", "内容寻址入库、解析状态和原始文档入口。")
     body += "<div class='grid'><section class='panel col-7'><h2>Registered sources</h2>%s</section>" % _sources_table(p)
@@ -489,6 +528,75 @@ def sources_page(p):
     body += "<section class='panel'><h2>OCR an image-only PDF</h2><form method='post' action='/p/%s/ocr'><label>Source file ID<input name='source_file_id' required placeholder='uuid'></label><button>Run macOS Vision OCR</button></form><p class='meta'>Uses the local macOS Vision framework and PyMuPDF rasterization; no OCR model is downloaded. Page/chunk records enter the existing Document model.</p></section>" % p["project_id"]
     return page("Source Library", body, project=p, project_active="sources")
 
+
+
+def graph_page(conn, p):
+    """Project knowledge graph from real sources/evidence/findings/reports."""
+    from .services.findings import list_findings
+    sources = p.get("sources", [])
+    ev = _evidence_rows(conn, p)[:80]
+    findings = []
+    try:
+        findings = list_findings(conn, project_id=p["project_id"], limit=80)
+    except Exception:
+        pass
+    reports = conn.execute("SELECT id,title FROM reports WHERE project_id=%s ORDER BY created_at",
+                           (p["project_id"],)).fetchall()
+    positions = {}
+    for i, s in enumerate(sources):
+        positions[("s", s["source_id"])] = (40, 50 + i * 44)
+    for i, e in enumerate(ev):
+        positions[("e", e["evidence_id"])] = (340, 50 + i * 32)
+    for i, f in enumerate(findings):
+        positions[("f", str(f["id"]))] = (640, 50 + i * 40)
+    for i, r in enumerate(reports):
+        positions[("r", str(r[0]))] = (940, 50 + i * 48)
+    height = max(260, 80 + max(len(sources) * 44, len(ev) * 32, len(findings) * 40, len(reports) * 48))
+    def node(kind, key, label, href, cls):
+        if (kind, key) not in positions:
+            return ""
+        x, y = positions[(kind, key)]
+        return ("<a href='%s'><rect class='g-node %s' x='%s' y='%s' width='240' height='24' rx='1'/>"
+                "<text x='%s' y='%s' class='g-label'>%s</text></a>" % (
+                    ui.esc(href), cls, x, y, x + 7, y + 16, ui.esc(label[:30])))
+    nodes = "".join(node("s", s["source_id"], s.get("title") or s["source_id"],
+                         "/p/%s/sources" % p["project_id"], "source") for s in sources)
+    nodes += "".join(node("e", e["evidence_id"], e.get("statement") or e["evidence_id"],
+                          "/p/%s/review?evidence_id=%s" % (p["project_id"], e["evidence_id"]),
+                          "evidence") for e in ev)
+    nodes += "".join(node("f", str(f["id"]), f.get("statement") or str(f["id"]),
+                          "/findings/%s" % f["id"], "finding") for f in findings)
+    nodes += "".join(node("r", str(r[0]), r[1], "/p/%s/reports/%s" % (p["project_id"], r[0]),
+                          "report") for r in reports)
+    edges = []
+    for e in ev:
+        a = positions.get(("s", e["source_id"])); b = positions.get(("e", e["evidence_id"]))
+        if a and b:
+            edges.append("<line class='g-edge' x1='%s' y1='%s' x2='%s' y2='%s'/>" % (a[0] + 240, a[1] + 12, b[0], b[1] + 12))
+    ev_ids = [e["evidence_id"] for e in ev]
+    if ev_ids:
+        for fid, eid in conn.execute("""SELECT fe.finding_id,fe.evidence_id FROM finding_evidence fe
+                 JOIN research_findings f ON f.id=fe.finding_id
+                 WHERE f.project_id=%s AND fe.evidence_id = ANY(%s)""",
+                 (p["project_id"], ev_ids)).fetchall():
+            a = positions.get(("e", str(eid))); b = positions.get(("f", str(fid)))
+            if a and b:
+                edges.append("<line class='g-edge' x1='%s' y1='%s' x2='%s' y2='%s'/>" % (a[0] + 240, a[1] + 12, b[0], b[1] + 12))
+    for rid, fid in conn.execute("""SELECT rv.report_id,rf.finding_id FROM report_findings rf
+             JOIN report_versions rv ON rv.id=rf.report_version_id
+             JOIN reports r ON r.id=rv.report_id WHERE r.project_id=%s""",
+             (p["project_id"],)).fetchall():
+        a = positions.get(("f", str(fid))); b = positions.get(("r", str(rid)))
+        if a and b:
+            edges.append("<line class='g-edge' x1='%s' y1='%s' x2='%s' y2='%s'/>" % (a[0] + 240, a[1] + 12, b[0], b[1] + 12))
+    body = ui.page_head("Knowledge relations", "Project graph",
+                        "节点与边只来自当前项目的 Source、Evidence、Finding 和 Report；点击节点进入对应业务对象。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>sources</div></div><div class='item'><div class='n'>%s</div><div class='l'>evidence</div></div><div class='item'><div class='n'>%s</div><div class='l'>findings</div></div><div class='item'><div class='n'>%s</div><div class='l'>reports</div></div></div>" % (
+        len(sources), len(ev), len(findings), len(reports))
+    body += "<div class='panel graph-wrap'><svg viewBox='0 0 1240 %s' role='img' aria-label='Project knowledge graph'>%s%s</svg></div>" % (
+        height, "".join(edges), nodes)
+    body += "<p class='meta'>边：Source → Evidence → Finding → Report。只显示当前项目已绑定 Source 的 Evidence；未确认候选不等于正式关系。</p>"
+    return page("Project graph", body, project=p, project_active="analysis")
 
 def reader_index(conn, p):
     docs = _documents(conn, p)
@@ -550,14 +658,36 @@ def reader(conn, p, document_id, selected_chunk_id=None):
     return page("Document Reader", body, project=p, project_active="reader")
 
 
-def review_page(conn, p, evidence_id=None):
-    rows = [e for e in _evidence_rows(conn, p) if e["decision"] in ("pending_review", "needs_revision") and not e.get("superseded_by")]
+def review_page(conn, p, evidence_id=None, status="pending", q=""):
+    all_rows = [e for e in _evidence_rows(conn, p) if not e.get("superseded_by")]
+    counts = {k: sum(1 for e in all_rows if e["decision"] == k)
+              for k in ("pending_review", "needs_revision", "accepted", "rejected")}
+    status = status if status in ("pending", "all", "accepted", "rejected", "needs_revision") else "pending"
+    if status == "pending":
+        rows = [e for e in all_rows if e["decision"] in ("pending_review", "needs_revision")]
+    elif status == "all":
+        rows = all_rows
+    else:
+        rows = [e for e in all_rows if e["decision"] == status]
+    if q:
+        needle = q.lower()
+        rows = [e for e in rows if needle in (e.get("quote") or "").lower()
+                or needle in (e.get("statement") or "").lower()
+                or needle in (e.get("source_title") or "").lower()]
     selected = next((e for e in rows if e["evidence_id"] == evidence_id), None) or (rows[0] if rows else None)
     left = "".join("<a class='list-link' href='?evidence_id=%s'%s><strong>%s</strong><div class='meta'>%s · %s</div><div class='meta'>%s</div></a>" % (
         ui.esc(e["evidence_id"]), " aria-current='true'" if selected and e["evidence_id"] == selected["evidence_id"] else "",
         ui.esc(e["code"]), ui.esc(e["source_title"]), ui.esc(e["locator"]), ui.esc(e["decision"])) for e in rows)
     body = ui.page_head("Evidence Review", "Review queue", "审核者必须同时看到原文、来源、产生方式和审核历史。")
-    body += "<div class='split'><aside><p class='meta'>%s pending · reviewer %s</p>%s</aside>" % (
+    tab_labels = (("pending", "待审"), ("all", "全部"), ("accepted", "已接受"),
+                  ("rejected", "已拒绝"), ("needs_revision", "需修订"))
+    tabs = "".join("<a href='?status=%s'%s>%s <span class='meta'>%s</span></a>" % (
+        k, " aria-current='page'" if status == k else "", ui.esc(label), counts.get(k, 0))
+        for k, label in tab_labels)
+    body += "<div class='tabs'>%s</div>" % tabs
+    body += "<form class='toolbar' method='get'><input type='hidden' name='status' value='%s'><input name='q' value='%s' placeholder='筛选原文、陈述或来源'><button class='small'>筛选</button></form>" % (
+        ui.esc(status), ui.esc(q))
+    body += "<div class='split'><aside><p class='meta'>%s 条 · reviewer %s</p>%s</aside>" % (
         len(rows), ui.esc(_reviewer_label()), left or ui.empty("Queue empty."))
     if selected:
         history = conn.execute("""SELECT decision,reviewer,reason,created_at FROM evidence_reviews
@@ -1880,20 +2010,26 @@ class Handler(BaseHTTPRequestHandler):
                         qv = (q.get("q") or [""])[0]
                         return self._send(retrieval_page(conn, p, qv))
                     if parts[2] == "graph":
-                        from .services.argument_graph import build_graph, to_dot, to_mermaid
-                        g = build_graph(p)
-                        fmt = (q.get("format") or ["mermaid"])[0]
-                        text = to_dot(g) if fmt == "dot" else to_mermaid(g)
-                        ctype = "text/vnd.graphviz" if fmt == "dot" else "text/plain; charset=utf-8"
-                        return self._send(text, 200, ctype)
+                        fmt = (q.get("format") or ["html"])[0]
+                        if fmt in ("mermaid", "dot"):
+                            from .services.argument_graph import build_graph, to_dot, to_mermaid
+                            g = build_graph(p)
+                            text = to_dot(g) if fmt == "dot" else to_mermaid(g)
+                            ctype = "text/vnd.graphviz" if fmt == "dot" else "text/plain; charset=utf-8"
+                            return self._send(text, 200, ctype)
+                        return self._send(graph_page(conn, p))
                     if parts[2] == "review":
-                        return self._send(review_page(conn, p, (q.get("evidence_id") or [None])[0]))
+                        return self._send(review_page(
+                            conn, p, (q.get("evidence_id") or [None])[0],
+                            (q.get("status") or ["pending"])[0], (q.get("q") or [""])[0]))
                     if parts[2] == "evidence-integrity":
                         return self._send(evidence_integrity_page(conn, p))
                     if parts[2] in ("analysis", "conflicts"):
                         return self._send(analysis_page(conn, p))
                     if parts[2] == "candidates":
                         return self._send(candidates_page(conn, p))
+                    if parts[2] == "rights":
+                        return self._send(rights_page(conn, p))
                     if parts[2] == "operations":
                         return self._send(operations_page(conn, p))
                     if parts[2] == "reports" and len(parts) == 3:
@@ -2256,6 +2392,20 @@ class Handler(BaseHTTPRequestHandler):
                         return self._redirect("/p/%s/evidence-integrity" % pid)
                     if parts[2] == "manual":
                         return self._manual(conn, p, form)
+                    if parts[2] == "rights":
+                        from .services.source_rights import set_rights
+                        sid = fget(form, "source_id", "")
+                        if sid not in {x["source_id"] for x in p.get("sources", [])}:
+                            return self._error("Source 不属于当前项目", 403)
+                        set_rights(conn, sid,
+                                   rights_status=fget(form, "rights_status", "unknown"),
+                                   external_ai_processing_allowed=fget(form, "external_ai_processing_allowed", "") == "1",
+                                   external_publish_allowed=fget(form, "external_publish_allowed", "") == "1",
+                                   basis=fget(form, "basis", ""),
+                                   notes=fget(form, "notes", ""),
+                                   retrieved_at=date.today().isoformat(),
+                                   actor=self._reviewer(user))
+                        return self._redirect("/p/%s/rights" % pid)
                     if parts[2] == "review":
                         _assert_evidence_project(conn, p, fget(form, "evidence_id"))
                         current = latest_review(conn, fget(form, "evidence_id"))

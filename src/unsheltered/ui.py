@@ -40,6 +40,12 @@ a:hover{border-bottom-color:var(--signal)}
 .nav-more .nav-sub a:hover{border-color:var(--line);background:var(--white)}
 .crumb{font:10px/1.4 ui-monospace,monospace;color:var(--muted);margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em}
 .crumb a{color:var(--muted);border-bottom:1px solid var(--line-soft)}
+.graph-wrap{overflow:auto;background:var(--paper)}
+.graph-wrap svg{min-width:1100px;width:100%;height:auto;display:block}
+.g-node{fill:var(--white);stroke:var(--line);stroke-width:1.5}
+.g-node.source{fill:var(--paper-2)}.g-node.evidence{fill:#fff}.g-node.finding{fill:#f3ead8}.g-node.report{fill:#e8eee5}
+.g-label{font:11px ui-monospace,monospace;fill:var(--ink);pointer-events:none}
+.g-edge{stroke:var(--line-soft);stroke-width:1}
 .shell{max-width:var(--max);margin:0 auto;display:grid;grid-template-columns:230px minmax(0,1fr);gap:0;min-height:calc(100vh - 84px)}
 .shell.no-sidebar{grid-template-columns:minmax(0,1fr)}
 .sidebar{border-right:3px solid var(--line);padding:20px 18px 40px;background:var(--paper-2)}
@@ -205,6 +211,7 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
                  ("reports", "/p/" + pid + "/reports", "研究报告"),
                  ("tasks", "/p/" + pid + "/tasks", "任务"),
                  ("ai", "/p/" + pid + "/ai", "AI 记录"),
+                 ("rights", "/p/" + pid + "/rights", "来源权限"),
                  ("operations", "/p/" + pid + "/operations", "运营")]
         side = "<aside class='sidebar'><p class='kicker'>Project</p><p class='project-code'>%s</p><nav class='project-nav'>%s</nav><div class='side-meta'>UNSHELTERED v1<br>research operations / local workstation</div></aside>" % (
             esc(pid), "".join("<a href='%s'%s>%s</a>" % (href, " aria-current='page'" if project_active == key else "", esc(label)) for key, href, label in links))
