@@ -712,8 +712,8 @@ def reader(conn, p, document_id, selected_chunk_id=None):
             ui.esc(doc[1]), ui.esc(document_id),
             "PDF page + text anchors" if is_pdf else "Document/chunk only",
             ev_rows or "<p class='meta'>No Evidence.</p>")
-        body += "<script src='/static/pdfjs/pdf.min.js'></script>"
-        body += "<script>%s</script>" % _reader_js()
+        body += "<script type='module'>%s</script>" % _reader_js()
+        
     else:
         body += "<div class='reader'><nav class='reader-toc'>%s</nav><main class='reader-main' id='content'>%s</main><aside class='reader-side'><h2>Document Evidence</h2>%s</aside></div>" % (
             toc or "<p class='meta'>No chunks</p>",
@@ -730,10 +730,10 @@ def reader(conn, p, document_id, selected_chunk_id=None):
 
 def _reader_js():
     return r"""
+import * as pdfjsLib from '/static/pdfjs/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc='/static/pdfjs/pdf.worker.min.mjs';
 (function(){
   const root=document.getElementById('reader3'); if(!root) return;
-  const pdfjsLib=window.pdfjsLib;
-  pdfjsLib.GlobalWorkerOptions.workerSrc='/static/pdfjs/pdf.worker.min.js';
   const chunks=JSON.parse(root.dataset.chunks||'[]');
   const canvas=document.getElementById('pdf-canvas');
   const textLayer=document.getElementById('text-layer');
@@ -748,7 +748,19 @@ def _reader_js():
   let pdf=null, page=null, scale=1.2, current=parseInt(root.dataset.initialPage||'1',10)||1;
   let hits=[], hitIndex=-1, currentText='';
   const norm=s=>(s||'').replace(/\s+/g,' ').trim();
-  const chunkAt=(text)=>chunks.find(c=>norm(c.body).indexOf(norm(text))>=0);
+  function findChunks(text){
+    const n=norm(text); if(!n) return [];
+    return chunks.filter(c=>norm(c.body).indexOf(n)>=0);
+  }
+  function locateSelection(text){
+    const matches=findChunks(text);
+    const pageMatches=matches.filter(c=>Number(c.page_start)<=current && Number(c.page_end||c.page_start)>=current);
+    if(pageMatches.length===1) return {chunk:pageMatches[0],status:'unique-current',count:pageMatches.length};
+    if(pageMatches.length>1) return {chunk:null,status:'ambiguous-current',count:pageMatches.length};
+    if(matches.length===1) return {chunk:null,status:'unique-other',count:matches.length};
+    if(matches.length>1) return {chunk:null,status:'ambiguous-other',count:matches.length};
+    return {chunk:null,status:'none',count:0};
+  }
   function fail(msg){err.hidden=false;err.textContent=msg;}
   async function open(){
     try{
@@ -789,14 +801,21 @@ def _reader_js():
     }catch(e){fail('页面渲染失败：'+(e&&e.message?e.message:e));}
   }
   function selectChunk(c, go){ if(!c)return; chunkDetail.replaceChildren(); const meta=document.createElement('p'); meta.className='meta'; meta.textContent=(c.locator||'')+' · '+(c.kind||''); const quote=document.createElement('blockquote'); quote.textContent=(c.body||'').slice(0,900); chunkDetail.append(meta,quote); if(go===true){current=Number(c.page_start)||1; render();} }
-  function selection(){ const s=window.getSelection?window.getSelection().toString():''; const text=s.trim(); if(text.length<4){bar.hidden=true;return;} const c=chunkAt(text); quoteEl.textContent=text.slice(0,180); bar.hidden=false; bar.dataset.chunk=c?c.chunk_id:''; bar.dataset.text=text; if(c) selectChunk(c,false); }
+  function selection(){ const s=window.getSelection?window.getSelection().toString():''; const text=s.trim(); if(text.length<4){bar.hidden=true;return;} const loc=locateSelection(text); const tooLong=text.length>200; quoteEl.textContent=(tooLong?text.slice(0,160)+'… (':text.slice(0,180)+' (')+text.length+' chars) · '+(tooLong?'超过 200 字，不能提交':loc.status); bar.hidden=false; bar.dataset.chunk=loc.chunk?loc.chunk.chunk_id:''; bar.dataset.text=text; bar.dataset.status=loc.status; bar.dataset.count=loc.count; document.getElementById('create-evidence').disabled=!(loc.chunk && !tooLong); if(loc.chunk) selectChunk(loc.chunk,false); }
   document.addEventListener('mouseup',e=>{ if(textLayer.contains(e.target)) selection(); });
   document.getElementById('clear-selection').onclick=()=>{bar.hidden=true;window.getSelection().removeAllRanges();};
   document.getElementById('create-evidence').onclick=()=>{
     const chunkId=bar.dataset.chunk; const text=bar.dataset.text||'';
-    if(!chunkId){alert('无法把选区匹配到已解析 chunk；请先选择左侧 chunk 或重新解析。');return;}
+    if(!chunkId){
+      const st=bar.dataset.status;
+      if(st==='ambiguous-current'||st==='ambiguous-other') alert('选区在当前文档中有多个候选 chunk，无法唯一确定；请缩短选区或从左侧选择 chunk。');
+      else if(st==='unique-other') alert('选区只匹配到其他页的 chunk；请翻到该页或缩短选区，系统不会静默跳到错误页。');
+      else alert('无法把选区匹配到已解析 chunk；请先选择左侧 chunk 或重新解析。');
+      return;
+    }
+    if(text.length>200){alert('选区超过 200 字，现有 Evidence 服务只接受不超过 200 字的 quote；请缩短选区。');return;}
     manualForm.querySelector('#manual-chunk').value=chunkId;
-    manualForm.querySelector('#manual-quote').value=text.slice(0,200);
+    manualForm.querySelector('#manual-quote').value=text;
     manualForm.querySelector('#manual-statement').value=('Reader selection: '+text).slice(0,500);
     manualForm.submit();
   };
@@ -1217,6 +1236,37 @@ def report_model_detail(conn, p, report_id):
     return page("Report", body, project=p, project_active="reports")
 
 
+
+def report_version_edit_page(conn, p, report_id, version_id, error=None):
+    """Edit a formal ReportVersion by creating a new immutable version."""
+    from .services.reports import get_report, get_version
+    try:
+        v = get_version(conn, version_id)
+        get_report(conn, report_id, project_id=p["project_id"])
+    except Exception as exc:
+        return page("Edit report", "<h1>Edit report</h1><div class='notice'>%s</div>" % ui.esc(exc),
+                    project=p, project_active="reports"), 404
+    body = ui.page_head("Report Studio", "Edit v%s" % v["version"],
+                        "保存会创建新的 draft 版本；当前版本和历史版本保持不可变。")
+    if error:
+        body += "<div class='notice'><strong>保存失败</strong><p>%s</p></div>" % ui.esc(error)
+    body += "<form method='post' action='/p/%s/reports/%s/version/%s/edit'>" % (
+        p["project_id"], report_id, version_id)
+    for si, sec in enumerate(v["sections"], 1):
+        body += "<section class='panel'><label>Section %s title<input name='section_%s' value='%s' required></label>" % (
+            si, ui.esc(sec["id"]), ui.esc(sec["title"]))
+        for par in sec["paragraphs"]:
+            body += "<label>Paragraph %s<textarea name='body_%s' rows='5' required>%s</textarea></label><p class='meta mono'>finding=%s · evidence=%s · locator=%s</p>" % (
+                par["ordinal"], ui.esc(par["id"]), ui.esc(par["body"]),
+                ui.esc(par.get("finding_id") or "—"), ui.esc(par.get("evidence_id") or "—"),
+                ui.esc(par.get("locator") or "—"))
+        body += "</section>"
+    body += "<label>Change summary<input name='change_summary' value='%s'></label><button>Save as new draft version</button></form>" % (
+        ui.esc("Edit from v%s" % v["version"]))
+    body += "<p><a href='/p/%s/reports/%s/version/%s'>← Back to v%s</a></p>" % (
+        p["project_id"], report_id, version_id, v["version"])
+    return page("Edit report", body, project=p, project_active="reports")
+
 def report_version_page(conn, p, report_id, version_id):
     from .services.reports import get_version
     try:
@@ -1224,8 +1274,8 @@ def report_version_page(conn, p, report_id, version_id):
     except Exception as exc:
         return page("Report version", "<h1>Report version</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 404
     body = ui.page_head("Report version", "v%s" % v["version"], v["change_summary"] or "")
-    body += "<div class='toolbar'><a class='button small' href='/p/%s/reports/%s/version/%s/export'>Export Markdown</a></div>" % (
-        p["project_id"], report_id, version_id)
+    body += "<div class='toolbar'><a class='button small' href='/p/%s/reports/%s/version/%s/edit'>Edit as new version</a><a class='button small alt' href='/p/%s/reports/%s/version/%s/export'>Export Markdown</a></div>" % (
+        p["project_id"], report_id, version_id, p["project_id"], report_id, version_id)
     body += "<div class='notice'><strong>Traceability</strong> · %d Finding · %d Evidence · %d Conflict 在快照中被引用。段落下方给出 finding_id / evidence_id / locator。</div>" % (
         len(v["findings"]), len(v["evidence"]), len(v["conflicts"]))
     for s in v["sections"]:
@@ -1891,13 +1941,21 @@ def project_ai(conn, p):
     return page("AI Gateway", body, project=p, project_active="ai")
 
 
-def project_findings(conn, p):
+def project_findings(conn, p, q="", status=""):
     from .services.findings import list_findings
     rows = []
     try:
         rows = list_findings(conn, project_id=p["project_id"], limit=200)
     except Exception:
         rows = []
+    counts = {k: sum(1 for f in rows if f["status"] == k)
+              for k in ("pending_review", "confirmed", "rejected", "needs_evidence")}
+    if status and status in counts:
+        rows = [f for f in rows if f["status"] == status]
+    if q:
+        needle = q.lower()
+        rows = [f for f in rows if needle in (f.get("statement") or "").lower()
+                or needle in (f.get("reviewer") or "").lower()]
     evs = [e for e in _evidence_rows(conn, p)
            if e["decision"] == "accepted" and not e.get("superseded_by")]
     body = ui.page_head("Findings", "Project findings",
@@ -1906,6 +1964,13 @@ def project_findings(conn, p):
         "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (
             sum(1 for f in rows if f["status"] == s), s.replace("_", " "))
         for s in ("pending_review", "confirmed", "rejected", "needs_evidence"))
+    body += "<div class='tabs'>%s</div>" % "".join(
+        "<a href='?status=%s'%s>%s <span class='meta'>%s</span></a>" % (
+            k, " aria-current='page'" if status == k else "", ui.esc(label), counts.get(k, 0))
+        for k, label in (("", "全部"), ("pending_review", "待审"), ("confirmed", "已确认"),
+                         ("rejected", "已拒绝"), ("needs_evidence", "需证据")))
+    body += "<form class='toolbar' method='get'><input type='hidden' name='status' value='%s'><input name='q' value='%s' placeholder='搜索 Finding / reviewer'><button class='small'>筛选</button></form>" % (
+        ui.esc(status), ui.esc(q))
     body += "<div class='grid'><section class='panel col-8'><h2>Findings</h2><table><thead><tr><th>Statement</th><th>Type</th><th>Status</th><th>Evidence</th><th>Reviewer</th></tr></thead><tbody>%s</tbody></table></section>" % (
         "".join("<tr><td><a href='/findings/%s'>%s</a><div class='meta mono'>%s</div></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             ui.esc(f["id"]), ui.esc(f["statement"][:160]), ui.esc(f["id"]),
@@ -2243,7 +2308,8 @@ class Handler(BaseHTTPRequestHandler):
                             return self._send(project_ai(conn, p))
                         return self._send(ai_synthesis_page(conn, p))
                     if parts[2] == "findings":
-                        return self._send(project_findings(conn, p))
+                        return self._send(project_findings(
+                            conn, p, (q.get("q") or [""])[0], (q.get("status") or [""])[0]))
                     if parts[2] == "research":
                         return self._send(project_research(conn, p))
                     if parts[2] == "feeds":
@@ -2291,6 +2357,8 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             return self._error("Forbidden", 403)
                         return self._send(report_version_page(conn, p, parts[3], parts[5]))
+                    if parts[2] == "reports" and len(parts) == 7 and parts[4] == "version" and parts[6] == "edit":
+                        return self._send(report_version_edit_page(conn, p, parts[3], parts[5]))
                     if parts[2] == "reports" and len(parts) == 7 and parts[4] == "version" and parts[6] == "export":
                         from .services.reports import get_report, get_version, render_version_markdown
                         v = get_version(conn, parts[5])
@@ -2707,6 +2775,32 @@ class Handler(BaseHTTPRequestHandler):
                                         actor="web", evidence=evidence)
                         proj.update_status(pid, "cross_checking", root=PROJECTS_ROOT)
                         return self._redirect("/p/%s/analysis" % pid)
+                    if len(parts) == 7 and parts[2] == "reports" and parts[4] == "version" and parts[6] == "edit":
+                        from .services.reports import ReportError, create_version, get_report, get_version
+                        try:
+                            v = get_version(conn, parts[5])
+                            get_report(conn, parts[3], project_id=p["project_id"])
+                            sections = []
+                            for sec in v["sections"]:
+                                title = fget(form, "section_" + sec["id"], sec["title"]).strip()
+                                paragraphs = []
+                                for par in sec["paragraphs"]:
+                                    body_text = fget(form, "body_" + par["id"], par["body"])
+                                    if not body_text.strip():
+                                        raise ReportError("段落不能为空")
+                                    paragraphs.append({"body": body_text,
+                                                       "finding_id": par.get("finding_id"),
+                                                       "evidence_id": par.get("evidence_id"),
+                                                       "relation": par.get("relation"),
+                                                       "locator": par.get("locator")})
+                                sections.append({"title": title, "paragraphs": paragraphs})
+                            new = create_version(conn, parts[3], sections=sections,
+                                                 actor=self._reviewer(user),
+                                                 change_summary=fget(form, "change_summary", "") or ("Edit from v%s" % v["version"]),
+                                                 parent_version_id=parts[5], status="draft")
+                        except ReportError as exc:
+                            return self._send(report_version_edit_page(conn, p, parts[3], parts[5], error=str(exc)))
+                        return self._redirect("/p/%s/reports/%s/version/%s" % (pid, parts[3], new["id"]))
                     if len(parts) == 3 and parts[2] == "reports":
                         from .services.reports import create_report
                         r = create_report(conn, project_id=pid, title=fget(form, "title", ""),
@@ -2824,6 +2918,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("static file 不存在")
         ext = path.rsplit(".", 1)[-1] if "." in os.path.basename(path) else ""
         ctype = {"js": "application/javascript; charset=utf-8",
+                 "mjs": "application/javascript; charset=utf-8",
                  "css": "text/css; charset=utf-8",
                  "map": "application/json", "txt": "text/plain; charset=utf-8",
                  "LICENSE": "text/plain; charset=utf-8"}.get(

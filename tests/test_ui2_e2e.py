@@ -398,11 +398,12 @@ def test_reader_serves_original_pdf(e2e, tmp_path):
     reader = c.get("/p/%s/doc/%s" % (pid, doc_id))
     assert reader["status"] == 200
     body = reader["body"]
-    assert b"reader3" in body and b"pdf.min.js" in body
-    assert b"pdf.worker.min.js" in body and b"Create Evidence" in body
+    assert b"reader3" in body and b"pdf.min.mjs" in body
+    assert b"pdf.worker.min.mjs" in body and b"Create Evidence" in body
     assert b"isEvalSupported:false" in body
     assert b"chunkDetail.innerHTML" not in body
-    assert c.get("/static/pdfjs/pdf.min.js")["status"] == 200
+    assert b"ambiguous-current" in body and "超过 200 字".encode() in body
+    assert c.get("/static/pdfjs/pdf.min.mjs")["status"] == 200
     assert c.get("/static/pdfjs/LICENSE")["headers"].get("Content-Type", "").startswith("text/plain")
     listing = c.get("/reader")
     assert listing["status"] == 200 and b"Open reader" in listing["body"]
@@ -464,6 +465,21 @@ def test_formal_report_ui_generates_traceable_version(e2e, tmp_path):
                             (vid, fid, ev)).fetchone()[0] >= 1
         assert conn.execute("SELECT count(*) FROM report_findings WHERE report_version_id=%s",
                             (vid,)).fetchone()[0] == 1
+        edit_page = c.get("/p/%s/reports/%s/version/%s/edit" % (pid, rid, vid))
+        assert edit_page["status"] == 200
+        edit_html = edit_page["body"].decode()
+        import re as _re
+        sec_id = _re.search(r"name='section_([^']+)'", edit_html).group(1)
+        par_id = _re.search(r"name='body_([^']+)'", edit_html).group(1)
+        saved = c.post_form("/p/%s/reports/%s/version/%s/edit" % (pid, rid, vid),
+                            {"section_" + sec_id: "Edited section",
+                             "body_" + par_id: "Edited paragraph body",
+                             "change_summary": "edit from v1"})
+        assert saved["status"] == 303, saved["body"][:500]
+        new_version = saved["location"]
+        edited = c.get(new_version)
+        assert edited["status"] == 200 and b"Edited paragraph body" in edited["body"]
+        assert conn.execute("SELECT count(*) FROM report_versions WHERE report_id=%s", (rid,)).fetchone()[0] == 2
         detail = c.get("/p/%s/reports/%s" % (pid, rid))
         assert detail["status"] == 200 and b"Generate from confirmed findings" in detail["body"]
     finally:
