@@ -988,6 +988,45 @@ def candidates_page(conn, p):
     return page("AI candidates", body, project=p, project_active="operations")
 
 
+
+def _generate_report_idempotent(conn, *, project_id, report_id, title, finding_ids,
+                               project, actor, change_summary):
+    """Report generation is deterministic; task_runs key prevents duplicate versions."""
+    import hashlib as _hashlib
+    key = "report-gen-" + _hashlib.sha256(
+        (project_id + "|" + report_id + "|" + ",".join(sorted(finding_ids or [])) + "|" + (change_summary or "")).encode("utf-8")
+    ).hexdigest()[:40]
+    prior = conn.execute("""SELECT id,status,output FROM task_runs WHERE idempotency_key=%s""", (key,)).fetchone()
+    if prior:
+        task_id, status, output = prior
+        if status == "succeeded" and output and output.get("version_id"):
+            return output["version_id"], True
+        if status == "running":
+            raise ValueError("相同 Report 生成请求正在执行；未重复创建版本。")
+        raise ValueError("相同 Report 生成请求已失败；请修改输入或先检查任务 %s。" % task_id)
+    task_id = conn.execute("""INSERT INTO task_runs (task_type,status,idempotency_key,input,created_by,
+                                                      started_at,heartbeat_at)
+                              VALUES ('produce','running',%s,%s::jsonb,%s,now(),now())
+                              RETURNING id""",
+                           (key, json.dumps({"project_id": project_id, "report_id": report_id,
+                                             "finding_ids": finding_ids, "change_summary": change_summary},
+                                            ensure_ascii=False), actor)).fetchone()[0]
+    try:
+        from .services.reports import generate_from_findings
+        v = generate_from_findings(conn, project_id=project_id, title=title,
+                                   finding_ids=finding_ids or None, project=project,
+                                   actor=actor, report_id=report_id,
+                                   change_summary=change_summary or "generated from confirmed findings")
+        conn.execute("""UPDATE task_runs SET status='succeeded',output=%s::jsonb,
+                        finished_at=now(),heartbeat_at=now() WHERE id=%s""",
+                     (json.dumps({"version_id": v["id"]}, ensure_ascii=False), task_id))
+        return v["id"], False
+    except Exception as exc:
+        conn.execute("""UPDATE task_runs SET status='failed',error_class=%s,
+                        error_message_redacted=%s,finished_at=now(),heartbeat_at=now() WHERE id=%s""",
+                     (type(exc).__name__, str(exc)[:500], task_id))
+        raise
+
 def reports_page(conn, p):
     ev = _evidence_rows(conn, p)
     accepted = [e for e in ev if e["decision"] == "accepted"]
@@ -1736,6 +1775,8 @@ def task_detail_page(conn, task_id):
         ui.esc(json.dumps(row[13], ensure_ascii=False, indent=2) if row[13] is not None else "—"))
     if row[2] == "failed" and row[1] == "parse":
         body += "<form method='post' action='/tasks/%s/retry'><button>Retry parse</button></form>" % ui.esc(row[0])
+    if row[2] == "queued":
+        body += "<form method='post' action='/tasks/%s/cancel'><button class='ghost'>Cancel queued task</button></form><p class='meta'>Only queued work can be canceled safely; running work is not interrupted by this HTTP request.</p>" % ui.esc(row[0])
     body += "<p><a href='/tasks'>← Task Center</a></p>"
     return page("Task detail", body, active="/tasks")
 
@@ -1744,7 +1785,7 @@ def tasks_page(conn):
                                   error_class,error_message_redacted FROM task_runs ORDER BY created_at DESC LIMIT 200""").fetchall()
     body = ui.page_head("Task Center", "Task Center", "解析、提取、研究、备份等任务的统一运行记录；失败和待人工状态不隐藏。")
     body += "<div class='status-strip'>%s</div>" % "".join("<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (
-        sum(1 for r in rows if r[2] == s), s) for s in ("running", "succeeded", "failed", "needs_review"))
+        sum(1 for r in rows if r[2] == s), s) for s in ("queued", "running", "succeeded", "failed", "canceled", "needs_review"))
     body += "<table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th><th>Action</th></tr></thead><tbody>%s</tbody></table>" % (
         "".join("<tr><td class='mono'><a href='/tasks/%s'>%s</a></td><td>%s</td><td>%s</td><td>%s/%s</td><td class='meta'>%s</td><td class='meta'>%s</td><td>%s</td></tr>" % (
             ui.esc(r[0]), ui.esc(r[0]), ui.esc(r[1]), ui.status_tag(r[2]), ui.esc(r[3]), ui.esc(r[4]),
@@ -1807,8 +1848,18 @@ def search_page(conn, projects, query="", kind=""):
     from .services.search import search_chunks
     from .services.knowledge_search import search_knowledge
     q = (query or "").strip()
+    valid_types = {"", "project", "document", "source", "chunk", "knowledge",
+                   "evidence", "finding", "report", "conflict"}
+    kind = kind if kind in valid_types else ""
     body = ui.page_head("Retrieval", "Search", "全文检索 Chunk 与 Knowledge；这是确定性的 LIKE 检索，不是向量语义检索。")
-    body += "<form class='toolbar' method='get' action='/search'><input name='q' value='%s' placeholder='汉字 / 数字 / 术语' style='min-width:360px'><button>Search</button><span class='meta'>跨全部当前文档与知识卡</span></form>" % ui.esc(q)
+    body += "<form class='toolbar' method='get' action='/search'><input name='q' value='%s' placeholder='汉字 / 数字 / 术语' style='min-width:360px'><input type='hidden' name='type' value='%s'><button>Search</button><span class='meta'>当前类型：%s</span></form>" % (
+        ui.esc(q), ui.esc(kind), ui.esc(kind or "全部"))
+    tabs = [("", "全部"), ("project", "项目"), ("document", "文档"), ("source", "来源"),
+            ("chunk", "Chunk"), ("knowledge", "知识卡"), ("evidence", "证据"),
+            ("finding", "发现"), ("report", "报告"), ("conflict", "冲突")]
+    body += "<div class='tabs'>%s</div>" % "".join(
+        "<a href='?q=%s&type=%s'%s>%s</a>" % (ui.esc(q), ui.esc(t),
+            " aria-current='page'" if kind == t else "", ui.esc(label)) for t, label in tabs)
     if q:
         from .services.search import search_all
         pids = [x["project_id"] for x in projects]
@@ -1860,6 +1911,16 @@ def search_page(conn, projects, query="", kind=""):
                 """SELECT id,title,project_id,status,current_version FROM reports
                    WHERE project_id = ANY(%s) AND title ILIKE %s
                    ORDER BY updated_at DESC LIMIT 20""", (pids, like)).fetchall()]
+            if kind:
+                if kind != "chunk":
+                    data["chunks"] = []
+                if kind != "knowledge":
+                    data["knowledge"] = []
+                if kind != "source":
+                    data["sources"] = []
+                for key in extra:
+                    if key != kind:
+                        extra[key] = []
         def _hit_html(c):
             pid = _project_for_source(projects, c["source_id"])
             label = ui.esc(c["document_id"][:8])
@@ -1934,8 +1995,10 @@ def project_knowledge(conn, p):
 def project_tasks(conn, p):
     sids = _source_ids(p)
     rows = conn.execute("""SELECT id,task_type,status,attempts,created_at,error_class FROM task_runs
-                           WHERE task_type IN ('parse','extract','research','backup')
-                           ORDER BY created_at DESC LIMIT 100""").fetchall()
+                           WHERE (input->>'project_id' = %s
+                                  OR (task_type='parse' AND input->>'source_file_id' IN
+                                      (SELECT id::text FROM source_files WHERE source_id = ANY(%s))))
+                           ORDER BY created_at DESC LIMIT 100""", (p["project_id"], sids)).fetchall()
     body = ui.page_head("Task Center", "Project tasks", "当前本地任务记录；失败/需人工状态不被隐藏。")
     body += "<table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th></tr></thead><tbody>%s</tbody></table>" % (
         "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='meta'>%s</td><td>%s</td></tr>" % (
@@ -2001,7 +2064,7 @@ def ai_synthesis_page(conn, p, *, result=None, error=None, selected_ids=None, ti
     body += "<label>Report title<input name='title' value='%s' required maxlength='200'></label>" % ui.esc(title)
     body += "<div class='grid'><div class='col-8'><p class='meta'>选择输入 Findings</p>%s</div><div class='col-4'><label class='check'><input type='checkbox' name='confirm_paid' value='1'> 我确认会产生真实 API 费用</label><p class='meta'>未勾选不会调用 AI。</p></div></div>" % (
         options or "<p class='meta'>没有可选的 confirmed Finding。</p>")
-    body += "<button>Run real synthesis</button></form></section>"
+    body += "<button>Run real synthesis</button><button class='alt' formaction='/p/%s/ai/enqueue' formmethod='post'>Queue for worker</button></form><p class='meta'>Queue only creates a durable queued task; the local worker claims it atomically. It does not call AI until claimed.</p></section>" % p["project_id"]
     body += "<section class='panel'><h2>最近 AI 调用</h2><table><thead><tr><th>Request</th><th>Model</th><th>Status</th><th>Tokens</th><th>USD</th><th>Price</th></tr></thead><tbody>%s</tbody></table></section>" % (
         "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             ui.esc(c[0]), ui.esc(c[1]), ui.status_tag(c[2]), ui.esc(c[3]), ui.esc(c[4]), ui.esc(c[5])) for c in calls)
@@ -2619,6 +2682,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._redirect("/tasks")
                 finally:
                     conn.close()
+            if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "cancel":
+                if not self._admin_only(user):
+                    return self._error("Forbidden", 403)
+                conn = conn_ctx()
+                try:
+                    row = conn.execute("SELECT status FROM task_runs WHERE id=%s", (parts[1],)).fetchone()
+                    if not row:
+                        raise ValueError("task 不存在")
+                    if row[0] != "queued":
+                        return self._error("只有 queued 任务可以安全取消；running 任务不提供伪取消。", 400)
+                    conn.execute("UPDATE task_runs SET status='canceled',finished_at=now() WHERE id=%s", (parts[1],))
+                    return self._redirect("/tasks/%s" % parts[1])
+                finally:
+                    conn.close()
             if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "retry":
                 if not self._admin_only(user):
                     return self._error("Forbidden", 403)
@@ -2799,6 +2876,26 @@ class Handler(BaseHTTPRequestHandler):
                         return self._redirect("/p/%s/evidence-integrity" % pid)
                     if parts[2] == "manual":
                         return self._manual(conn, p, form)
+                    if parts[2] == "ai" and len(parts) == 4 and parts[3] == "enqueue":
+                        title = fget(form, "title", "").strip()
+                        fids = form.getlist("finding_ids") if isinstance(form, MultiForm) else []
+                        if fget(form, "confirm_paid", "") != "1":
+                            return self._send(ai_synthesis_page(conn, p, error="必须确认真实 API 费用；未入队。", selected_ids=fids, title=title))
+                        if not title:
+                            return self._send(ai_synthesis_page(conn, p, error="Report title 不能为空。", selected_ids=fids))
+                        import hashlib as _hashlib
+                        key = "ai-synth-" + _hashlib.sha256(
+                            (pid + "|" + title + "|" + ",".join(sorted(fids))).encode("utf-8")).hexdigest()[:40]
+                        prior = conn.execute("SELECT id,status FROM task_runs WHERE idempotency_key=%s", (key,)).fetchone()
+                        if prior:
+                            return self._redirect("/tasks/%s" % prior[0])
+                        task_id = conn.execute(
+                            """INSERT INTO task_runs (task_type,status,idempotency_key,input,created_by)
+                               VALUES ('produce','queued',%s,%s::jsonb,%s) RETURNING id""",
+                            (key, json.dumps({"project_id": pid, "title": title,
+                                              "finding_ids": fids}, ensure_ascii=False),
+                             self._reviewer(user))).fetchone()[0]
+                        return self._redirect("/tasks/%s" % task_id)
                     if parts[2] == "ai" and len(parts) == 4 and parts[3] == "synthesize":
                         from .services.ai_synthesis import SynthesisError, synthesize
                         title = fget(form, "title", "").strip()
@@ -2968,25 +3065,31 @@ class Handler(BaseHTTPRequestHandler):
                                           report_type="research", actor="web")
                         ids = form.getlist("finding_id") if hasattr(form, "getlist") else []
                         ids = [x for x in ids if x]
-                        v = generate_from_findings(
-                            conn, project_id=pid, title=fget(form, "title", "") or r["title"],
-                            finding_ids=ids or None, project=p, actor="web",
-                            report_id=r["id"])
-                        return self._redirect("/p/%s/reports/%s/version/%s" % (pid, r["id"], v["id"]))
+                        try:
+                            vid, _ = _generate_report_idempotent(
+                                conn, project_id=pid, report_id=r["id"],
+                                title=fget(form, "title", "") or r["title"],
+                                finding_ids=ids, project=p, actor="web",
+                                change_summary="generated from confirmed findings")
+                        except ValueError as exc:
+                            return self._error(str(exc), 409)
+                        return self._redirect("/p/%s/reports/%s/version/%s" % (pid, r["id"], vid))
                     if len(parts) == 5 and parts[2] == "reports" and parts[4] == "generate":
-                        from .services.reports import generate_from_findings, get_report
+                        from .services.reports import get_report
                         try:
                             get_report(conn, parts[3], project_id=pid)
                         except Exception:
                             return self._error("Forbidden", 403)
                         ids = form.getlist("finding_id") if hasattr(form, "getlist") else []
                         ids = [x for x in ids if x]
-                        v = generate_from_findings(
-                            conn, project_id=pid, title=p["name"],
-                            finding_ids=ids or None, project=p, actor="web",
-                            report_id=parts[3],
-                            change_summary=fget(form, "change_summary", "") or "generated from confirmed findings")
-                        return self._redirect("/p/%s/reports/%s/version/%s" % (pid, parts[3], v["id"]))
+                        try:
+                            vid, idem = _generate_report_idempotent(
+                                conn, project_id=pid, report_id=parts[3], title=p["name"],
+                                finding_ids=ids, project=p, actor="web",
+                                change_summary=fget(form, "change_summary", "") or "generated from confirmed findings")
+                        except ValueError as exc:
+                            return self._error(str(exc), 409)
+                        return self._redirect("/p/%s/reports/%s/version/%s" % (pid, parts[3], vid))
                     if len(parts) == 4 and parts[2] == "reports" and parts[3] != "versions":
                         return self._redirect("/p/%s/reports/%s" % (pid, parts[3]))
                     if len(parts) == 5 and parts[2] == "reports" and parts[4] == "versions":
@@ -3283,6 +3386,10 @@ def serve(host="127.0.0.1", port=8765):
     print("UNSHELTERED Web: http://%s:%s" % (host, port), flush=True)
     print("Projects: %s" % os.path.abspath(PROJECTS_ROOT), flush=True)
     print("Storage: %s" % os.path.abspath(STORAGE_ROOT), flush=True)
+    if os.environ.get("UNSHELTERED_DISABLE_WORKER", "") != "1":
+        from .worker import start_background
+        start_background()
+        print("Worker: started (task_runs produce queue)", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

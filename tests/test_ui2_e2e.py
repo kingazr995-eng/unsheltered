@@ -450,6 +450,9 @@ def test_formal_report_ui_generates_traceable_version(e2e, tmp_path):
                           {"title": "正式研究报告"})
         assert gen["status"] == 303, gen["body"].decode()
         version_url = gen["location"]
+        again = c.post_form("/p/%s/reports/%s/generate" % (pid, version_url.split("/reports/")[1].split("/")[0]),
+                            {"change_summary": "generated from confirmed findings"})
+        assert again["status"] == 303 and again["location"] == version_url
         page = c.get(version_url)
         assert page["status"] == 200
         html = page["body"].decode()
@@ -631,3 +634,54 @@ def test_ai_synthesis_server_idempotency_records_one_task(e2e, tmp_path):
         conn.close()
     detail = c.get("/tasks/%s" % task_id)
     assert detail["status"] == 200 and b"Task detail" in detail["body"]
+
+
+def test_queued_ai_task_is_claimed_once_and_fails_closed(e2e, tmp_path):
+    from unsheltered import worker
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    p = c.post_form("/projects", {"name": "Worker queue", "research_question": "queue"})
+    pid = p["location"].split("/p/")[1]
+    first = c.post_form("/p/%s/ai/enqueue" % pid, {
+        "title": "queued synthesis", "confirm_paid": "1"})
+    assert first["status"] == 303
+    task_id = first["location"].rsplit("/", 1)[1]
+    conn = _db(e2e)
+    try:
+        assert conn.execute("SELECT status FROM task_runs WHERE id=%s", (task_id,)).fetchone()[0] == "queued"
+        assert worker.run_once(conn) is True
+        row = conn.execute("SELECT status,error_class FROM task_runs WHERE id=%s", (task_id,)).fetchone()
+        assert row[0] == "failed" and row[1]
+        n = conn.execute("SELECT count(*) FROM task_runs WHERE task_type='produce' AND input->>'project_id'=%s",
+                          (pid,)).fetchone()[0]
+        assert n == 1
+    finally:
+        conn.close()
+    second = c.post_form("/p/%s/ai/enqueue" % pid, {
+        "title": "queued synthesis", "confirm_paid": "1"})
+    assert second["status"] == 303 and second["location"].endswith(task_id)
+
+
+def test_search_type_filter_and_project_task_scope_and_cancel(e2e, tmp_path):
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    a = c.post_form("/projects", {"name": "Scope A", "research_question": "scope-a"})
+    b = c.post_form("/projects", {"name": "Scope B", "research_question": "scope-b"})
+    pa = a["location"].split("/p/")[1]; pb = b["location"].split("/p/")[1]
+    s = c.get("/search?q=Scope%20A&type=project")
+    assert s["status"] == 200 and pa.encode() in s["body"]
+    assert c.get("/search?q=Scope%20A&type=not-a-type")["status"] == 200
+    q = c.post_form("/p/%s/ai/enqueue" % pa, {"title": "cancel me", "confirm_paid": "1"})
+    assert q["status"] == 303
+    tid = q["location"].rsplit("/", 1)[1]
+    other = c.get("/p/%s/tasks" % pb)
+    assert other["status"] == 200 and tid.encode() not in other["body"]
+    cancel = c.post_form("/tasks/%s/cancel" % tid, {})
+    assert cancel["status"] == 303
+    conn = _db(e2e)
+    try:
+        assert conn.execute("SELECT status FROM task_runs WHERE id=%s", (tid,)).fetchone()[0] == "canceled"
+    finally:
+        conn.close()
+    again = c.post_form("/tasks/%s/cancel" % tid, {})
+    assert again["status"] == 400

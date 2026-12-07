@@ -244,6 +244,7 @@ def _command_js():
     const tag=(e.target&&e.target.tagName||'').toLowerCase();
     if(tag==='input'||tag==='textarea'||tag==='select')return;
     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open();}
+    else if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='p'){e.preventDefault();open();}
     else if((e.metaKey||e.ctrlKey)&&e.key==='/'){e.preventDefault();open();}
     else if(e.key==='Escape'){close();}
   });
@@ -313,7 +314,7 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
             "<div class='cc-overlay' id='command-center' hidden><div class='cc' role='dialog' aria-modal='true' aria-label='Command center'>"
             "<input id='cc-input' placeholder='输入命令或对象名称；Enter 打开' autocomplete='off'>"
             "<div class='cc-list' id='cc-list'>%s</div>"
-            "<p class='cc-help'>⌘/Ctrl K 打开 · ↑↓ 选择 · Enter 打开 · Esc 关闭 · ⌘/Ctrl / 快捷键</p>"
+            "<p class='cc-help'>⌘/Ctrl K 命令 · ⌘/Ctrl P 快速定位 · ⌘/Ctrl / 快捷键 · ↑↓ 选择 · Enter 打开 · Esc 关闭</p>"
             "</div></div><script>%s</script>"
             "</body></html>") % (esc(title), CSS, global_nav, shell_body, _command_links(), _command_js())
 
