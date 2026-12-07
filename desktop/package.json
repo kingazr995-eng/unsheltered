@@ -1,0 +1,22 @@
+{
+  "name": "unsheltered-desktop",
+  "version": "0.1.0-d0",
+  "private": true,
+  "description": "UNSHELTERED Desktop D0 technical feasibility prototype",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac --arm64 --dir"
+  },
+  "build": {
+    "appId": "com.unsheltered.desktop.d0",
+    "productName": "UNSHELTERED",
+    "directories": {"output": "dist"},
+    "files": ["electron/**", "renderer/**", "package.json"],
+    "extraResources": [
+      {"from": "runtime", "to": "runtime"}
+    ],
+    "mac": {"target": "dir", "category": "public.app-category.productivity", "identity": null}
+  },
+  "devDependencies": {"electron": "45.6.1", "electron-builder": "26.18.0"}
+}
