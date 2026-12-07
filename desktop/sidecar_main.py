@@ -13,6 +13,9 @@ def main() -> int:
     from unsheltered import config
     from unsheltered.services import auth
     from unsheltered.services import parse as parse_svc
+    runtime = os.environ.get("UNSHELTERED_D0_RUNTIME") or os.path.join(root, "runtime")
+    parse_svc.PARSE_ENVS = os.path.join(runtime, "parse-envs")
+    parse_svc.CONTROL = os.path.join(runtime, "control")
     settings = config.load_settings()
     auth_file = os.environ.get("UNSHELTERED_AUTH_FILE", os.path.join(root, "auth", "users.json"))
     os.makedirs(os.path.dirname(auth_file), exist_ok=True)

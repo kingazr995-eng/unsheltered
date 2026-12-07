@@ -92,6 +92,7 @@ function startSidecar(userData, pg, password) {
   const env = {
     ...process.env,
     UNSHELTERED_D0_ROOT: userData,
+    UNSHELTERED_D0_RUNTIME: runtime,
     POSTGRES_SOCKET_DIR: pg.sock,
     POSTGRES_PORT: String(pg.port),
     POSTGRES_DB: 'unsheltered',
