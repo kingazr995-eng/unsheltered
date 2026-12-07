@@ -1,5 +1,6 @@
 node_modules/
 dist/
+build/
 runtime/
 sidecar/build/
 sidecar/dist/
