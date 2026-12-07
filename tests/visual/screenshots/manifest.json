@@ -1,0 +1,301 @@
+{
+  "app": "/Users/zhuoma/projects/unsheltered/desktop/dist/mac-arm64/UNSHELTERED.app/Contents/MacOS/UNSHELTERED",
+  "fixture": "/var/folders/3r/d0mcml9n1_j5zxd_slyc75cr0000gn/T/unsheltered-visual-bkxvGd",
+  "manifest": [
+    {
+      "size": "1440x900",
+      "theme": "light",
+      "route": "/",
+      "name": "home",
+      "file": "tests/visual/screenshots/1440x900/light/home.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768",
+      "name": "project",
+      "file": "tests/visual/screenshots/1440x900/light/project.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/sources",
+      "name": "sources",
+      "file": "tests/visual/screenshots/1440x900/light/sources.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/review",
+      "name": "review",
+      "file": "tests/visual/screenshots/1440x900/light/review.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/graph",
+      "name": "graph",
+      "file": "tests/visual/screenshots/1440x900/light/graph.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/reports",
+      "name": "reports",
+      "file": "tests/visual/screenshots/1440x900/light/reports.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "light",
+      "route": "/tasks",
+      "name": "tasks",
+      "file": "tests/visual/screenshots/1440x900/light/tasks.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "dark",
+      "route": "/",
+      "name": "home",
+      "file": "tests/visual/screenshots/1440x900/dark/home.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768",
+      "name": "project",
+      "file": "tests/visual/screenshots/1440x900/dark/project.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/sources",
+      "name": "sources",
+      "file": "tests/visual/screenshots/1440x900/dark/sources.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/review",
+      "name": "review",
+      "file": "tests/visual/screenshots/1440x900/dark/review.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/graph",
+      "name": "graph",
+      "file": "tests/visual/screenshots/1440x900/dark/graph.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/reports",
+      "name": "reports",
+      "file": "tests/visual/screenshots/1440x900/dark/reports.png"
+    },
+    {
+      "size": "1440x900",
+      "theme": "dark",
+      "route": "/tasks",
+      "name": "tasks",
+      "file": "tests/visual/screenshots/1440x900/dark/tasks.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "light",
+      "route": "/",
+      "name": "home",
+      "file": "tests/visual/screenshots/1600x1000/light/home.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768",
+      "name": "project",
+      "file": "tests/visual/screenshots/1600x1000/light/project.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/sources",
+      "name": "sources",
+      "file": "tests/visual/screenshots/1600x1000/light/sources.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/review",
+      "name": "review",
+      "file": "tests/visual/screenshots/1600x1000/light/review.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/graph",
+      "name": "graph",
+      "file": "tests/visual/screenshots/1600x1000/light/graph.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/reports",
+      "name": "reports",
+      "file": "tests/visual/screenshots/1600x1000/light/reports.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "light",
+      "route": "/tasks",
+      "name": "tasks",
+      "file": "tests/visual/screenshots/1600x1000/light/tasks.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "dark",
+      "route": "/",
+      "name": "home",
+      "file": "tests/visual/screenshots/1600x1000/dark/home.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768",
+      "name": "project",
+      "file": "tests/visual/screenshots/1600x1000/dark/project.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/sources",
+      "name": "sources",
+      "file": "tests/visual/screenshots/1600x1000/dark/sources.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/review",
+      "name": "review",
+      "file": "tests/visual/screenshots/1600x1000/dark/review.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/graph",
+      "name": "graph",
+      "file": "tests/visual/screenshots/1600x1000/dark/graph.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/reports",
+      "name": "reports",
+      "file": "tests/visual/screenshots/1600x1000/dark/reports.png"
+    },
+    {
+      "size": "1600x1000",
+      "theme": "dark",
+      "route": "/tasks",
+      "name": "tasks",
+      "file": "tests/visual/screenshots/1600x1000/dark/tasks.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "light",
+      "route": "/",
+      "name": "home",
+      "file": "tests/visual/screenshots/1920x1080/light/home.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768",
+      "name": "project",
+      "file": "tests/visual/screenshots/1920x1080/light/project.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/sources",
+      "name": "sources",
+      "file": "tests/visual/screenshots/1920x1080/light/sources.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/review",
+      "name": "review",
+      "file": "tests/visual/screenshots/1920x1080/light/review.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/graph",
+      "name": "graph",
+      "file": "tests/visual/screenshots/1920x1080/light/graph.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "light",
+      "route": "/p/2022-2025-1efe2768/reports",
+      "name": "reports",
+      "file": "tests/visual/screenshots/1920x1080/light/reports.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "light",
+      "route": "/tasks",
+      "name": "tasks",
+      "file": "tests/visual/screenshots/1920x1080/light/tasks.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "dark",
+      "route": "/",
+      "name": "home",
+      "file": "tests/visual/screenshots/1920x1080/dark/home.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768",
+      "name": "project",
+      "file": "tests/visual/screenshots/1920x1080/dark/project.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/sources",
+      "name": "sources",
+      "file": "tests/visual/screenshots/1920x1080/dark/sources.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/review",
+      "name": "review",
+      "file": "tests/visual/screenshots/1920x1080/dark/review.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/graph",
+      "name": "graph",
+      "file": "tests/visual/screenshots/1920x1080/dark/graph.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "dark",
+      "route": "/p/2022-2025-1efe2768/reports",
+      "name": "reports",
+      "file": "tests/visual/screenshots/1920x1080/dark/reports.png"
+    },
+    {
+      "size": "1920x1080",
+      "theme": "dark",
+      "route": "/tasks",
+      "name": "tasks",
+      "file": "tests/visual/screenshots/1920x1080/dark/tasks.png"
+    }
+  ],
+  "errors": []
+}
