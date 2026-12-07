@@ -608,3 +608,26 @@ def test_ai_synthesis_ui_requires_paid_confirmation(e2e, tmp_path):
         "title": "should not call", "confirm_paid": ""})
     assert refused["status"] == 200
     assert "必须明确确认".encode() in refused["body"]
+
+
+def test_ai_synthesis_server_idempotency_records_one_task(e2e, tmp_path):
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    p = c.post_form("/projects", {"name": "AI idem", "research_question": "idempotency"})
+    pid = p["location"].split("/p/")[1]
+    first = c.post_form("/p/%s/ai/synthesize" % pid, {
+        "title": "same request", "confirm_paid": "1"})
+    second = c.post_form("/p/%s/ai/synthesize" % pid, {
+        "title": "same request", "confirm_paid": "1"})
+    assert first["status"] == 200 and second["status"] == 200
+    conn = _db(e2e)
+    try:
+        n = conn.execute("""SELECT count(*) FROM task_runs WHERE task_type='produce'
+                            AND input->>'project_id'=%s""", (pid,)).fetchone()[0]
+        assert n == 1
+        task_id = conn.execute("""SELECT id FROM task_runs WHERE task_type='produce'
+                                  AND input->>'project_id'=%s""", (pid,)).fetchone()[0]
+    finally:
+        conn.close()
+    detail = c.get("/tasks/%s" % task_id)
+    assert detail["status"] == 200 and b"Task detail" in detail["body"]

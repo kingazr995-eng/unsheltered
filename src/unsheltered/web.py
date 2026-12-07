@@ -1717,6 +1717,28 @@ def reports_page_global(conn, projects):
     return page("Reports", body, active="/reports")
 
 
+
+def task_detail_page(conn, task_id):
+    row = conn.execute("""SELECT id,task_type,status,attempts,max_attempts,created_by,created_at,
+                                 started_at,finished_at,error_class,error_message_redacted,
+                                 idempotency_key,input,output FROM task_runs WHERE id=%s""", (task_id,)).fetchone()
+    if not row:
+        return page("Task", "<h1>Task not found</h1><div class='notice'>Task 不存在</div>", active="/tasks"), 404
+    body = ui.page_head("Task Center", "Task %s" % str(row[0])[:12], "真实 task_runs 记录；输入/输出/错误均来自数据库。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>type</div></div><div class='item'><div class='n'>%s</div><div class='l'>status</div></div><div class='item'><div class='n'>%s/%s</div><div class='l'>attempts</div></div><div class='item'><div class='n'>%s</div><div class='l'>idempotency</div></div></div>" % (
+        ui.esc(row[1]), ui.status_tag(row[2]), ui.esc(row[3]), ui.esc(row[4]),
+        ui.esc((row[11] or "—")[:24]))
+    body += "<dl class='kv'><dt>Task ID</dt><dd class='mono'>%s</dd><dt>Created by</dt><dd>%s</dd><dt>Created</dt><dd>%s</dd><dt>Started</dt><dd>%s</dd><dt>Finished</dt><dd>%s</dd><dt>Error class</dt><dd>%s</dd><dt>Error</dt><dd>%s</dd></dl>" % (
+        ui.esc(row[0]), ui.esc(row[5] or ""), ui.esc(row[6]), ui.esc(row[7] or "—"),
+        ui.esc(row[8] or "—"), ui.esc(row[9] or ""), ui.esc(row[10] or ""))
+    body += "<div class='grid'><section class='panel col-6'><h2>Input</h2><pre>%s</pre></section><section class='panel col-6'><h2>Output</h2><pre>%s</pre></section></div>" % (
+        ui.esc(json.dumps(row[12], ensure_ascii=False, indent=2) if row[12] is not None else "—"),
+        ui.esc(json.dumps(row[13], ensure_ascii=False, indent=2) if row[13] is not None else "—"))
+    if row[2] == "failed" and row[1] == "parse":
+        body += "<form method='post' action='/tasks/%s/retry'><button>Retry parse</button></form>" % ui.esc(row[0])
+    body += "<p><a href='/tasks'>← Task Center</a></p>"
+    return page("Task detail", body, active="/tasks")
+
 def tasks_page(conn):
     rows = conn.execute("""SELECT id,task_type,status,attempts,max_attempts,created_by,created_at,finished_at,
                                   error_class,error_message_redacted FROM task_runs ORDER BY created_at DESC LIMIT 200""").fetchall()
@@ -1724,8 +1746,8 @@ def tasks_page(conn):
     body += "<div class='status-strip'>%s</div>" % "".join("<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (
         sum(1 for r in rows if r[2] == s), s) for s in ("running", "succeeded", "failed", "needs_review"))
     body += "<table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th><th>Action</th></tr></thead><tbody>%s</tbody></table>" % (
-        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td class='meta'>%s</td><td class='meta'>%s</td><td>%s</td></tr>" % (
-            ui.esc(r[0]), ui.esc(r[1]), ui.status_tag(r[2]), ui.esc(r[3]), ui.esc(r[4]),
+        "".join("<tr><td class='mono'><a href='/tasks/%s'>%s</a></td><td>%s</td><td>%s</td><td>%s/%s</td><td class='meta'>%s</td><td class='meta'>%s</td><td>%s</td></tr>" % (
+            ui.esc(r[0]), ui.esc(r[0]), ui.esc(r[1]), ui.status_tag(r[2]), ui.esc(r[3]), ui.esc(r[4]),
             ui.esc(str(r[6])[:19].replace("T", " ")), ui.esc(r[8] or r[9] or ""),
             ("<form method='post' action='/tasks/%s/retry' style='display:inline'><button class='small'>Retry parse</button></form>" % ui.esc(r[0])) if r[1] == "parse" and r[2] == "failed" else "") for r in rows)
         or "<tr><td colspan='7'>No task records.</td></tr>")
@@ -1781,7 +1803,7 @@ def tools_page(conn):
 
 
 
-def search_page(conn, projects, query=""):
+def search_page(conn, projects, query="", kind=""):
     from .services.search import search_chunks
     from .services.knowledge_search import search_knowledge
     q = (query or "").strip()
@@ -1800,6 +1822,44 @@ def search_page(conn, projects, query=""):
             data = {"chunks": [], "knowledge": [], "sources": [], "engine": "error", "fallback": []}
         chunks = data.get("chunks", [])
         k = {"records": data.get("knowledge", [])}
+        pids = [x["project_id"] for x in projects]
+        extra = {"project": [], "document": [], "evidence": [], "finding": [],
+                 "conflict": [], "report": []}
+        if pids:
+            like = "%" + q + "%"
+            extra["project"] = [{"id": p["project_id"], "title": p["name"],
+                                 "sub": p.get("research_question") or ""}
+                                for p in projects if q.lower() in (p.get("name") or "").lower()
+                                or q.lower() in (p.get("research_question") or "").lower()]
+            extra["document"] = [{"id": str(r[0]), "title": r[1], "project_id": str(r[2]),
+                                  "sub": r[3] or ""} for r in conn.execute(
+                """SELECT d.id,s.title,ps.project_id,d.status FROM documents d
+                   JOIN sources s ON s.id=d.source_id
+                   JOIN project_sources ps ON ps.source_id=d.source_id
+                   WHERE d.is_current AND ps.project_id = ANY(%s) AND s.title ILIKE %s
+                   ORDER BY d.created_at DESC LIMIT 20""", (pids, like)).fetchall()]
+            extra["evidence"] = [{"id": str(r[0]), "quote": r[1], "project_id": str(r[2]),
+                                  "locator": r[3], "source_id": str(r[4])} for r in conn.execute(
+                """SELECT e.id,e.quote,ps.project_id,e.locator,u.source_id
+                   FROM knowledge_evidence e JOIN knowledge_units u ON u.id=e.knowledge_unit_id
+                   JOIN project_sources ps ON ps.source_id=u.source_id
+                   WHERE ps.project_id = ANY(%s) AND (e.quote ILIKE %s OR u.statement ILIKE %s)
+                   ORDER BY e.created_at DESC LIMIT 20""", (pids, like, like)).fetchall()]
+            extra["finding"] = [{"id": str(r[0]), "statement": r[1], "project_id": str(r[2]),
+                                 "status": r[3]} for r in conn.execute(
+                """SELECT id,statement,project_id,status FROM research_findings
+                   WHERE project_id = ANY(%s) AND statement ILIKE %s
+                   ORDER BY updated_at DESC LIMIT 20""", (pids, like)).fetchall()]
+            extra["conflict"] = [{"id": str(r[0]), "issue": r[1], "project_id": str(r[2]),
+                                  "status": r[3]} for r in conn.execute(
+                """SELECT id,issue,project_id,status FROM conflicts
+                   WHERE project_id = ANY(%s) AND (issue ILIKE %s OR claim_a ILIKE %s OR claim_b ILIKE %s)
+                   ORDER BY created_at DESC LIMIT 20""", (pids, like, like, like)).fetchall()]
+            extra["report"] = [{"id": str(r[0]), "title": r[1], "project_id": str(r[2]),
+                                "status": r[3], "version": r[4]} for r in conn.execute(
+                """SELECT id,title,project_id,status,current_version FROM reports
+                   WHERE project_id = ANY(%s) AND title ILIKE %s
+                   ORDER BY updated_at DESC LIMIT 20""", (pids, like)).fetchall()]
         def _hit_html(c):
             pid = _project_for_source(projects, c["source_id"])
             label = ui.esc(c["document_id"][:8])
@@ -1818,8 +1878,25 @@ def search_page(conn, projects, query=""):
         body += "<aside class='panel col-5'><h2>Knowledge hits / %d</h2><table><thead><tr><th>Code</th><th>Kind</th><th>Review</th><th>Statement</th></tr></thead><tbody>%s</tbody></table><h2>Source hits</h2><table><thead><tr><th>Title</th><th>Kind</th><th>Year</th></tr></thead><tbody>%s</tbody></table></aside></div>" % (
             len(k.get("records", [])), krows or "<tr><td colspan='4'>No knowledge hit.</td></tr>",
             srows or "<tr><td colspan='3'>No source hit.</td></tr>")
-        body += "<p class='meta'>Engine: %s · fallback: %s</p>" % (
-            ui.esc(data.get("engine")), ui.esc(", ".join(data.get("fallback", [])) or "none"))
+        body += "<div class='grid'><section class='panel col-6'><h2>Projects / Documents</h2><table><thead><tr><th>Type</th><th>Result</th><th>Project</th></tr></thead><tbody>%s</tbody></table></section>" % (
+            "".join("<tr><td>project</td><td><a href='/p/%s'>%s</a><div class='meta'>%s</div></td><td class='meta'>%s</td></tr>" % (
+                ui.esc(x["id"]), ui.esc(x["title"]), ui.esc(x["sub"][:120]), ui.esc(x["id"])) for x in extra["project"])
+            + "".join("<tr><td>document</td><td><a href='/p/%s/doc/%s'>%s</a></td><td class='meta'>%s</td></tr>" % (
+                ui.esc(x["project_id"]), ui.esc(x["id"]), ui.esc(x["title"]), ui.esc(x["project_id"])) for x in extra["document"])
+            or "<tr><td colspan='3'>No project/document hit.</td></tr>")
+        body += "</section><aside class='panel col-6'><h2>Evidence / Findings / Reports / Conflicts</h2><table><thead><tr><th>Type</th><th>Result</th><th>Project</th></tr></thead><tbody>%s</tbody></table></aside></div>" % (
+            "".join("<tr><td>evidence</td><td><a href='/p/%s/review?status=all&evidence_id=%s'>%s</a><div class='meta'>%s</div></td><td class='meta'>%s</td></tr>" % (
+                ui.esc(x["project_id"]), ui.esc(x["id"]), ui.esc(x["quote"][:140]), ui.esc(x["locator"] or ""), ui.esc(x["project_id"])) for x in extra["evidence"])
+            + "".join("<tr><td>finding</td><td><a href='/findings/%s'>%s</a></td><td class='meta'>%s</td></tr>" % (
+                ui.esc(x["id"]), ui.esc(x["statement"][:140]), ui.esc(x["project_id"])) for x in extra["finding"])
+            + "".join("<tr><td>report</td><td><a href='/p/%s/reports/%s'>%s</a></td><td class='meta'>v%s · %s</td></tr>" % (
+                ui.esc(x["project_id"]), ui.esc(x["id"]), ui.esc(x["title"]), ui.esc(x["version"]), ui.esc(x["status"])) for x in extra["report"])
+            + "".join("<tr><td>conflict</td><td><a href='/conflicts/%s'>%s</a></td><td class='meta'>%s</td></tr>" % (
+                ui.esc(x["id"]), ui.esc(x["issue"]), ui.esc(x["project_id"])) for x in extra["conflict"])
+            or "<tr><td colspan='3'>No object hit.</td></tr>")
+        body += "<p class='meta'>Engine: %s · fallback: %s · object hits: %s</p>" % (
+            ui.esc(data.get("engine")), ui.esc(", ".join(data.get("fallback", [])) or "none"),
+            ui.esc(len(extra["project"]) + len(extra["document"]) + len(extra["evidence"]) + len(extra["finding"]) + len(extra["conflict"]) + len(extra["report"])))
     else:
         body += "<div class='empty'>输入检索词。结果只来自已登记、已解析的本地材料。</div>"
     return page("Search", body, active="/search")
@@ -2248,7 +2325,8 @@ class Handler(BaseHTTPRequestHandler):
             "ai": lambda c, ps: ai_gateway_page(c),
             "tools": lambda c, ps: tools_page(c),
             "monitoring": lambda c, ps: monitoring_page(c, ps),
-            "search": lambda c, ps: search_page(c, ps, (parse_qs(urlparse(self.path).query).get("q") or [""])[0]),
+            "search": lambda c, ps: search_page(c, ps, (parse_qs(urlparse(self.path).query).get("q") or [""])[0],
+                                                  (parse_qs(urlparse(self.path).query).get("type") or [""])[0]),
         }
         if len(parts) == 1 and parts[0] in global_pages:
             conn = conn_ctx()
@@ -2264,6 +2342,17 @@ class Handler(BaseHTTPRequestHandler):
                 if user is not None and not local_auth.can(user["username"], c["project_id"], "read"):
                     return self._error("Forbidden", 403)
                 return self._send(conflict_detail_page(conn, parts[1]))
+            finally:
+                conn.close()
+        if len(parts) == 2 and parts[0] == "tasks":
+            if not self._admin_only(user):
+                return self._error("Forbidden", 403)
+            conn = conn_ctx()
+            try:
+                out = task_detail_page(conn, parts[1])
+                if isinstance(out, tuple):
+                    return self._send(out[0], out[1])
+                return self._send(out)
             finally:
                 conn.close()
         if len(parts) == 2 and parts[0] == "findings":
@@ -2721,11 +2810,54 @@ class Handler(BaseHTTPRequestHandler):
                         if not title:
                             return self._send(ai_synthesis_page(
                                 conn, p, error="Report title 不能为空。", selected_ids=fids))
+                        # Server-side idempotency: a stable key prevents a
+                        # double-click/network retry from paying twice. It is
+                        # scoped by project, title and selected findings.
+                        import hashlib as _hashlib
+                        key = "ai-synth-" + _hashlib.sha256(
+                            (pid + "|" + title + "|" + ",".join(sorted(fids))).encode("utf-8")
+                        ).hexdigest()[:40]
+                        prior = conn.execute(
+                            """SELECT id,status,output,error_message_redacted,started_at
+                               FROM task_runs WHERE idempotency_key=%s""", (key,)).fetchone()
+                        if prior:
+                            task_id, status, output, err, started = prior
+                            if output and isinstance(output, dict) and output.get("report_id"):
+                                result = dict(output)
+                                result["idempotent"] = True
+                                return self._send(ai_synthesis_page(conn, p, result=result,
+                                                                    selected_ids=fids, title=title))
+                            if status == "running":
+                                return self._send(ai_synthesis_page(
+                                    conn, p, error="同一 Synthesis 已在运行（task %s）；未重复调用。" % task_id,
+                                    selected_ids=fids, title=title))
+                            return self._send(ai_synthesis_page(
+                                conn, p, error="同一 Synthesis 已执行且未产生可复用结果（%s）；请修改输入或标题后重试。" % (err or status),
+                                selected_ids=fids, title=title))
                         try:
+                            task_id = conn.execute(
+                                """INSERT INTO task_runs (task_type,status,idempotency_key,input,created_by,
+                                                          started_at,heartbeat_at)
+                                   VALUES ('produce','running',%s,%s::jsonb,%s,now(),now())
+                                   RETURNING id""",
+                                (key, json.dumps({"project_id": pid, "title": title,
+                                                  "finding_ids": fids}, ensure_ascii=False),
+                                 self._reviewer(user))).fetchone()[0]
                             result = synthesize(conn, project_id=pid, title=title,
                                                 finding_ids=fids or None,
                                                 actor=self._reviewer(user))
-                        except SynthesisError as exc:
+                            conn.execute("""UPDATE task_runs SET status='succeeded',output=%s::jsonb,
+                                            finished_at=now(),heartbeat_at=now() WHERE id=%s""",
+                                         (json.dumps(result, ensure_ascii=False, default=str), task_id))
+                        except Exception as exc:
+                            # Record failure; do not auto-retry a paid call.
+                            try:
+                                conn.execute("""UPDATE task_runs SET status='failed',error_class=%s,
+                                                error_message_redacted=%s,finished_at=now(),
+                                                heartbeat_at=now() WHERE idempotency_key=%s""",
+                                             (type(exc).__name__, str(exc)[:500], key))
+                            except Exception:
+                                pass
                             return self._send(ai_synthesis_page(
                                 conn, p, error=str(exc), selected_ids=fids, title=title))
                         proj.update_status(pid, "reporting", root=PROJECTS_ROOT)
@@ -2806,7 +2938,10 @@ class Handler(BaseHTTPRequestHandler):
                                                  change_summary=fget(form, "change_summary", "") or ("Edit from v%s" % v["version"]),
                                                  parent_version_id=parts[5], status="draft")
                         except ReportError as exc:
-                            return self._send(report_version_edit_page(conn, p, parts[3], parts[5], error=str(exc)))
+                            out = report_version_edit_page(conn, p, parts[3], parts[5], error=str(exc))
+                            if isinstance(out, tuple):
+                                return self._send(out[0], out[1])
+                            return self._send(out)
                         return self._redirect("/p/%s/reports/%s/version/%s" % (pid, parts[3], new["id"]))
                     if len(parts) == 3 and parts[2] == "reports":
                         from .services.reports import create_report

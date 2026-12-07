@@ -31,6 +31,17 @@ a:hover{border-bottom-color:var(--signal)}
 .global-nav a{border:1px solid var(--line);padding:7px 9px;background:var(--white);color:var(--ink)}
 .global-nav a[aria-current=page]{background:var(--ink);color:var(--paper)}
 .global-nav a:hover{border-bottom-color:var(--line)}
+.global-search{display:flex;gap:4px;align-items:center;grid-column:1/-1;margin-top:8px}
+.global-search input{min-width:320px;margin:0;padding:6px}
+.cc-overlay{position:fixed;inset:0;z-index:80;background:rgba(17,17,15,.55);display:flex;align-items:flex-start;justify-content:center;padding-top:12vh}
+.cc-overlay[hidden]{display:none}
+.cc{width:min(680px,92vw);background:var(--paper);border:3px solid var(--line);box-shadow:10px 10px 0 rgba(0,0,0,.35);padding:14px}
+.cc input{width:100%;font-size:18px;padding:10px;margin:0 0 10px}
+.cc-list{display:grid;gap:2px;max-height:52vh;overflow:auto}
+.cc-list a{padding:8px;border:1px solid transparent;color:var(--ink);display:flex;justify-content:space-between;gap:12px}
+.cc-list a:hover,.cc-list a:focus{border-color:var(--line);background:var(--white)}
+.cc-list .meta{color:var(--muted)}
+.cc-help{font:11px ui-monospace,monospace;color:var(--muted);margin-top:10px}
 .nav-more{position:relative;display:inline-block}
 .nav-more summary{border:1px solid var(--line);padding:7px 9px;background:var(--white);color:var(--ink);cursor:pointer;list-style:none}
 .nav-more summary::-webkit-details-marker{display:none}
@@ -186,6 +197,59 @@ def status_tag(status: str) -> str:
            "bad" if s in ("rejected", "needs_revision", "failed", "blocked", "unresolved") else ""
     return tag(status, kind)
 
+
+def _command_links():
+    items = [
+        ("/", "工作台", "项目组合"),
+        ("/inbox", "收件箱", "登记资料"),
+        ("/sources", "资料", "Source / Rights"),
+        ("/documents", "文档", "解析文档"),
+        ("/reader", "阅读器", "原始 PDF / 文本"),
+        ("/evidence", "证据", "Evidence 台账"),
+        ("/review", "证据审核", "项目内审核"),
+        ("/analysis", "分析", "跨来源 / 冲突"),
+        ("/findings", "研究发现", "Finding"),
+        ("/reports", "报告", "Report / Version"),
+        ("/tasks", "任务中心", "task_runs"),
+        ("/ai", "AI 记录", "调用 / 费用"),
+        ("/settings", "设置", "系统信息"),
+        ("/search", "全局搜索", "对象检索"),
+    ]
+    return "".join("<a href='%s'>%s<span class='meta'>%s</span></a>" % (
+        esc(h), esc(t), esc(d)) for h, t, d in items)
+
+def _command_js():
+    return r"""
+(function(){
+  const overlay=document.getElementById('command-center');
+  const input=document.getElementById('cc-input');
+  const list=document.getElementById('cc-list');
+  if(!overlay||!input||!list) return;
+  let items=[...list.querySelectorAll('a')], idx=0;
+  function visible(){return items.filter(a=>a.style.display!=='none');}
+  function paint(){items.forEach(a=>a.setAttribute('aria-selected','false'));const v=visible();if(v[idx])v[idx].setAttribute('aria-selected','true');}
+  function filter(){const q=input.value.toLowerCase();items.forEach(a=>{a.style.display=a.textContent.toLowerCase().includes(q)?'':'none';});idx=0;paint();}
+  function open(){overlay.hidden=false;input.value='';filter();input.focus();}
+  function close(){overlay.hidden=true;}
+  input.addEventListener('input',filter);
+  input.addEventListener('keydown',e=>{
+    const v=visible();
+    if(e.key==='ArrowDown'){e.preventDefault();idx=Math.min(idx+1,v.length-1);paint();}
+    else if(e.key==='ArrowUp'){e.preventDefault();idx=Math.max(idx-1,0);paint();}
+    else if(e.key==='Enter'){e.preventDefault();if(v[idx])location.href=v[idx].getAttribute('href');}
+    else if(e.key==='Escape'){e.preventDefault();close();}
+  });
+  overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
+  document.addEventListener('keydown',e=>{
+    const tag=(e.target&&e.target.tagName||'').toLowerCase();
+    if(tag==='input'||tag==='textarea'||tag==='select')return;
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open();}
+    else if((e.metaKey||e.ctrlKey)&&e.key==='/'){e.preventDefault();open();}
+    else if(e.key==='Escape'){close();}
+  });
+})();
+"""
+
 def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str, Any]] = None,
           project_active: str = "") -> str:
     # Primary navigation follows the research workflow, not the internal module
@@ -244,9 +308,14 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
             "<title>%s · UNSHELTERED</title><style>%s</style></head><body>"
             "<a class='skip' href='#content'>Skip to content</a>"
             "<header class='site-header'><a class='brand' href='/'>UNSHELTERED<small>research operations / materials, not performance</small></a>"
-            "<nav class='global-nav' aria-label='Global'>%s</nav></header>%s"
+            "<nav class='global-nav' aria-label='Global'>%s</nav><form class='global-search' method='get' action='/search'><input name='q' placeholder='搜索项目 / 资料 / 证据 / 发现 / 报告' aria-label='Global search'><button class='small'>搜索</button></form></header>%s"
             "<footer class='footer'><span>UNSHELTERED / v1 / local workstation</span><span>evidence → review → synthesis</span></footer>"
-            "</body></html>") % (esc(title), CSS, global_nav, shell_body)
+            "<div class='cc-overlay' id='command-center' hidden><div class='cc' role='dialog' aria-modal='true' aria-label='Command center'>"
+            "<input id='cc-input' placeholder='输入命令或对象名称；Enter 打开' autocomplete='off'>"
+            "<div class='cc-list' id='cc-list'>%s</div>"
+            "<p class='cc-help'>⌘/Ctrl K 打开 · ↑↓ 选择 · Enter 打开 · Esc 关闭 · ⌘/Ctrl / 快捷键</p>"
+            "</div></div><script>%s</script>"
+            "</body></html>") % (esc(title), CSS, global_nav, shell_body, _command_links(), _command_js())
 
 def page_head(eyebrow: str, title: str, lede: str = "") -> str:
     return "<div class='page-head'><div class='eyebrow'>%s</div><h1>%s</h1>%s</div>" % (

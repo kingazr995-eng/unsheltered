@@ -21,4 +21,5 @@ def test_shell_marks_active_primary_nav():
 def test_shell_keeps_local_no_external_assets():
     html = ui.shell(title="t", body="b")
     assert "http://" not in html and "https://" not in html
-    assert "<script" not in html
+    assert "<script src=" not in html
+    assert "command-center" in html
