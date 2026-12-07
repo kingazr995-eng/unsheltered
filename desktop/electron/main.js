@@ -5,6 +5,9 @@ const path = require('path');
 const fs = require('fs');
 const net = require('net');
 const crypto = require('crypto');
+const { resolvePgAuth } = require('./config');
+const { decide: decideSidecar } = require('./identity');
+const pgAuth = resolvePgAuth();
 
 const logFile = process.env.UNSHELTERED_D0_LOG || '/tmp/unsheltered-d0-electron.log';
 const log = (m) => { try { require('fs').appendFileSync(logFile, new Date().toISOString() + ' ' + m + '\n'); } catch (e) {} };
@@ -63,18 +66,11 @@ function cleanupStale(userData) {
   try {
     if (fs.existsSync(pidFile)) {
       const pid = parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
-      let meta = null;
-      try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch (e) { meta = null; }
-      if (pid > 1 && meta && meta.pid === pid) {
-        const snap = processSnapshot(pid);
-        if (snap && snap.start === meta.start && snap.command.includes('unsheltered-sidecar') && snap.command.includes(sidecar)) {
-          try { process.kill(pid, 'SIGTERM'); } catch (e) {}
-        } else {
-          log('cleanup refused: sidecar identity mismatch pid=' + pid);
-        }
-      } else {
-        log('cleanup refused: missing/old sidecar identity metadata pid=' + pid);
-      }
+      let metaRaw = null;
+      try { metaRaw = fs.readFileSync(metaFile, 'utf8'); } catch (e) { metaRaw = null; }
+      const decision = decideSidecar({ pidFile: String(pid), metaFile: metaRaw, expectedSidecar: sidecar, snapshot: processSnapshot(pid) });
+      log('cleanup decision=' + decision.action + ' reason=' + decision.reason + ' pid=' + pid);
+      if (decision.action === 'stop') { try { process.kill(pid, 'SIGTERM'); } catch (e) {} }
       fs.unlinkSync(pidFile);
       try { fs.unlinkSync(metaFile); } catch (e) {}
     }
@@ -91,8 +87,9 @@ async function startPg(userData) {
   fs.mkdirSync(path.join(userData, 'logs'), { recursive: true });
   if (!fs.existsSync(path.join(pgData, 'PG_VERSION'))) {
     fs.mkdirSync(pgData, { recursive: true });
-    run(path.join(pgBin, 'initdb'), ['-D', pgData, '-A', 'trust', '-U', 'postgres', '--no-locale', '--encoding=UTF8']);
+    run(path.join(pgBin, 'initdb'), ['-D', pgData, '-A', pgAuth.auth, '-U', 'postgres', '--no-locale', '--encoding=UTF8']);
   }
+  log('D0_ENV=' + pgAuth.profile + ' PG_AUTH=' + pgAuth.auth + (pgAuth.prototype ? ' PROTOTYPE_ONLY' : ''));
   pgPort = await freePort();
   run(path.join(pgBin, 'pg_ctl'), ['-D', pgData, '-o', `-p ${pgPort} -k ${sock} -h 127.0.0.1`, '-l', path.join(userData, 'logs', 'postgres.log'), 'start']);
   await waitPg(pgPort, sock);
@@ -122,10 +119,12 @@ function startSidecar(userData, pg, password) {
     D0_HTTP_PORT: String(httpPort),
     UNSHELTERED_ALLOW_REAL_PROVIDER: '0',
   };
-  sidecarProc = spawn(sidecar, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const sidecarToken = crypto.randomBytes(16).toString('hex');
+  env.UNSHELTERED_D0_SIDECAR_INSTANCE = sidecarToken;
+  sidecarProc = spawn(sidecar, ['--d0-instance', sidecarToken], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   fs.writeFileSync(path.join(userData, 'sidecar.pid'), String(sidecarProc.pid), { mode: 0o600 });
   const snap = processSnapshot(sidecarProc.pid);
-  fs.writeFileSync(path.join(userData, 'sidecar.meta'), JSON.stringify({ pid: sidecarProc.pid, start: snap && snap.start, exe: sidecar }), { mode: 0o600 });
+  fs.writeFileSync(path.join(userData, 'sidecar.meta'), JSON.stringify({ pid: sidecarProc.pid, start: snap && snap.start, exe: sidecar, token: sidecarToken }), { mode: 0o600 });
   sidecarProc.stdout.on('data', d => fs.appendFileSync(path.join(userData, 'logs', 'sidecar.log'), d));
   sidecarProc.stderr.on('data', d => fs.appendFileSync(path.join(userData, 'logs', 'sidecar.log'), d));
   sidecarProc.on('exit', (code, signal) => {
@@ -219,9 +218,11 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) { log('single-instance lock false'); app.quit(); } else { log('single-instance lock true'); }
 app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
 if (process.env.UNSHELTERED_D0_DATA) app.setPath('userData', process.env.UNSHELTERED_D0_DATA);
-app.whenReady().then(async () => {
-  try { log('boot start'); await boot(); log('boot ready'); }
-  catch (e) { log('boot failed ' + (e && e.stack || e)); dialog.showErrorBox('UNSHELTERED D0 startup failed', String(e)); app.quit(); }
-});
+if (gotLock) {
+  app.whenReady().then(async () => {
+    try { log('boot start'); await boot(); log('boot ready'); }
+    catch (e) { log('boot failed ' + (e && e.stack || e)); dialog.showErrorBox('UNSHELTERED D0 startup failed', String(e)); app.quit(); }
+  });
+}
 app.on('window-all-closed', () => { shutdown(); app.quit(); });
 app.on('before-quit', shutdown);
