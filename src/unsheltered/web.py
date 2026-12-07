@@ -3402,7 +3402,7 @@ def serve(host="127.0.0.1", port=8765):
     def _graceful(signum, frame):
         from .worker import stop_background
         print("Shutdown: stopping worker claim loop", flush=True)
-        stopped = stop_background(worker_handle, timeout=45)
+        stopped = stop_background(worker_handle, timeout=10)
         print("Shutdown: worker stopped=%s" % stopped, flush=True)
         threading.Thread(target=httpd.shutdown, daemon=True).start()
 

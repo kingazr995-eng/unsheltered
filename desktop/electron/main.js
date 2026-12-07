@@ -209,7 +209,7 @@ function shutdown() {
   if (healthTimer) { clearInterval(healthTimer); healthTimer = null; }
   try { if (sidecarProc) sidecarProc.kill('SIGTERM'); } catch (e) {}
   // Give the sidecar a bounded window to stop claiming tasks and close its DB before PG stops.
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 15000;
   while (sidecarProc && Date.now() < deadline) {
     try { require('child_process').execFileSync('sleep', ['0.2']); } catch (e) {}
   }
