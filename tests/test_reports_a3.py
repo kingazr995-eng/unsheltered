@@ -149,13 +149,13 @@ def test_report_ui_renders_versions_and_paragraph_trace(conn, tmp_path):
     r = create_report(conn, project_id=p["project_id"], title="UI report", actor="alice")
     create_version(conn, r["id"], sections=_sections(fid, eid), actor="alice")
     html = report_models_page(conn, p)
-    assert "UI report" in html and "Create report" in html
+    assert "UI report" in html and "创建报告" in html
     detail = report_model_detail(conn, p, r["id"])
     if isinstance(detail, tuple):
         detail = detail[0]
     assert "发现" in detail and "这是有证据支持的结论" in detail
     assert fid in detail and eid in detail
-    assert "Create version" in detail and "Versions" in detail
+    assert "创建版本" in detail and "版本" in detail
 
 
 def test_generate_formal_report_from_findings_traceability(conn, tmp_path):

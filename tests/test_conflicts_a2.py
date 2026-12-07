@@ -137,7 +137,7 @@ def test_conflict_detail_ui_shows_both_sides_and_history(conn, tmp_path):
     html = conflict_detail_page(conn, c["id"])
     if isinstance(html, tuple):
         html = html[0]
-    assert "Claims" in html and "Evidence" in html and "History" in html
+    assert "主张" in html and "证据" in html and "历史" in html
     assert c["claim_a"] in html and c["claim_b"] in html
     assert c["evidence"][0]["quote"] in html
     assert c["evidence"][0]["source_title"] in html

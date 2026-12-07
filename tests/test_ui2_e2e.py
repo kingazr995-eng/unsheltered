@@ -366,7 +366,7 @@ def test_full_product_global_navigation(e2e, tmp_path):
     fpath = created["location"]
     detail = c.get(fpath)
     assert detail["status"] == 200
-    assert b"pending_review" in detail["body"]
+    assert "待审核".encode() in detail["body"]
 
 
 def test_reader_serves_original_pdf(e2e, tmp_path):
@@ -399,14 +399,14 @@ def test_reader_serves_original_pdf(e2e, tmp_path):
     assert reader["status"] == 200
     body = reader["body"]
     assert b"reader3" in body and b"pdf.min.mjs" in body
-    assert b"pdf.worker.min.mjs" in body and b"Create Evidence" in body
+    assert b"pdf.worker.min.mjs" in body and "创建证据".encode() in body
     assert b"isEvalSupported:false" in body
     assert b"chunkDetail.innerHTML" not in body
     assert b"ambiguous-current" in body and "超过 200 字".encode() in body
     assert c.get("/static/pdfjs/pdf.min.mjs")["status"] == 200
     assert c.get("/static/pdfjs/LICENSE")["headers"].get("Content-Type", "").startswith("text/plain")
     listing = c.get("/reader")
-    assert listing["status"] == 200 and b"Open reader" in listing["body"]
+    assert listing["status"] == 200 and "打开阅读器".encode() in listing["body"]
 
 
 def test_formal_report_ui_generates_traceable_version(e2e, tmp_path):
@@ -484,7 +484,7 @@ def test_formal_report_ui_generates_traceable_version(e2e, tmp_path):
         assert edited["status"] == 200 and b"Edited paragraph body" in edited["body"]
         assert conn.execute("SELECT count(*) FROM report_versions WHERE report_id=%s", (rid,)).fetchone()[0] == 2
         detail = c.get("/p/%s/reports/%s" % (pid, rid))
-        assert detail["status"] == 200 and b"Generate from confirmed findings" in detail["body"]
+        assert detail["status"] == 200 and "从已确认研究发现生成".encode() in detail["body"]
     finally:
         conn.close()
 
@@ -606,7 +606,7 @@ def test_ai_synthesis_ui_requires_paid_confirmation(e2e, tmp_path):
     pid = p["location"].split("/p/")[1]
     page = c.get("/p/%s/ai" % pid)
     assert page["status"] == 200
-    assert "Research synthesis".encode() in page["body"]
+    assert "研究综合".encode() in page["body"]
     refused = c.post_form("/p/%s/ai/synthesize" % pid, {
         "title": "should not call", "confirm_paid": ""})
     assert refused["status"] == 200
@@ -633,7 +633,7 @@ def test_ai_synthesis_server_idempotency_records_one_task(e2e, tmp_path):
     finally:
         conn.close()
     detail = c.get("/tasks/%s" % task_id)
-    assert detail["status"] == 200 and b"Task detail" in detail["body"]
+    assert detail["status"] == 200 and "任务详情".encode() in detail["body"]
 
 
 def test_queued_ai_task_is_claimed_once_and_fails_closed(e2e, tmp_path):

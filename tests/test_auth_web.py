@@ -181,7 +181,7 @@ def test_retrieval_candidate_accept_reject_http(authweb):
     assert reject["status"] == 303, reject
     page = alice.get("/p/%s/retrieval" % p)
     assert page["status"] == 200
-    assert b"accepted" in page["body"] and b"rejected" in page["body"]
+    assert "已接受".encode() in page["body"] and "已拒绝".encode() in page["body"]
     conn = open_guarded(authweb["settings"], authweb["pgdata"], autocommit=True)
     try:
         reviewer = conn.execute("""SELECT reviewer FROM evidence_reviews er
