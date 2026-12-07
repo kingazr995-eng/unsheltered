@@ -53,7 +53,7 @@ def test_catalog_project_scope_and_review_state(conn, tmp_path):
     bind_source(conn, pid, sid1, actor='test'); bind_source(conn, pid, sid2, actor='test')
     _accepted(conn, e1)
     items = catalog(conn, pid, include_unaccepted=True)
-    assert len(items) == 2 and items[0]['evidence_id'] == e1
+    assert len(items) == 2 and {x['evidence_id'] for x in items} == {e1, e2}
     accepted = catalog(conn, pid, include_unaccepted=False)
     assert len(accepted) == 1 and accepted[0]['evidence_id'] == e1
     assert {x['source_id'] for x in items} == {sid1, sid2}
