@@ -501,6 +501,11 @@ LABEL_ZH.update({
     "Evidence 台账": "证据台账", "task_runs": "任务记录",
     "正式 报告": "正式报告", "报告 models": "报告模型",
 })
+LABEL_ZH.update({
+    "审核或修订待处理的 Evidence": "审核或修订待处理的证据",
+    "local:researcher": "本地研究人员",
+})
+
 
 
 
