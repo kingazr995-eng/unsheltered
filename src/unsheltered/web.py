@@ -18,7 +18,9 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import tempfile
+import threading
 import traceback
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -3391,14 +3393,30 @@ def serve(host="127.0.0.1", port=8765):
     print("UNSHELTERED Web: http://%s:%s" % (host, port), flush=True)
     print("Projects: %s" % os.path.abspath(PROJECTS_ROOT), flush=True)
     print("Storage: %s" % os.path.abspath(STORAGE_ROOT), flush=True)
+    worker_handle = None
     if os.environ.get("UNSHELTERED_DISABLE_WORKER", "") != "1":
         from .worker import start_background
-        start_background()
+        worker_handle = start_background()
         print("Worker: started (task_runs produce queue)", flush=True)
+
+    def _graceful(signum, frame):
+        from .worker import stop_background
+        print("Shutdown: stopping worker claim loop", flush=True)
+        stopped = stop_background(worker_handle, timeout=45)
+        print("Shutdown: worker stopped=%s" % stopped, flush=True)
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, _graceful)
+        signal.signal(signal.SIGINT, _graceful)
+    except (ValueError, OSError):
+        pass
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        from .worker import stop_background
+        stop_background(worker_handle, timeout=5)
         httpd.server_close()
     return 0

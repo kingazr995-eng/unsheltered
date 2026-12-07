@@ -27,6 +27,8 @@ let httpPort = null;
 let baseUrl = null;
 let authHeader = null;
 let quitting = false;
+let ready = false;
+let healthTimer = null;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -49,16 +51,32 @@ async function waitPg(port, socketDir) {
   }
   throw new Error('PostgreSQL did not become ready');
 }
+function processSnapshot(pid) {
+  const out = spawnSync('ps', ['-p', String(pid), '-o', 'lstart=,command='], { encoding: 'utf8' }).stdout || '';
+  const line = out.trim();
+  const m = line.match(/^(.{24})\s+(.*)$/);
+  return m ? { start: m[1].trim(), command: m[2] } : null;
+}
 function cleanupStale(userData) {
   const pidFile = path.join(userData, 'sidecar.pid');
+  const metaFile = path.join(userData, 'sidecar.meta');
   try {
     if (fs.existsSync(pidFile)) {
       const pid = parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
-      if (pid > 1) {
-        const cmd = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).stdout || '';
-        if (cmd.includes('unsheltered-sidecar')) { try { process.kill(pid, 'SIGTERM'); } catch (e) {} }
+      let meta = null;
+      try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch (e) { meta = null; }
+      if (pid > 1 && meta && meta.pid === pid) {
+        const snap = processSnapshot(pid);
+        if (snap && snap.start === meta.start && snap.command.includes('unsheltered-sidecar') && snap.command.includes(sidecar)) {
+          try { process.kill(pid, 'SIGTERM'); } catch (e) {}
+        } else {
+          log('cleanup refused: sidecar identity mismatch pid=' + pid);
+        }
+      } else {
+        log('cleanup refused: missing/old sidecar identity metadata pid=' + pid);
       }
       fs.unlinkSync(pidFile);
+      try { fs.unlinkSync(metaFile); } catch (e) {}
     }
   } catch (e) { log('cleanup sidecar ' + e); }
   const pgData = path.join(userData, 'pgsql');
@@ -106,9 +124,20 @@ function startSidecar(userData, pg, password) {
   };
   sidecarProc = spawn(sidecar, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   fs.writeFileSync(path.join(userData, 'sidecar.pid'), String(sidecarProc.pid), { mode: 0o600 });
+  const snap = processSnapshot(sidecarProc.pid);
+  fs.writeFileSync(path.join(userData, 'sidecar.meta'), JSON.stringify({ pid: sidecarProc.pid, start: snap && snap.start, exe: sidecar }), { mode: 0o600 });
   sidecarProc.stdout.on('data', d => fs.appendFileSync(path.join(userData, 'logs', 'sidecar.log'), d));
   sidecarProc.stderr.on('data', d => fs.appendFileSync(path.join(userData, 'logs', 'sidecar.log'), d));
-  sidecarProc.on('exit', code => { sidecarProc = null; try { fs.unlinkSync(path.join(userData, 'sidecar.pid')); } catch (e) {} });
+  sidecarProc.on('exit', (code, signal) => {
+    sidecarProc = null;
+    try { fs.unlinkSync(path.join(userData, 'sidecar.pid')); fs.unlinkSync(path.join(userData, 'sidecar.meta')); } catch (e) {}
+    if (!quitting && ready) {
+      log('sidecar exited unexpectedly code=' + code + ' signal=' + signal);
+      ready = false;
+      log('fatal: sidecar exited; quitting without restart');
+      app.quit();
+    }
+  });
 }
 async function waitHttp() {
   for (let i = 0; i < 120; i++) {
@@ -146,6 +175,21 @@ async function boot() {
   });
   startSidecar(userData, pg, password);
   await waitHttp();
+  ready = true;
+  healthTimer = setInterval(async () => {
+    try {
+      const r = await fetch(baseUrl + '/api/ready', { headers: { Authorization: authHeader } });
+      if (!r.ok) throw new Error('not ready');
+    } catch (e) {
+      log('health monitor failed ' + e);
+      clearInterval(healthTimer); healthTimer = null;
+      if (!quitting && ready) {
+        ready = false;
+        log('fatal: database unavailable; quitting without reinitializing');
+        app.quit();
+      }
+    }
+  }, 5000);
   mainWindow = new BrowserWindow({
     width: 1440, height: 960, minWidth: 1100, minHeight: 720,
     show: false, title: 'UNSHELTERED',
@@ -162,7 +206,13 @@ async function boot() {
 }
 function shutdown() {
   if (quitting) return; quitting = true;
+  if (healthTimer) { clearInterval(healthTimer); healthTimer = null; }
   try { if (sidecarProc) sidecarProc.kill('SIGTERM'); } catch (e) {}
+  // Give the sidecar a bounded window to stop claiming tasks and close its DB before PG stops.
+  const deadline = Date.now() + 5000;
+  while (sidecarProc && Date.now() < deadline) {
+    try { require('child_process').execFileSync('sleep', ['0.2']); } catch (e) {}
+  }
   stopPg();
 }
 const gotLock = app.requestSingleInstanceLock();

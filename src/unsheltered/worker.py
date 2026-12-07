@@ -14,16 +14,20 @@ from .db import connect
 from .config import load_settings
 
 
-def recover_stale(conn) -> int:
-    """Do not requeue paid work: stale running tasks need human review."""
+def recover_stale(conn, minutes: int = 30) -> int:
+    """Do not requeue paid work: stale running tasks need human review.
+
+    The desktop sidecar calls this with minutes=0 on startup: single-instance
+    lock means any running produce task belongs to a dead previous instance.
+    """
     return conn.execute(
         """UPDATE task_runs SET status='needs_review',
                error_class='recovery_required',
                error_message_redacted='worker heartbeat expired; outcome may be unknown',
                finished_at=now(), heartbeat_at=now()
            WHERE status='running' AND task_type='produce'
-             AND coalesce(heartbeat_at, started_at, created_at) < now() - interval '30 minutes'
-           RETURNING id""").fetchall().__len__()
+             AND coalesce(heartbeat_at, started_at, created_at) < now() - (%s * interval '1 minute')
+           RETURNING id""", (minutes,)).fetchall().__len__()
 
 
 def claim_one(conn) -> Optional[Dict[str, Any]]:
@@ -89,8 +93,23 @@ def run_loop(stop: Optional[threading.Event] = None, interval: float = 2.0) -> N
             time.sleep(interval)
 
 
-def start_background() -> threading.Event:
+class WorkerHandle:
+    def __init__(self, stop, thread):
+        self.stop = stop
+        self.thread = thread
+
+
+def start_background() -> WorkerHandle:
     stop = threading.Event()
     thread = threading.Thread(target=run_loop, args=(stop,), daemon=True, name="unsheltered-worker")
     thread.start()
-    return stop
+    return WorkerHandle(stop, thread)
+
+
+def stop_background(handle: WorkerHandle, timeout: float = 60.0) -> bool:
+    """Stop claiming new tasks, then wait for the current one to reach a terminal state."""
+    if not handle:
+        return True
+    handle.stop.set()
+    handle.thread.join(timeout)
+    return not handle.thread.is_alive()

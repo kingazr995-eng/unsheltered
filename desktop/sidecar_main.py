@@ -26,6 +26,16 @@ def main() -> int:
             return 2
         auth.create_user("desktop", password, role="admin", path=auth_file)
     applied = migrations.apply_all(settings, verbose=False)
+    # D0: single-instance app; any stale running produce task belongs to a dead instance.
+    from unsheltered.db import connect
+    from unsheltered import worker as worker_mod
+    _conn = connect(settings, autocommit=True)
+    try:
+        recovered = worker_mod.recover_stale(_conn, minutes=0)
+        if recovered:
+            print("Recovered stale tasks=%s" % recovered, flush=True)
+    finally:
+        _conn.close()
     parse_svc.ARTIFACTS = os.path.join(root, "artifacts")
     os.makedirs(parse_svc.ARTIFACTS, exist_ok=True)
     port = int(os.environ.get("D0_HTTP_PORT", "0") or 0)
