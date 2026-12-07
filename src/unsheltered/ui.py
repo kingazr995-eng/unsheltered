@@ -210,7 +210,7 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
                  ("conflicts", "/p/" + pid + "/conflicts", "冲突"),
                  ("reports", "/p/" + pid + "/reports", "研究报告"),
                  ("tasks", "/p/" + pid + "/tasks", "任务"),
-                 ("ai", "/p/" + pid + "/ai", "AI 记录"),
+                 ("ai", "/p/" + pid + "/ai", "AI 综合"),
                  ("rights", "/p/" + pid + "/rights", "来源权限"),
                  ("operations", "/p/" + pid + "/operations", "运营")]
         side = "<aside class='sidebar'><p class='kicker'>Project</p><p class='project-code'>%s</p><nav class='project-nav'>%s</nav><div class='side-meta'>UNSHELTERED v1<br>research operations / local workstation</div></aside>" % (

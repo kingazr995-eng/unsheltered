@@ -1641,6 +1641,70 @@ def project_tasks(conn, p):
     return page("Task Center", body, project=p, project_active="tasks")
 
 
+
+def ai_synthesis_page(conn, p, *, result=None, error=None, selected_ids=None, title=""):
+    """UI adapter for the existing ai_synthesis.synthesize workflow."""
+    from .services.ai_synthesis import SynthesisError, build_input
+    from .services.source_rights import get_rights
+    selected_ids = list(selected_ids or [])
+    try:
+        data = build_input(conn, p["project_id"], selected_ids or None)
+        input_error = None
+    except Exception as exc:
+        # A project with no confirmed findings / no bound source is a valid
+        # empty state, not an internal 500.
+        data = {"findings": [], "source_ids": []}
+        input_error = str(exc)
+    # Rights are shown, not changed. The service still re-checks them on submit.
+    rights = []
+    for sid in data.get("source_ids", []):
+        r = get_rights(conn, sid)
+        row = conn.execute("SELECT title FROM sources WHERE id=%s", (sid,)).fetchone()
+        rights.append((sid, row[0] if row else sid, r))
+    calls = conn.execute("""SELECT request_id,model,status,total_tokens,cost_estimated,
+                                   price_version,started_at FROM model_calls
+                            ORDER BY started_at DESC LIMIT 20""").fetchall()
+    checked = set(selected_ids) if selected_ids else {f["finding_id"] for f in data["findings"]}
+    options = "".join("<label class='check'><input type='checkbox' name='finding_ids' value='%s'%s> %s <span class='meta'>%s</span></label>" % (
+        ui.esc(f["finding_id"]), " checked" if f["finding_id"] in checked else "",
+        ui.esc(f["statement"][:180]), ui.esc(f["finding_type"])) for f in data["findings"])
+    rows = "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ui.esc(sid), ui.esc(title), ui.status_tag(r.get("rights_status")),
+        ui.esc("external AI allowed" if r.get("external_ai_processing_allowed") else "external AI blocked"))
+        for sid, title, r in rights)
+    body = ui.page_head("AI Synthesis", "Research synthesis",
+                        "只使用 confirmed Finding 中 accepted Evidence；真实调用经 Gateway、预算和 Rights Guard。")
+    if error:
+        body += "<div class='notice'><strong>AI Synthesis 失败</strong><p>%s</p></div>" % ui.esc(error)
+    if result:
+        body += "<div class='notice'><strong>已保存 AI 综合草稿</strong><p>request_id <span class='mono'>%s</span> · model %s · report <a href='/p/%s/reports/%s'>%s</a> · version %s</p></div>" % (
+            ui.esc(result.get("request_id")), ui.esc(result.get("model")),
+            p["project_id"], ui.esc(result.get("report_id")), ui.esc(result.get("report_id")),
+            ui.esc(result.get("version")))
+    body += "<div class='split'><section class='panel'><h2>输入依据</h2>"
+    if input_error:
+        body += ui.empty(input_error, "<p class='meta'>先确认 Finding 已 confirmed，且其 Evidence 已 accepted。</p>")
+    else:
+        body += "<p class='meta'>%d 个 Finding · %d 个独立 Source。只提交勾选的 Finding。</p>" % (
+            len(data["findings"]), len(data["source_ids"]))
+        body += "<table><thead><tr><th>Source</th><th>Title</th><th>Rights</th><th>External AI</th></tr></thead><tbody>%s</tbody></table>" % (
+            rows or "<tr><td colspan='4'>No Source.</td></tr>")
+    body += "</section><aside class='panel'><h2>执行配置</h2>"
+    body += "<p class='meta'>Model: 以模型调用账本/Gateway 实际记录为准；本页不伪造 Token 或费用。</p>"
+    body += "<p class='meta'>当前为同步调用：提交后等待 Gateway 返回，不创建假后台任务。</p>"
+    body += "<p class='meta'>AI 输出只生成 draft Report Version，不会发布、不会改写 Evidence/Finding。</p>"
+    body += "</aside></div>"
+    body += "<section class='panel'><h2>新建 Synthesis</h2><form method='post' action='/p/%s/ai/synthesize'>" % p["project_id"]
+    body += "<label>Report title<input name='title' value='%s' required maxlength='200'></label>" % ui.esc(title)
+    body += "<div class='grid'><div class='col-8'><p class='meta'>选择输入 Findings</p>%s</div><div class='col-4'><label class='check'><input type='checkbox' name='confirm_paid' value='1'> 我确认会产生真实 API 费用</label><p class='meta'>未勾选不会调用 AI。</p></div></div>" % (
+        options or "<p class='meta'>没有可选的 confirmed Finding。</p>")
+    body += "<button>Run real synthesis</button></form></section>"
+    body += "<section class='panel'><h2>最近 AI 调用</h2><table><thead><tr><th>Request</th><th>Model</th><th>Status</th><th>Tokens</th><th>USD</th><th>Price</th></tr></thead><tbody>%s</tbody></table></section>" % (
+        "".join("<tr><td class='mono'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            ui.esc(c[0]), ui.esc(c[1]), ui.status_tag(c[2]), ui.esc(c[3]), ui.esc(c[4]), ui.esc(c[5])) for c in calls)
+        or "<tr><td colspan='6'>No model calls.</td></tr>")
+    return page("AI Synthesis", body, project=p, project_active="ai")
+
 def project_ai(conn, p):
     calls = conn.execute("""SELECT request_id,model,status,total_tokens,cost_estimated,price_version,started_at
                             FROM model_calls ORDER BY started_at DESC LIMIT 50""").fetchall()
@@ -1996,7 +2060,9 @@ class Handler(BaseHTTPRequestHandler):
                     if parts[2] == "tasks":
                         return self._send(project_tasks(conn, p))
                     if parts[2] == "ai":
-                        return self._send(project_ai(conn, p))
+                        if (q.get("ledger") or [""])[0] == "1":
+                            return self._send(project_ai(conn, p))
+                        return self._send(ai_synthesis_page(conn, p))
                     if parts[2] == "findings":
                         return self._send(project_findings(conn, p))
                     if parts[2] == "research":
@@ -2392,6 +2458,27 @@ class Handler(BaseHTTPRequestHandler):
                         return self._redirect("/p/%s/evidence-integrity" % pid)
                     if parts[2] == "manual":
                         return self._manual(conn, p, form)
+                    if parts[2] == "ai" and len(parts) == 4 and parts[3] == "synthesize":
+                        from .services.ai_synthesis import SynthesisError, synthesize
+                        title = fget(form, "title", "").strip()
+                        fids = form.getlist("finding_ids") if isinstance(form, MultiForm) else []
+                        if fget(form, "confirm_paid", "") != "1":
+                            return self._send(ai_synthesis_page(
+                                conn, p, error="必须明确确认会产生真实 API 费用；未发起调用。",
+                                selected_ids=fids, title=title))
+                        if not title:
+                            return self._send(ai_synthesis_page(
+                                conn, p, error="Report title 不能为空。", selected_ids=fids))
+                        try:
+                            result = synthesize(conn, project_id=pid, title=title,
+                                                finding_ids=fids or None,
+                                                actor=self._reviewer(user))
+                        except SynthesisError as exc:
+                            return self._send(ai_synthesis_page(
+                                conn, p, error=str(exc), selected_ids=fids, title=title))
+                        proj.update_status(pid, "reporting", root=PROJECTS_ROOT)
+                        return self._send(ai_synthesis_page(conn, p, result=result,
+                                                            selected_ids=fids, title=title))
                     if parts[2] == "rights":
                         from .services.source_rights import set_rights
                         sid = fget(form, "source_id", "")

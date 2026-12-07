@@ -560,3 +560,17 @@ def test_rights_ui_requires_explicit_manual_update(e2e, tmp_path):
     assert saved["status"] == 303
     after = c.get("/p/%s/rights" % pid)["body"].decode("utf-8")
     assert "processing_allowed" in after and "test explicit authorization" in after
+
+
+def test_ai_synthesis_ui_requires_paid_confirmation(e2e, tmp_path):
+    c = Client(e2e["port"])
+    c.token = json.loads(c.get("/api/csrf")["body"])["csrf_token"]
+    p = c.post_form("/projects", {"name": "AI UI guard", "research_question": "guard"})
+    pid = p["location"].split("/p/")[1]
+    page = c.get("/p/%s/ai" % pid)
+    assert page["status"] == 200
+    assert "Research synthesis".encode() in page["body"]
+    refused = c.post_form("/p/%s/ai/synthesize" % pid, {
+        "title": "should not call", "confirm_paid": ""})
+    assert refused["status"] == 200
+    assert "必须明确确认".encode() in refused["body"]
