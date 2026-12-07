@@ -45,6 +45,7 @@ from .modelconfig import ModelConfigError
 
 PROJECTS_ROOT = os.environ.get("UNSHELTERED_PROJECTS_DIR", "data/projects")
 STORAGE_ROOT = os.environ.get("UNSHELTERED_STORAGE_DIR", "managed_storage")
+STATIC_ROOT = os.path.join(os.path.dirname(__file__), "static")
 MAX_BODY = 40 * 1024 * 1024
 CSRF_TOKEN = secrets.token_urlsafe(32)
 ALLOWED_HOSTS = set()
@@ -608,7 +609,7 @@ def reader_index(conn, p):
 
 
 def reader(conn, p, document_id, selected_chunk_id=None):
-    # 文档归属以 DB 的 project_sources 为准；重解析产生新版本后旧 JSON id 会过期。
+    # Document ownership is DB/project_sources based; old project JSON ids may be stale.
     from .services.project_sources import ProjectBindingError, assert_source
     row = conn.execute("SELECT source_id FROM documents WHERE id=%s", (document_id,)).fetchone()
     if not row:
@@ -619,7 +620,7 @@ def reader(conn, p, document_id, selected_chunk_id=None):
         if document_id not in p.get("documents", []):
             raise ValueError("document 不属于本项目") from None
     doc = conn.execute("""SELECT d.id,s.title,d.page_count,d.status,d.parser,
-                                 d.source_file_id,sf.mime
+                                 d.source_file_id,sf.mime,s.id,d.source_file_id
                           FROM documents d JOIN sources s ON s.id=d.source_id
                           LEFT JOIN source_files sf ON sf.id=d.source_file_id
                           WHERE d.id=%s""", (document_id,)).fetchone()
@@ -627,35 +628,203 @@ def reader(conn, p, document_id, selected_chunk_id=None):
         raise ValueError("document 不存在")
     chunks = _chunks(conn, document_id)
     selected = next((c for c in chunks if c["chunk_id"] == selected_chunk_id), None) or (chunks[0] if chunks else None)
-    toc = "".join("<a href='/p/%s/doc/%s?chunk=%s'>%s · %s · %s</a>" % (
-        p["project_id"], ui.esc(document_id), ui.esc(c["chunk_id"]), ui.esc(c["locator"]),
-        ui.esc(c["kind"]), ui.esc(c["chunk_id"][:8])) for c in chunks[:300])
-    body = ui.page_head("Document Reader", doc[1], "原文、来源和 chunk 定位在同一屏；右侧添加手工候选。")
-    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>pages</div></div><div class='item'><div class='n'>%s</div><div class='l'>chunks</div></div><div class='item'><div class='n'>%s</div><div class='l'>parser</div></div><div class='item'><div class='n'>%s</div><div class='l'>status</div></div></div>" % (
-        ui.esc(doc[2]), len(chunks), ui.esc(doc[4]), ui.status_tag(doc[3]))
-    if doc[5]:
-        body += "<div class='toolbar'><a class='button small' target='_blank' href='/p/%s/file/%s'>Open original PDF</a><span class='meta'>source file served locally; no upload</span></div>" % (
-            p["project_id"], ui.esc(doc[5]))
-        body += "<form class='toolbar' method='post' action='/p/%s/reparse'><input type='hidden' name='document_id' value='%s'><input type='hidden' name='source_file_id' value='%s'><label>Re-parse<select name='parser'><option value='pymupdf'>pymupdf</option><option value='pdfplumber'>pdfplumber</option></select></label><button class='alt small'>Re-parse document</button><span class='meta'>creates a new Document version; old vectors/evidence are not silently reused</span></form>" % (
-            p["project_id"], ui.esc(document_id), ui.esc(doc[5]))
-    body += "<div class='reader'><nav class='reader-toc' aria-label='Chunk outline'><p class='meta'>CHUNKS / PAGE</p>%s</nav>" % (toc or "<p class='meta'>No chunks</p>")
-    if selected:
-        body += "<main class='reader-main' id='content'><div class='meta'>%s · %s · chunk %s</div><h2>%s</h2><div class='quote'>%s</div></main>" % (
-            ui.esc(selected["locator"]), ui.esc(selected["kind"]), ui.esc(selected["chunk_id"]), ui.esc(selected["kind"]), ui.esc(selected["body"]))
-        body += "<aside class='reader-side'><h2>Add candidate</h2><p class='meta'>Manual evidence is labelled manual; it is not AI output.</p><form method='post' action='/p/%s/manual'>" % p["project_id"]
-        body += "<input type='hidden' name='document_id' value='%s'><input type='hidden' name='chunk_id' value='%s'>" % (ui.esc(document_id), ui.esc(selected["chunk_id"]))
-        body += "<label>Quote (exact substring, ≤200)<textarea name='quote' rows='6' maxlength='200'>%s</textarea></label>" % ui.esc(selected["body"][:200])
-        body += "<label>Statement<input name='statement' required maxlength='500'></label>"
-        body += "<label>Type<select name='claim_type'><option>direct_quote</option><option>author_claim</option><option>author_cited_data</option><option>inference</option><option>normative_judgment</option></select></label>"
-        body += "<label>Source quality<select name='source_quality'><option>primary</option><option>peer_reviewed</option><option>academic_book</option><option>official_stats</option><option>reliable_news</option><option>commentary</option></select></label>"
-        body += "<label>Freshness<select name='freshness'><option>long_term</option><option>period</option><option>short_term</option><option>realtime</option></select></label><button class='small'>Add manual evidence</button></form>"
-        body += "<button class='ghost small' type='button' onclick=" + '"' + "document.getElementById('review-help').showModal()" + '"' + ">Review rules</button>"
-        body += "<dialog id='review-help'><h2>Evidence rules</h2><p>Manual entries are not AI output. Review must preserve the source, locator and quote; accepting an item never removes a conflicting item. Revisions create a new Evidence record.</p><form method='dialog'><button>Close</button></form></dialog>"
-        body += "<p class='meta'>Source: %s<br>Document: %s</p></aside>" % (ui.esc(doc[1]), ui.esc(document_id))
+    doc_evidence = conn.execute("""SELECT e.id,e.quote,e.locator,e.stance,
+              (SELECT decision FROM v_evidence_latest_review r WHERE r.evidence_id=e.id)
+             FROM knowledge_evidence e JOIN chunks c ON c.id=e.chunk_id
+             WHERE c.document_id=%s ORDER BY e.created_at DESC LIMIT 80""", (document_id,)).fetchall()
+    pdf_url = "/p/%s/file/%s" % (p["project_id"], doc[5]) if doc[5] else ""
+    is_pdf = bool(pdf_url) and (doc[6] or "").lower().startswith("application/pdf")
+    toc = "".join("<a class='chunk-link' href='/p/%s/doc/%s?chunk=%s' data-chunk='%s' data-page='%s'><span class='mono'>%s</span> · %s <span class='meta'>%s</span></a>" % (
+        p["project_id"], ui.esc(document_id), ui.esc(c["chunk_id"]), ui.esc(c["chunk_id"]),
+        ui.esc(c["page_start"] or ""), ui.esc(c["locator"]), ui.esc(c["kind"]),
+        ui.esc((c["body"] or "")[:52].replace("\n", " "))) for c in chunks[:500])
+    ev_rows = "".join("<a class='list-link' href='/p/%s/review?status=all&evidence_id=%s'><strong>%s</strong><div class='meta'>%s · %s</div></a>" % (
+        p["project_id"], ui.esc(r[0]), ui.esc((r[1] or "")[:80]), ui.esc(r[2] or ""),
+        ui.status_tag(r[4] or "pending_review")) for r in doc_evidence)
+    body = ui.page_head("Document Reader", doc[1],
+                        "原始 PDF、解析文本、Chunk 和 Evidence 在同一屏；选取原文创建的是待审核候选，不会自动接受。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>pages</div></div><div class='item'><div class='n'>%s</div><div class='l'>chunks</div></div><div class='item'><div class='n'>%s</div><div class='l'>parser</div></div><div class='item'><div class='n'>%s</div><div class='l'>Evidences</div></div></div>" % (
+        ui.esc(doc[2]), len(chunks), ui.esc(doc[4]), len(doc_evidence))
+    body += "<div class='toolbar'><a class='button small' target='_blank' href='%s'>Open original PDF</a><span class='meta'>source file served locally; access checked by project binding</span><a class='small' href='/p/%s/review?status=all'>Evidence library</a></div>" % (
+        ui.esc(pdf_url) if pdf_url else "#", p["project_id"])
+    if is_pdf:
+        body += """<div class='reader3' id='reader3'
+  data-pdf='%s' data-doc='%s' data-csrf-url='/api/csrf'
+  data-manual='/p/%s/manual' data-review='/p/%s/review?status=all'
+  data-initial-page='%s' data-chunks='%s'>
+  <nav class='reader-toc' aria-label='Document outline'>
+    <p class='meta'>DOCUMENT / CHUNKS</p>
+    <input id='chunk-filter' placeholder='过滤 chunk / page' aria-label='Filter chunks'>
+    <div id='chunk-list'>%s</div>
+  </nav>
+  <main class='reader-center' id='content'>
+    <div class='reader-toolbar'>
+      <button class='small alt' id='prev-page' type='button'>←</button>
+      <input id='page-num' type='number' min='1' value='1' aria-label='Page number'>
+      <span class='meta'>/ <span id='page-count'>?</span></span>
+      <button class='small alt' id='next-page' type='button'>→</button>
+      <button class='small alt' id='zoom-out' type='button'>−</button>
+      <button class='small alt' id='zoom-in' type='button'>+</button>
+      <button class='small alt' id='fit-width' type='button'>Fit width</button>
+      <button class='small alt' id='fit-page' type='button'>Fit page</button>
+      <input id='pdf-search' placeholder='在文档中搜索' aria-label='Search document'>
+      <button class='small' id='search-btn' type='button'>Search</button>
+      <button class='small alt' id='search-prev' type='button'>↑</button>
+      <button class='small alt' id='search-next' type='button'>↓</button>
+      <span class='meta' id='search-status'></span>
+    </div>
+    <div class='pdf-stage' id='pdf-stage'>
+      <canvas id='pdf-canvas'></canvas>
+      <div class='textLayer' id='text-layer'></div>
+      <div class='pdf-error' id='pdf-error' hidden></div>
+    </div>
+    <div class='selection-bar' id='selection-bar' hidden>
+      <span id='selection-quote'></span>
+      <button class='small' id='create-evidence' type='button'>Create Evidence candidate</button>
+      <button class='small alt' id='clear-selection' type='button'>Clear</button>
+    </div>
+    <form id='manual-form' method='post' action='/p/%s/manual' hidden>
+      <input type='hidden' name='document_id' value='%s'>
+      <input type='hidden' name='chunk_id' id='manual-chunk'>
+      <input type='hidden' name='quote' id='manual-quote'>
+      <input type='hidden' name='statement' id='manual-statement'>
+      <input type='hidden' name='claim_type' value='direct_quote'>
+      <input type='hidden' name='source_quality' value='primary'>
+      <input type='hidden' name='freshness' value='period'>
+    </form>
+  </main>
+  <aside class='reader-side' id='inspector'>
+    <p class='meta'>INSPECTOR</p>
+    <h2>Document</h2>
+    <p><strong>%s</strong></p>
+    <p class='meta mono'>%s</p>
+    <p class='meta'>Locator support: %s</p>
+    <h2>Current chunk</h2>
+    <div id='chunk-detail'><p class='meta'>Select a chunk.</p></div>
+    <h2>Document Evidence</h2>
+    <div class='list'>%s</div>
+  </aside>
+</div>""" % (
+            ui.esc(pdf_url), ui.esc(document_id), p["project_id"], p["project_id"],
+            ui.esc(selected["page_start"] if selected and selected.get("page_start") else 1),
+            ui.esc(json.dumps(chunks, ensure_ascii=False).replace("</", "<\\/")),
+            toc or "<p class='meta'>No chunks</p>", p["project_id"], ui.esc(document_id),
+            ui.esc(doc[1]), ui.esc(document_id),
+            "PDF page + text anchors" if is_pdf else "Document/chunk only",
+            ev_rows or "<p class='meta'>No Evidence.</p>")
+        body += "<script src='/static/pdfjs/pdf.min.js'></script>"
+        body += "<script>%s</script>" % _reader_js()
     else:
-        body += "<main class='reader-main' id='content'><div class='empty'>No chunks in this document.</div></main><aside class='reader-side'></aside>"
-    body += "</div><p><a href='/p/%s/reader'>← Reader index</a> · <a href='/p/%s'>Project</a></p>" % (p["project_id"], p["project_id"])
+        body += "<div class='reader'><nav class='reader-toc'>%s</nav><main class='reader-main' id='content'>%s</main><aside class='reader-side'><h2>Document Evidence</h2>%s</aside></div>" % (
+            toc or "<p class='meta'>No chunks</p>",
+            "<h2>%s</h2><div class='quote'>%s</div>" % (ui.esc(selected["locator"]), ui.esc(selected["body"])) if selected else "<div class='empty'>No chunks.</div>",
+            ev_rows or "<p class='meta'>No Evidence.</p>")
+    body += "<p><a href='/p/%s/reader'>← Reader index</a> · <a href='/p/%s'>Project</a></p>" % (p["project_id"], p["project_id"])
     return page("Document Reader", body, project=p, project_active="reader")
+
+
+def _reader_js():
+    return r"""
+(function(){
+  const root=document.getElementById('reader3'); if(!root) return;
+  const pdfjsLib=window.pdfjsLib;
+  pdfjsLib.GlobalWorkerOptions.workerSrc='/static/pdfjs/pdf.worker.min.js';
+  const chunks=JSON.parse(root.dataset.chunks||'[]');
+  const canvas=document.getElementById('pdf-canvas');
+  const textLayer=document.getElementById('text-layer');
+  const stage=document.getElementById('pdf-stage');
+  const pageNum=document.getElementById('page-num');
+  const pageCount=document.getElementById('page-count');
+  const err=document.getElementById('pdf-error');
+  const bar=document.getElementById('selection-bar');
+  const quoteEl=document.getElementById('selection-quote');
+  const manualForm=document.getElementById('manual-form');
+  const chunkDetail=document.getElementById('chunk-detail');
+  let pdf=null, page=null, scale=1.2, current=parseInt(root.dataset.initialPage||'1',10)||1;
+  let hits=[], hitIndex=-1, currentText='';
+  const norm=s=>(s||'').replace(/\s+/g,' ').trim();
+  const chunkAt=(text)=>chunks.find(c=>norm(c.body).indexOf(norm(text))>=0);
+  function fail(msg){err.hidden=false;err.textContent=msg;}
+  async function open(){
+    try{
+      pdf=await pdfjsLib.getDocument({url:root.dataset.pdf,withCredentials:true}).promise;
+      pageCount.textContent=pdf.numPages;
+      if(current>pdf.numPages) current=pdf.numPages;
+      await render();
+    }catch(e){fail('PDF 加载失败：'+(e&&e.message?e.message:e));}
+  }
+  async function render(){
+    if(!pdf) return;
+    try{
+      page=await pdf.getPage(current);
+      const vp=page.getViewport({scale});
+      const ratio=window.devicePixelRatio||1;
+      canvas.width=Math.floor(vp.width*ratio); canvas.height=Math.floor(vp.height*ratio);
+      canvas.style.width=Math.floor(vp.width)+'px'; canvas.style.height=Math.floor(vp.height)+'px';
+      const ctx=canvas.getContext('2d'); ctx.setTransform(ratio,0,0,ratio,0,0);
+      await page.render({canvasContext:ctx,viewport:vp}).promise;
+      textLayer.innerHTML=''; textLayer.style.width=vp.width+'px'; textLayer.style.height=vp.height+'px';
+      stage.style.width=vp.width+'px'; stage.style.height=vp.height+'px';
+      const tc=await page.getTextContent();
+      currentText=tc.items.map(i=>i.str).join(' ');
+      for(const item of tc.items){
+        if(!item.str) continue;
+        const tx=pdfjsLib.Util.transform(vp.transform,item.transform);
+        const fontHeight=Math.hypot(tx[2],tx[3]);
+        const span=document.createElement('span');
+        span.textContent=item.str;
+        span.style.left=tx[4]+'px'; span.style.top=(tx[5]-fontHeight)+'px';
+        span.style.fontSize=fontHeight+'px'; span.style.fontFamily='sans-serif';
+        span.style.transform='scaleX('+(item.width||1)+')';
+        textLayer.appendChild(span);
+      }
+      pageNum.value=current;
+      localStorage.setItem('unsheltered.reader.'+root.dataset.doc, JSON.stringify({page:current,scale}));
+      const first=chunks.find(c=>Number(c.page_start)===current); if(first) selectChunk(first,false);
+    }catch(e){fail('页面渲染失败：'+(e&&e.message?e.message:e));}
+  }
+  function selectChunk(c, go){ if(!c)return; chunkDetail.innerHTML='<p class="meta">'+c.locator+' · '+c.kind+'</p><blockquote>'+c.body.slice(0,900)+'</blockquote>'; if(go===true){current=Number(c.page_start)||1; render();} }
+  function selection(){ const s=window.getSelection?window.getSelection().toString():''; const text=s.trim(); if(text.length<4){bar.hidden=true;return;} const c=chunkAt(text); quoteEl.textContent=text.slice(0,180); bar.hidden=false; bar.dataset.chunk=c?c.chunk_id:''; bar.dataset.text=text; if(c) selectChunk(c,false); }
+  document.addEventListener('mouseup',e=>{ if(textLayer.contains(e.target)) selection(); });
+  document.getElementById('clear-selection').onclick=()=>{bar.hidden=true;window.getSelection().removeAllRanges();};
+  document.getElementById('create-evidence').onclick=()=>{
+    const chunkId=bar.dataset.chunk; const text=bar.dataset.text||'';
+    if(!chunkId){alert('无法把选区匹配到已解析 chunk；请先选择左侧 chunk 或重新解析。');return;}
+    manualForm.querySelector('#manual-chunk').value=chunkId;
+    manualForm.querySelector('#manual-quote').value=text;
+    manualForm.querySelector('#manual-statement').value=('Reader selection: '+text).slice(0,500);
+    manualForm.submit();
+  };
+  document.getElementById('prev-page').onclick=()=>{if(current>1){current--;render();}};
+  document.getElementById('next-page').onclick=()=>{if(pdf&&current<pdf.numPages){current++;render();}};
+  pageNum.onchange=()=>{const n=parseInt(pageNum.value,10);if(n>=1&&n<=(pdf?pdf.numPages:1)){current=n;render();}};
+  document.getElementById('zoom-in').onclick=()=>{scale=Math.min(3,scale+.2);render();};
+  document.getElementById('zoom-out').onclick=()=>{scale=Math.max(.5,scale-.2);render();};
+  document.getElementById('fit-width').onclick=()=>{if(page){const vp=page.getViewport({scale:1});scale=Math.max(.5,(stage.parentElement.clientWidth-40)/vp.width);render();}};
+  document.getElementById('fit-page').onclick=()=>{if(page){const vp=page.getViewport({scale:1});scale=Math.min(.95,(window.innerHeight-220)/vp.height);render();}};
+  document.getElementById('search-btn').onclick=async()=>{
+    const term=document.getElementById('pdf-search').value.trim(); const status=document.getElementById('search-status');
+    hits=[]; hitIndex=-1; if(!term||!pdf){status.textContent='';return;}
+    for(let i=1;i<=pdf.numPages;i++){ const p=await pdf.getPage(i); const t=await p.getTextContent(); if(t.items.map(x=>x.str).join(' ').toLowerCase().includes(term.toLowerCase())) hits.push(i); }
+    status.textContent=hits.length?('1/'+hits.length):'0 hits';
+    if(hits.length){hitIndex=0;current=hits[0];await render();}
+  };
+  function hitMove(delta){
+    if(!hits.length){return;}
+    hitIndex=(hitIndex+delta+hits.length)%hits.length;
+    current=hits[hitIndex];
+    document.getElementById('search-status').textContent=(hitIndex+1)+'/'+hits.length;
+    render();
+  }
+  document.getElementById('search-next').onclick=()=>hitMove(1);
+  document.getElementById('search-prev').onclick=()=>hitMove(-1);
+  document.getElementById('pdf-search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();document.getElementById('search-btn').click();}});
+  const filter=document.getElementById('chunk-filter');
+  filter.addEventListener('input',()=>{const q=filter.value.toLowerCase();document.querySelectorAll('#chunk-list .chunk-link').forEach(a=>{a.style.display=a.textContent.toLowerCase().includes(q)?'':'none';});});
+  try{const saved=JSON.parse(localStorage.getItem('unsheltered.reader.'+root.dataset.doc)||'null');if(saved&&saved.page){current=saved.page;scale=saved.scale||scale;}}catch(e){}
+  open();
+})();
+"""
 
 
 def review_page(conn, p, evidence_id=None, status="pending", q=""):
@@ -1934,6 +2103,11 @@ class Handler(BaseHTTPRequestHandler):
         if user is False:
             return
         parts = self._parts()
+        if parts and parts[0] == "static":
+            try:
+                return self._static("/".join(parts[1:]))
+            except Exception as exc:  # noqa: BLE001
+                return self._error(exc, 404)
         if not parts:
             conn = conn_ctx()
             try:
@@ -2637,6 +2811,25 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             return self._error(exc)
         return self._error("Not found", 404)
+
+    def _static(self, rel):
+        root = os.path.realpath(STATIC_ROOT)
+        path = os.path.realpath(os.path.join(root, rel))
+        if not (path == root or path.startswith(root + os.sep)) or not os.path.isfile(path):
+            raise ValueError("static file 不存在")
+        ctype = {"js": "application/javascript; charset=utf-8",
+                 "css": "text/css; charset=utf-8",
+                 "map": "application/json", "txt": "text/plain; charset=utf-8",
+                 "LICENSE": "text/plain; charset=utf-8"}.get(
+                     path.rsplit(".", 1)[-1], "application/octet-stream")
+        with open(path, "rb") as fh:
+            data = fh.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _source_file(self, pid, source_file_id):
         p = proj.get_project(pid, PROJECTS_ROOT)

@@ -388,6 +388,19 @@ def test_reader_serves_original_pdf(e2e, tmp_path):
     r = c.get("/p/%s/file/%s" % (pid, sfid))
     assert r["status"] == 200
     assert r["body"].startswith(b"%PDF")
+    conn = _db(e2e)
+    try:
+        doc_id = conn.execute("""SELECT d.id FROM documents d JOIN source_files f ON f.id=d.source_file_id
+                                 WHERE f.id=%s AND d.is_current ORDER BY d.created_at DESC LIMIT 1""",
+                              (sfid,)).fetchone()[0]
+    finally:
+        conn.close()
+    reader = c.get("/p/%s/doc/%s" % (pid, doc_id))
+    assert reader["status"] == 200
+    body = reader["body"]
+    assert b"reader3" in body and b"pdf.min.js" in body
+    assert b"pdf.worker.min.js" in body and b"Create Evidence" in body
+    assert c.get("/static/pdfjs/pdf.min.js")["status"] == 200
 
 
 def test_formal_report_ui_generates_traceable_version(e2e, tmp_path):
