@@ -1514,9 +1514,14 @@ def _module_grid():
         ("/settings", "14 / SETTINGS", "Local configuration"),
         ("/monitoring", "15 / SYSTEM", "Health and integrity"),
     ]
+    zh = {"INBOX": "收件箱", "SOURCES": "资料来源", "DOCUMENTS": "文档", "READER": "阅读器",
+          "SEARCH": "检索", "EVIDENCE": "证据", "KNOWLEDGE": "知识卡", "RESEARCH": "研究",
+          "FINDINGS": "研究发现", "CONFLICTS": "冲突", "REPORTS": "报告", "TASKS": "任务中心",
+          "AI GATEWAY": "AI 记录", "TOOLS": "工具", "SETTINGS": "系统设置", "SYSTEM": "系统监控"}
     return "<div class='module-grid'>%s</div>" % "".join(
         "<a class='module' href='%s'><div class='kicker'>%s</div><strong>%s</strong></a>" % (
-            href, ui.esc(k), ui.esc(k.split('/')[-1].strip())) for href, k, _ in mods)
+            href, ui.esc(k), ui.esc(zh.get(k.split('/')[-1].strip(), k.split('/')[-1].strip())))
+        for href, k, _ in mods)
 
 
 def inbox_page(conn, projects):

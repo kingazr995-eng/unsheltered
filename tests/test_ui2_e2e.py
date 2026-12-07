@@ -347,7 +347,7 @@ def test_full_product_global_navigation(e2e, tmp_path):
     assert c.get("/api/diagnostics")["status"] == 200
     graph = c.get("/p/%s/graph" % pid)
     assert graph["status"] == 200
-    assert b"<svg" in graph["body"] and "Project graph".encode() in graph["body"]
+    assert b"<svg" in graph["body"] and "项目知识图谱".encode() in graph["body"]
     # A1: project must have a formally bound source before a Finding can be created.
     unique_pdf = tmp_path / "a1-ui.pdf"
     unique_pdf.write_bytes(open(PDF, "rb").read() + b"\n% " + uuid.uuid4().hex.encode())

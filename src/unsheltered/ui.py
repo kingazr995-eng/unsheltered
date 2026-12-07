@@ -12,6 +12,12 @@ CSS = r"""
   --signal:#b3261e; --ochre:#a77b20; --moss:#3f5a43; --concrete:#cfcabc;
   --grid:20px; --max:1440px;
 }
+[data-theme="dark"]{
+  --paper:#191919; --paper-2:#242422; --white:#2b2b28;
+  --ink:#f0efe8; --steel:#c7c3b8; --muted:#a5a49e;
+  --line:#e4e2dc; --line-soft:#555653;
+  --signal:#d46a4a; --ochre:#d6ad43; --moss:#7fa383; --concrete:#3a3a36;
+}
 *{box-sizing:border-box}
 html{background:var(--paper)}
 body{margin:0;color:var(--ink);background:var(--paper);
@@ -54,7 +60,7 @@ a:hover{border-bottom-color:var(--signal)}
 .graph-wrap{overflow:auto;background:var(--paper)}
 .graph-wrap svg{min-width:1100px;width:100%;height:auto;display:block}
 .g-node{fill:var(--white);stroke:var(--line);stroke-width:1.5}
-.g-node.source{fill:var(--paper-2)}.g-node.evidence{fill:#fff}.g-node.finding{fill:#f3ead8}.g-node.report{fill:#e8eee5}
+.g-node.source{fill:var(--paper-2)}.g-node.evidence{fill:var(--white)}.g-node.finding{fill:#f3ead8}.g-node.report{fill:#e8eee5}
 .g-label{font:11px ui-monospace,monospace;fill:var(--ink);pointer-events:none}
 .g-edge{stroke:var(--line-soft);stroke-width:1}
 .reader3{display:grid;grid-template-columns:260px minmax(0,1fr) 300px;gap:0;border:2px solid var(--line);background:var(--paper)}
@@ -64,7 +70,7 @@ a:hover{border-bottom-color:var(--signal)}
 .reader-toolbar input[type=number]{width:58px;margin:0;padding:4px}
 .reader-toolbar input#pdf-search{width:190px;margin:0;padding:4px}
 .reader3 .reader-side{border-left:2px solid var(--line);padding:12px;max-height:78vh;overflow:auto;background:var(--white)}
-.pdf-stage{position:relative;background:#777;margin:0 auto;box-shadow:4px 4px 0 rgba(0,0,0,.25)}
+.pdf-stage{position:relative;background:var(--steel);margin:0 auto;box-shadow:4px 4px 0 rgba(0,0,0,.25)}
 .pdf-stage canvas{display:block}
 .textLayer{position:absolute;left:0;top:0;overflow:hidden;line-height:1;user-select:text;transform-origin:0 0}
 .textLayer span{position:absolute;color:transparent;white-space:pre;transform-origin:0 0;cursor:text}
@@ -78,6 +84,19 @@ a:hover{border-bottom-color:var(--signal)}
 .chunk-link:hover{border-color:var(--line);background:var(--white)}
 .reader3 .list-link{display:block;padding:6px;border-bottom:1px solid var(--line-soft)}
 .modal-note{font:11px/1.5 ui-monospace,monospace;color:var(--muted)}
+[data-theme="dark"] .panel,[data-theme="dark"] .evidence-item,[data-theme="dark"] .reader,
+[data-theme="dark"] table,[data-theme="dark"] pre,[data-theme="dark"] input,
+[data-theme="dark"] select,[data-theme="dark"] textarea{background:var(--white)}
+[data-theme="dark"] .notice{background:var(--white)}
+[data-theme="dark"] .tag.ok{background:#2f4633;color:#d7efd9}
+[data-theme="dark"] .tag.pending{background:#4b3c1d;color:#f4dfac}
+[data-theme="dark"] .tag.bad{background:#4d2824;color:#ffd2cc}
+[data-theme="dark"] .g-node.source,[data-theme="dark"] .g-node.finding,[data-theme="dark"] .g-node.report{fill:var(--paper-2)}
+[data-theme="dark"] .pdf-stage{background:var(--concrete)}
+[data-theme="dark"] .site-header,[data-theme="dark"] .sidebar,[data-theme="dark"] .reader3 .reader-toc{background:var(--paper)}
+[data-theme="dark"] .reader3 .reader-center{background:var(--concrete)}
+[data-theme="dark"] .reader3 .reader-side{background:var(--white)}
+.theme-toggle{border:1px solid var(--line);background:var(--white);color:var(--ink);font:10px ui-monospace,monospace;padding:7px 8px;cursor:pointer;text-transform:uppercase;grid-column:2;justify-self:end;width:auto}
 .shell{max-width:var(--max);margin:0 auto;display:grid;grid-template-columns:230px minmax(0,1fr);gap:0;min-height:calc(100vh - 84px)}
 .shell.no-sidebar{grid-template-columns:minmax(0,1fr)}
 .sidebar{border-right:3px solid var(--line);padding:20px 18px 40px;background:var(--paper-2)}
@@ -105,7 +124,7 @@ p{margin:0 0 12px}
 .metric{font-size:34px;line-height:1;font-weight:900;letter-spacing:-.04em;margin:8px 0 2px}
 .rule{border:0;border-top:1px solid var(--line-soft);margin:18px 0}
 .button,button{display:inline-block;font:700 11px/1.1 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;
-  border:2px solid var(--line);background:var(--signal);color:#fff;padding:10px 13px;cursor:pointer;border-radius:0}
+  border:2px solid var(--line);background:var(--signal);color:var(--white);padding:10px 13px;cursor:pointer;border-radius:0}
 .button:hover,button:hover{background:var(--ink);border-color:var(--ink);color:var(--paper);border-bottom-color:var(--ink)}
 .button.alt,button.alt{background:var(--white);color:var(--ink)}
 .button.ghost,button.ghost{background:transparent;color:var(--ink);border-width:1px}
@@ -118,13 +137,13 @@ input:focus,select:focus,textarea:focus,button:focus,a:focus{outline:3px solid v
 table{width:100%;border-collapse:collapse;background:var(--white);font-size:12px}
 th,td{border:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
 th{background:var(--ink);color:var(--paper);font:10px/1.2 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.07em}
-tr:nth-child(even) td{background:#faf8f1}
+tr:nth-child(even) td{background:var(--paper-2)}
 .tag{display:inline-block;border:1px solid var(--line);padding:2px 5px;font:10px/1.2 ui-monospace,monospace;letter-spacing:.04em;background:var(--paper-2);margin:1px 3px 1px 0;white-space:nowrap}
 .tag.ok{background:#d8e6d4}.tag.pending{background:#f1dfae}.tag.bad{background:#f0c7c2}
 .tag.ink{background:var(--ink);color:var(--paper)}
 .notice{border-left:9px solid var(--signal);background:var(--white);padding:11px 14px;margin:14px 0}
 .notice.warn{border-left-color:var(--ochre)}.notice.ok{border-left-color:var(--moss)}
-blockquote{margin:10px 0;padding:10px 14px;border-left:5px solid var(--line);background:#faf8f1;font:16px/1.55 "Iowan Old Style","Songti SC",Georgia,serif}
+blockquote{margin:10px 0;padding:10px 14px;border-left:5px solid var(--line);background:var(--paper-2);font:16px/1.55 "Iowan Old Style","Songti SC",Georgia,serif}
 code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 pre{margin:0;padding:14px;border:2px solid var(--line);background:var(--white);white-space:pre-wrap;overflow:auto;font-size:12px;line-height:1.5}
 .reader{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr) minmax(220px,300px);gap:0;border:2px solid var(--line);background:var(--white);min-height:70vh}
@@ -251,6 +270,18 @@ def _command_js():
 })();
 """
 
+
+def _theme_js():
+    return r"""
+(function(){
+  const key='unsheltered.theme', root=document.documentElement, btn=document.getElementById('theme-toggle');
+  function apply(v){root.setAttribute('data-theme',v);if(btn)btn.textContent=v==='dark'?'浅色':'深色';}
+  let saved='light';try{saved=localStorage.getItem(key)||'light';}catch(e){}
+  apply(saved);
+  if(btn)btn.addEventListener('click',()=>{const v=root.getAttribute('data-theme')==='dark'?'light':'dark';apply(v);try{localStorage.setItem(key,v);}catch(e){}});
+})();
+"""
+
 def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str, Any]] = None,
           project_active: str = "") -> str:
     # Primary navigation follows the research workflow, not the internal module
@@ -292,6 +323,7 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
                  ("evidence-integrity", "/p/" + pid + "/evidence-integrity", "证据定位"),
                  ("knowledge", "/p/" + pid + "/knowledge", "知识卡"),
                  ("analysis", "/p/" + pid + "/analysis", "跨来源分析"),
+                 ("graph", "/p/" + pid + "/graph", "知识图谱"),
                  ("findings", "/p/" + pid + "/findings", "研究发现"),
                  ("conflicts", "/p/" + pid + "/conflicts", "冲突"),
                  ("reports", "/p/" + pid + "/reports", "研究报告"),
@@ -309,18 +341,52 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
             "<title>%s · UNSHELTERED</title><style>%s</style></head><body>"
             "<a class='skip' href='#content'>Skip to content</a>"
             "<header class='site-header'><a class='brand' href='/'>UNSHELTERED<small>research operations / materials, not performance</small></a>"
-            "<nav class='global-nav' aria-label='Global'>%s</nav><form class='global-search' method='get' action='/search'><input name='q' placeholder='搜索项目 / 资料 / 证据 / 发现 / 报告' aria-label='Global search'><button class='small'>搜索</button></form></header>%s"
+            "<nav class='global-nav' aria-label='Global'>%s</nav><button class='theme-toggle' id='theme-toggle' type='button'>Dark</button><form class='global-search' method='get' action='/search'><input name='q' placeholder='搜索项目 / 资料 / 证据 / 发现 / 报告' aria-label='Global search'><button class='small'>搜索</button></form></header>%s"
             "<footer class='footer'><span>UNSHELTERED / v1 / local workstation</span><span>evidence → review → synthesis</span></footer>"
             "<div class='cc-overlay' id='command-center' hidden><div class='cc' role='dialog' aria-modal='true' aria-label='Command center'>"
             "<input id='cc-input' placeholder='输入命令或对象名称；Enter 打开' autocomplete='off'>"
             "<div class='cc-list' id='cc-list'>%s</div>"
             "<p class='cc-help'>⌘/Ctrl K 命令 · ⌘/Ctrl P 快速定位 · ⌘/Ctrl / 快捷键 · ↑↓ 选择 · Enter 打开 · Esc 关闭</p>"
-            "</div></div><script>%s</script>"
-            "</body></html>") % (esc(title), CSS, global_nav, shell_body, _command_links(), _command_js())
+            "</div></div><script>%s</script><script>%s</script>"
+            "</body></html>") % (esc(title), CSS, global_nav, shell_body, _command_links(), _command_js(), _theme_js())
+
+TITLE_ZH = {
+    "Research Dashboard": "研究工作台", "Review queue": "证据审核队列",
+    "Cross-source analysis": "跨来源分析", "Source rights": "来源权限",
+    "Project graph": "项目知识图谱", "Knowledge cards": "知识卡",
+    "Sources": "资料来源", "Documents": "文档", "Reader index": "阅读索引",
+    "Evidence ledger": "证据台账", "Evidence Analysis": "证据分析",
+    "AI candidates": "AI 候选", "Report models": "报告模型",
+    "Report Studio": "报告工作台", "Task Center": "任务中心",
+    "Settings": "系统设置", "Monitoring": "系统监控", "Search": "全局搜索",
+    "INBOX": "收件箱", "Findings": "研究发现", "Conflicts": "冲突",
+    "Reports": "报告", "Evidence Review": "证据审核", "Document Reader": "研究阅读器",
+    "Operations": "运营", "Research operations": "研究运营", "Research operations": "研究运营",
+    "Project findings": "项目研究发现", "Project tasks": "项目任务",
+    "Project AI": "项目 AI", "Project research": "项目研究",
+    "Task detail": "任务详情", "Edit report": "编辑报告", "Report version": "报告版本",
+    "Report compare": "报告比较", "Impact analysis": "影响分析",
+    "Legacy evidence digest": "历史证据摘要", "Legacy report (JSON)": "历史报告（JSON）",
+    "Semantic index": "语义索引", "Retrieval → Evidence Review": "检索 → 证据审核",
+    "Locator completeness": "定位完整性", "Source Library": "资料来源库",
+    "PDF / Text Reader": "PDF / 文本阅读器", "Evidence": "证据",
+    "Knowledge": "知识卡", "Research": "研究", "Reports": "报告",
+}
+EYEBROW_ZH = {
+    "Portfolio": "项目组合", "Project Workspace": "项目工作区",
+    "Document Reader": "研究阅读器", "Evidence Review": "证据审核",
+    "Evidence Analysis": "证据分析", "Source Library": "资料来源库",
+    "Retrieval": "检索", "Evidence Integrity": "证据定位完整性",
+    "Task Center": "任务中心", "System": "系统", "Source rights": "来源权限",
+    "Knowledge relations": "知识关系", "Report Studio": "报告工作台",
+    "Report version": "报告版本", "Finding": "研究发现", "Report": "报告",
+    "Document reader": "研究阅读器",
+}
 
 def page_head(eyebrow: str, title: str, lede: str = "") -> str:
     return "<div class='page-head'><div class='eyebrow'>%s</div><h1>%s</h1>%s</div>" % (
-        esc(eyebrow), esc(title), "<p class='lede'>%s</p>" % esc(lede) if lede else "")
+        esc(EYEBROW_ZH.get(eyebrow, eyebrow)), esc(TITLE_ZH.get(title, title)),
+        "<p class='lede'>%s</p>" % esc(lede) if lede else "")
 
 def empty(text: str, action: str = "") -> str:
     return "<div class='empty'>%s%s</div>" % (esc(text), action)

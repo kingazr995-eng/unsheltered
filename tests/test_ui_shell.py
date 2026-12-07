@@ -23,3 +23,4 @@ def test_shell_keeps_local_no_external_assets():
     assert "http://" not in html and "https://" not in html
     assert "<script src=" not in html
     assert "command-center" in html
+    assert "theme-toggle" in html and "unsheltered.theme" in html
