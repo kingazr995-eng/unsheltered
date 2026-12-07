@@ -630,6 +630,8 @@ def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str
 
 TITLE_ZH = {
     "Research Dashboard": "研究工作台", "Review queue": "证据审核队列",
+    "审核或修订待处理的 Evidence": "审核或修订待处理的证据",
+    "local:researcher": "本地研究人员", "UNSHELTERED v1": "UNSHELTERED v1",
     "Cross-source analysis": "跨来源分析", "Source rights": "来源权限",
     "Project graph": "项目知识图谱", "Knowledge cards": "知识卡",
     "Sources": "资料来源", "Documents": "文档", "Reader index": "阅读索引",
