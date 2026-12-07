@@ -400,7 +400,12 @@ def test_reader_serves_original_pdf(e2e, tmp_path):
     body = reader["body"]
     assert b"reader3" in body and b"pdf.min.js" in body
     assert b"pdf.worker.min.js" in body and b"Create Evidence" in body
+    assert b"isEvalSupported:false" in body
+    assert b"chunkDetail.innerHTML" not in body
     assert c.get("/static/pdfjs/pdf.min.js")["status"] == 200
+    assert c.get("/static/pdfjs/LICENSE")["headers"].get("Content-Type", "").startswith("text/plain")
+    listing = c.get("/reader")
+    assert listing["status"] == 200 and b"Open reader" in listing["body"]
 
 
 def test_formal_report_ui_generates_traceable_version(e2e, tmp_path):

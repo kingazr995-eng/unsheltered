@@ -645,7 +645,7 @@ def reader(conn, p, document_id, selected_chunk_id=None):
                         "原始 PDF、解析文本、Chunk 和 Evidence 在同一屏；选取原文创建的是待审核候选，不会自动接受。")
     body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>pages</div></div><div class='item'><div class='n'>%s</div><div class='l'>chunks</div></div><div class='item'><div class='n'>%s</div><div class='l'>parser</div></div><div class='item'><div class='n'>%s</div><div class='l'>Evidences</div></div></div>" % (
         ui.esc(doc[2]), len(chunks), ui.esc(doc[4]), len(doc_evidence))
-    body += "<div class='toolbar'><a class='button small' target='_blank' href='%s'>Open original PDF</a><span class='meta'>source file served locally; access checked by project binding</span><a class='small' href='/p/%s/review?status=all'>Evidence library</a></div>" % (
+    body += "<div class='toolbar'><a class='button small' target='_blank' rel='noopener' href='%s'>Open original PDF</a><span class='meta'>source file served locally; access checked by project binding</span><a class='small' href='/p/%s/review?status=all'>Evidence library</a></div>" % (
         ui.esc(pdf_url) if pdf_url else "#", p["project_id"])
     if is_pdf:
         body += """<div class='reader3' id='reader3'
@@ -719,6 +719,11 @@ def reader(conn, p, document_id, selected_chunk_id=None):
             toc or "<p class='meta'>No chunks</p>",
             "<h2>%s</h2><div class='quote'>%s</div>" % (ui.esc(selected["locator"]), ui.esc(selected["body"])) if selected else "<div class='empty'>No chunks.</div>",
             ev_rows or "<p class='meta'>No Evidence.</p>")
+        if selected:
+            body += "<div class='grid'><form class='panel col-6' method='post' action='/p/%s/manual'><input type='hidden' name='document_id' value='%s'><input type='hidden' name='chunk_id' value='%s'><h3>Add candidate from this chunk</h3><label>Quote<textarea name='quote' rows='5' maxlength='200'>%s</textarea></label><label>Statement<input name='statement' required maxlength='500'></label><input type='hidden' name='claim_type' value='direct_quote'><input type='hidden' name='source_quality' value='primary'><input type='hidden' name='freshness' value='period'><button class='small'>Add manual evidence</button></form><form class='panel col-6' method='post' action='/p/%s/reparse'><input type='hidden' name='document_id' value='%s'><input type='hidden' name='source_file_id' value='%s'><h3>Re-parse document</h3><label>Parser<select name='parser'><option>pymupdf</option><option>pdfplumber</option></select></label><button class='alt small'>Re-parse</button><p class='meta'>Non-PDF or parsed text path. This creates a new Document version.</p></form></div>" % (
+                p["project_id"], ui.esc(document_id), ui.esc(selected["chunk_id"]),
+                ui.esc(selected["body"][:200]), p["project_id"], ui.esc(document_id),
+                ui.esc(doc[5] or ""))
     body += "<p><a href='/p/%s/reader'>← Reader index</a> · <a href='/p/%s'>Project</a></p>" % (p["project_id"], p["project_id"])
     return page("Document Reader", body, project=p, project_active="reader")
 
@@ -747,7 +752,7 @@ def _reader_js():
   function fail(msg){err.hidden=false;err.textContent=msg;}
   async function open(){
     try{
-      pdf=await pdfjsLib.getDocument({url:root.dataset.pdf,withCredentials:true}).promise;
+      pdf=await pdfjsLib.getDocument({url:root.dataset.pdf,withCredentials:true,isEvalSupported:false}).promise;
       pageCount.textContent=pdf.numPages;
       if(current>pdf.numPages) current=pdf.numPages;
       await render();
@@ -775,7 +780,7 @@ def _reader_js():
         span.textContent=item.str;
         span.style.left=tx[4]+'px'; span.style.top=(tx[5]-fontHeight)+'px';
         span.style.fontSize=fontHeight+'px'; span.style.fontFamily='sans-serif';
-        span.style.transform='scaleX('+(item.width||1)+')';
+        span.style.width=(item.width||1)+'px';
         textLayer.appendChild(span);
       }
       pageNum.value=current;
@@ -783,7 +788,7 @@ def _reader_js():
       const first=chunks.find(c=>Number(c.page_start)===current); if(first) selectChunk(first,false);
     }catch(e){fail('页面渲染失败：'+(e&&e.message?e.message:e));}
   }
-  function selectChunk(c, go){ if(!c)return; chunkDetail.innerHTML='<p class="meta">'+c.locator+' · '+c.kind+'</p><blockquote>'+c.body.slice(0,900)+'</blockquote>'; if(go===true){current=Number(c.page_start)||1; render();} }
+  function selectChunk(c, go){ if(!c)return; chunkDetail.replaceChildren(); const meta=document.createElement('p'); meta.className='meta'; meta.textContent=(c.locator||'')+' · '+(c.kind||''); const quote=document.createElement('blockquote'); quote.textContent=(c.body||'').slice(0,900); chunkDetail.append(meta,quote); if(go===true){current=Number(c.page_start)||1; render();} }
   function selection(){ const s=window.getSelection?window.getSelection().toString():''; const text=s.trim(); if(text.length<4){bar.hidden=true;return;} const c=chunkAt(text); quoteEl.textContent=text.slice(0,180); bar.hidden=false; bar.dataset.chunk=c?c.chunk_id:''; bar.dataset.text=text; if(c) selectChunk(c,false); }
   document.addEventListener('mouseup',e=>{ if(textLayer.contains(e.target)) selection(); });
   document.getElementById('clear-selection').onclick=()=>{bar.hidden=true;window.getSelection().removeAllRanges();};
@@ -791,7 +796,7 @@ def _reader_js():
     const chunkId=bar.dataset.chunk; const text=bar.dataset.text||'';
     if(!chunkId){alert('无法把选区匹配到已解析 chunk；请先选择左侧 chunk 或重新解析。');return;}
     manualForm.querySelector('#manual-chunk').value=chunkId;
-    manualForm.querySelector('#manual-quote').value=text;
+    manualForm.querySelector('#manual-quote').value=text.slice(0,200);
     manualForm.querySelector('#manual-statement').value=('Reader selection: '+text).slice(0,500);
     manualForm.submit();
   };
@@ -805,7 +810,7 @@ def _reader_js():
   document.getElementById('search-btn').onclick=async()=>{
     const term=document.getElementById('pdf-search').value.trim(); const status=document.getElementById('search-status');
     hits=[]; hitIndex=-1; if(!term||!pdf){status.textContent='';return;}
-    for(let i=1;i<=pdf.numPages;i++){ const p=await pdf.getPage(i); const t=await p.getTextContent(); if(t.items.map(x=>x.str).join(' ').toLowerCase().includes(term.toLowerCase())) hits.push(i); }
+    for(let i=1;i<=pdf.numPages;i++){ const p=await pdf.getPage(i); const t=await p.getTextContent(); if(t.items.map(x=>x.str).join('').toLowerCase().includes(term.toLowerCase().replace(/\s+/g,''))) hits.push(i); }
     status.textContent=hits.length?('1/'+hits.length):'0 hits';
     if(hits.length){hitIndex=0;current=hits[0];await render();}
   };
@@ -1485,7 +1490,7 @@ def global_documents(conn, projects):
 
 
 def global_reader(conn, projects):
-    by_doc, _ = _project_index(projects)
+    _, by_doc = _project_index(projects)
     docs = conn.execute("""SELECT d.id,s.title,d.page_count FROM documents d JOIN sources s ON s.id=d.source_id
                            WHERE d.is_current=true ORDER BY d.created_at DESC LIMIT 100""").fetchall()
     cards = "".join("<article class='panel col-4'><div class='meta mono'>%s</div><h3>%s</h3><p class='meta'>%s pages</p><p><a class='button small' href='/p/%s/doc/%s'>Open reader</a></p></article>" % (
@@ -2817,11 +2822,13 @@ class Handler(BaseHTTPRequestHandler):
         path = os.path.realpath(os.path.join(root, rel))
         if not (path == root or path.startswith(root + os.sep)) or not os.path.isfile(path):
             raise ValueError("static file 不存在")
+        ext = path.rsplit(".", 1)[-1] if "." in os.path.basename(path) else ""
         ctype = {"js": "application/javascript; charset=utf-8",
                  "css": "text/css; charset=utf-8",
                  "map": "application/json", "txt": "text/plain; charset=utf-8",
                  "LICENSE": "text/plain; charset=utf-8"}.get(
-                     path.rsplit(".", 1)[-1], "application/octet-stream")
+                     ext, "text/plain; charset=utf-8" if os.path.basename(path) == "LICENSE"
+                     else "application/octet-stream")
         with open(path, "rb") as fh:
             data = fh.read()
         self.send_response(200)
@@ -2840,9 +2847,13 @@ class Handler(BaseHTTPRequestHandler):
                                   WHERE f.id=%s""", (source_file_id,)).fetchone()
             if not row:
                 raise ValueError("source file 不存在")
-            if not any(str(s.get("source_id")) == str(conn.execute(
-                    "SELECT source_id FROM source_files WHERE id=%s", (source_file_id,)).fetchone()[0])
-                       for s in p.get("sources", [])):
+            source_id = conn.execute(
+                "SELECT source_id FROM source_files WHERE id=%s", (source_file_id,)).fetchone()[0]
+            bound = conn.execute(
+                "SELECT 1 FROM project_sources WHERE project_id=%s AND source_id=%s",
+                (pid, source_id)).fetchone()
+            legacy = any(str(s.get("source_id")) == str(source_id) for s in p.get("sources", []))
+            if not bound and not legacy:
                 raise ValueError("source file 不属于本项目")
             path = os.path.realpath(row[0])
             allowed = [os.path.realpath(STORAGE_ROOT), os.path.realpath("managed_storage")]
