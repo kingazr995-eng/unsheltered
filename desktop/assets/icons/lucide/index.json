@@ -1,0 +1,22 @@
+{
+  "source": "https://github.com/lucide-icons/lucide",
+  "package": "lucide-static@1.88.0",
+  "license": "ISC",
+  "license_file": "LICENSE",
+  "default_size": 18,
+  "sizes": {"inline": 16, "rail": 18, "primary_action": 20},
+  "stroke": {"width": 1.5, "linecap": "square", "linejoin": "miter"},
+  "color": "currentColor",
+  "rules": [
+    "Use one Lucide icon per meaningful action or destination.",
+    "Do not mix emoji, Unicode glyphs and Lucide in the same interface.",
+    "Decorative icons use aria-hidden=true; functional icon-only controls require an accessible name.",
+    "Keep 16/18/20px optical sizes and 1.5px stroke; do not stretch icons."
+  ],
+  "icons": [
+    "house", "inbox", "database", "file-text", "book-open", "search", "check",
+    "layout-grid", "bar-chart-3", "layers", "file", "list-checks", "bot",
+    "settings", "activity", "shield-check", "git-graph", "panel-left",
+    "command", "sun", "moon"
+  ]
+}

@@ -6,17 +6,38 @@
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --mac --arm64 --dir"
+    "dist": "electron-builder --mac --arm64 --dir",
+    "visual": "node ../tests/visual/run-visual.js",
+    "visual:compare": "node ../tests/visual/compare.js"
   },
   "build": {
     "appId": "com.unsheltered.desktop.d0",
     "productName": "UNSHELTERED",
-    "directories": {"output": "dist"},
-    "files": ["electron/**", "renderer/**", "package.json"],
-    "extraResources": [
-      {"from": "runtime", "to": "runtime"}
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**",
+      "renderer/**",
+      "package.json"
     ],
-    "mac": {"target": "dir", "category": "public.app-category.productivity", "identity": null}
+    "extraResources": [
+      {
+        "from": "runtime",
+        "to": "runtime"
+      }
+    ],
+    "mac": {
+      "target": "dir",
+      "category": "public.app-category.productivity",
+      "identity": null
+    }
   },
-  "devDependencies": {"electron": "45.6.1", "electron-builder": "26.18.0"}
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "pixelmatch": "^8.0.0",
+    "playwright": "^1.65.2",
+    "pngjs": "^7.0.0"
+  }
 }
