@@ -1242,6 +1242,8 @@ def report_version_edit_page(conn, p, report_id, version_id, error=None):
     from .services.reports import get_report, get_version
     try:
         v = get_version(conn, version_id)
+        if v["report_id"] != report_id:
+            raise ValueError("Report version 不属于该 Report")
         get_report(conn, report_id, project_id=p["project_id"])
     except Exception as exc:
         return page("Edit report", "<h1>Edit report</h1><div class='notice'>%s</div>" % ui.esc(exc),
@@ -2358,7 +2360,10 @@ class Handler(BaseHTTPRequestHandler):
                             return self._error("Forbidden", 403)
                         return self._send(report_version_page(conn, p, parts[3], parts[5]))
                     if parts[2] == "reports" and len(parts) == 7 and parts[4] == "version" and parts[6] == "edit":
-                        return self._send(report_version_edit_page(conn, p, parts[3], parts[5]))
+                        out = report_version_edit_page(conn, p, parts[3], parts[5])
+                        if isinstance(out, tuple):
+                            return self._send(out[0], out[1])
+                        return self._send(out)
                     if parts[2] == "reports" and len(parts) == 7 and parts[4] == "version" and parts[6] == "export":
                         from .services.reports import get_report, get_version, render_version_markdown
                         v = get_version(conn, parts[5])
@@ -2779,6 +2784,8 @@ class Handler(BaseHTTPRequestHandler):
                         from .services.reports import ReportError, create_version, get_report, get_version
                         try:
                             v = get_version(conn, parts[5])
+                            if v["report_id"] != parts[3]:
+                                raise ReportError("Report version 不属于该 Report")
                             get_report(conn, parts[3], project_id=p["project_id"])
                             sections = []
                             for sec in v["sections"]:
