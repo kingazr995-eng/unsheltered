@@ -31,6 +31,15 @@ a:hover{border-bottom-color:var(--signal)}
 .global-nav a{border:1px solid var(--line);padding:7px 9px;background:var(--white);color:var(--ink)}
 .global-nav a[aria-current=page]{background:var(--ink);color:var(--paper)}
 .global-nav a:hover{border-bottom-color:var(--line)}
+.nav-more{position:relative;display:inline-block}
+.nav-more summary{border:1px solid var(--line);padding:7px 9px;background:var(--white);color:var(--ink);cursor:pointer;list-style:none}
+.nav-more summary::-webkit-details-marker{display:none}
+.nav-more[open] summary{background:var(--ink);color:var(--paper)}
+.nav-more .nav-sub{position:absolute;right:0;z-index:20;min-width:210px;background:var(--paper);border:2px solid var(--line);padding:6px;display:grid;gap:2px}
+.nav-more .nav-sub a{padding:7px 8px;border:1px solid transparent}
+.nav-more .nav-sub a:hover{border-color:var(--line);background:var(--white)}
+.crumb{font:10px/1.4 ui-monospace,monospace;color:var(--muted);margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em}
+.crumb a{color:var(--muted);border-bottom:1px solid var(--line-soft)}
 .shell{max-width:var(--max);margin:0 auto;display:grid;grid-template-columns:230px minmax(0,1fr);gap:0;min-height:calc(100vh - 84px)}
 .shell.no-sidebar{grid-template-columns:minmax(0,1fr)}
 .sidebar{border-right:3px solid var(--line);padding:20px 18px 40px;background:var(--paper-2)}
@@ -152,42 +161,51 @@ def status_tag(status: str) -> str:
 
 def shell(*, title: str, body: str, active: str = "", project: Optional[Dict[str, Any]] = None,
           project_active: str = "") -> str:
+    # Primary navigation follows the research workflow, not the internal module
+    # list. Legacy pages stay reachable through "更多" and direct URLs.
     nav = [
-        ("/", "Dashboard"),
-        ("/inbox", "INBOX"),
-        ("/sources", "Sources"),
-        ("/documents", "Documents"),
-        ("/reader", "Reader"),
-        ("/search", "Search"),
-        ("/evidence", "Evidence"),
-        ("/knowledge", "Knowledge"),
-        ("/research", "Research"),
-        ("/findings", "Findings"),
-        ("/conflicts", "Conflicts"),
-        ("/reports", "Reports"),
-        ("/tasks", "Task Center"),
-        ("/ai", "AI Gateway"),
-        ("/tools", "Tools"),
-        ("/settings", "Settings"),
-        ("/monitoring", "System"),
+        ("/", "工作台"),
+        ("/inbox", "收件箱"),
+        ("/sources", "资料"),
+        ("/evidence", "证据"),
+        ("/research", "分析"),
+        ("/findings", "发现"),
+        ("/reports", "报告"),
+        ("/settings", "系统"),
     ]
-    global_nav = "".join("<a href='%s'%s>%s</a>" % (
-        href, " aria-current='page'" if active == href else "", esc(label)) for href, label in nav)
+    sub = [
+        ("资料", [("/documents", "文档"), ("/reader", "阅读器"), ("/search", "检索")]),
+        ("证据", [("/knowledge", "知识卡"), ("/conflicts", "冲突")]),
+        ("系统", [("/tasks", "任务"), ("/ai", "AI 记录"), ("/tools", "工具"),
+                  ("/monitoring", "监控"), ("/operations", "运营"), ("/design", "设计系统")]),
+    ]
+    sub_map = dict(sub)
+    nav_parts = []
+    for href, label in nav:
+        nav_parts.append("<a href='%s'%s>%s</a>" % (
+            href, " aria-current='page'" if active == href else "", esc(label)))
+        if label in sub_map:
+            sub_links = "".join("<a href='%s'>%s</a>" % (h, esc(t)) for h, t in sub_map[label])
+            nav_parts.append(
+                "<details class='nav-more'><summary>%s更多</summary><div class='nav-sub'>%s</div></details>"
+                % (esc(label), sub_links))
+    global_nav = "".join(nav_parts)
     side = ""
     if project:
         pid = project["project_id"]
-        links = [("overview", "/p/" + pid, "Workspace"), ("sources", "/p/" + pid + "/sources", "Source Library"),
-                 ("documents", "/p/" + pid + "/documents", "Documents"),
-                 ("review", "/p/" + pid + "/review", "Evidence Review"),
-                 ("evidence-integrity", "/p/" + pid + "/evidence-integrity", "Evidence Integrity"),
-                 ("knowledge", "/p/" + pid + "/knowledge", "Knowledge"),
-                 ("analysis", "/p/" + pid + "/analysis", "Analysis"),
-                 ("findings", "/p/" + pid + "/findings", "Findings"),
-                 ("conflicts", "/p/" + pid + "/conflicts", "Conflicts"),
-                 ("reports", "/p/" + pid + "/reports", "Reports"),
-                 ("tasks", "/p/" + pid + "/tasks", "Task Center"),
-                 ("ai", "/p/" + pid + "/ai", "AI Gateway"),
-                 ("operations", "/p/" + pid + "/operations", "Operations")]
+        links = [("overview", "/p/" + pid, "项目总览"),
+                 ("sources", "/p/" + pid + "/sources", "资料库"),
+                 ("documents", "/p/" + pid + "/documents", "文档"),
+                 ("review", "/p/" + pid + "/review", "证据审核"),
+                 ("evidence-integrity", "/p/" + pid + "/evidence-integrity", "证据定位"),
+                 ("knowledge", "/p/" + pid + "/knowledge", "知识卡"),
+                 ("analysis", "/p/" + pid + "/analysis", "跨来源分析"),
+                 ("findings", "/p/" + pid + "/findings", "研究发现"),
+                 ("conflicts", "/p/" + pid + "/conflicts", "冲突"),
+                 ("reports", "/p/" + pid + "/reports", "研究报告"),
+                 ("tasks", "/p/" + pid + "/tasks", "任务"),
+                 ("ai", "/p/" + pid + "/ai", "AI 记录"),
+                 ("operations", "/p/" + pid + "/operations", "运营")]
         side = "<aside class='sidebar'><p class='kicker'>Project</p><p class='project-code'>%s</p><nav class='project-nav'>%s</nav><div class='side-meta'>UNSHELTERED v1<br>research operations / local workstation</div></aside>" % (
             esc(pid), "".join("<a href='%s'%s>%s</a>" % (href, " aria-current='page'" if project_active == key else "", esc(label)) for key, href, label in links))
     main = "<div class='main'>%s</div>" % body
