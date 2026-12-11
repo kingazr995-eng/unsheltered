@@ -404,37 +404,42 @@ def _sources_table(p):
 def home(conn, projects):
     stats = _project_stats(conn, projects)
     total = {k: sum(x.get(k, 0) for x in stats.values()) for k in ("sources", "documents", "evidence", "pending", "accepted")}
-    cards = "".join("""<article class='panel col-12'>
-      <div class='meta'>%s</div><h3><a href='/p/%s'>%s</a></h3>
-      <p class='meta'>%s</p><div>%s</div>
-      <div class='status-strip' style='margin:12px 0 0'>
-        <div class='item'><div class='n'>%s</div><div class='l'>sources</div></div>
-        <div class='item'><div class='n'>%s</div><div class='l'>evidence</div></div>
-        <div class='item'><div class='n'>%s</div><div class='l'>pending</div></div>
-      </div></article>""" % (
+    rows = "".join("""<article class='home-project'>
+      <div class='code'>%s</div>
+      <div><h3><a href='/p/%s'>%s</a></h3>
+        <p class='meta'>%s</p><div>%s</div></div>
+      <div class='stats'><span>%s 资料</span><span>%s 证据</span><span>%s 待处理</span></div>
+    </article>""" % (
         ui.esc(p["project_id"]), ui.esc(p["project_id"]), ui.esc(p["name"]),
         ui.esc(p["research_question"]), ui.status_tag(p.get("status")),
         stats.get(p["project_id"], {}).get("sources", 0),
         stats.get(p["project_id"], {}).get("evidence", 0),
         stats.get(p["project_id"], {}).get("pending", 0)) for p in projects)
-    body = ui.page_head("Portfolio", "Research Dashboard",
-                        "一个本地研究工作台：项目、材料、Evidence 审核、冲突和报告版本在同一处可见。")
-    body += "<div class='status-strip'>%s</div>" % "".join(
-        "<div class='item'><div class='n'>%s</div><div class='l'>%s</div></div>" % (v, k) for k, v in
-        (("projects", len(projects)), ("sources", total["sources"]), ("documents", total["documents"]),
-         ("evidence", total["evidence"]), ("pending review", total["pending"]), ("accepted", total["accepted"])))
-    body += "<h2>Product modules</h2>" + _module_grid()
-    body += "<div class='grid'><section class='panel col-8'><h2>Projects</h2><div class='grid'>%s</div></section>" % (
-        cards or ui.empty("No research projects yet.", "<p class='meta'>Create the first project on the right.</p>"))
-    body += """<aside class='panel col-4'><h2>New project</h2><form method='post' action='/projects'>
-      <label>Name<input name='name' required autocomplete='off'></label>
-      <label>Research question<textarea name='research_question' rows='3' required></textarea></label>
-      <label>Goals<textarea name='goals' rows='2'></textarea></label>
-      <label>Scope<input name='scope'></label>
-      <label>Method<input name='method'></label>
-      <button>Create research project</button></form>
-      <p class='meta'>Project metadata is stored as JSON; sources/evidence remain in the existing database.</p></aside></div>"""
-    body += "<h2>Recent activity</h2><table><thead><tr><th>When</th><th>Project</th><th>Action</th><th>Actor</th></tr></thead><tbody>%s</tbody></table>" % _events_html(projects)
+    body = """<div class='home-mast'>
+      <div><div class='eyebrow'>Workspace / Portfolio</div>
+        <div class='display'>研究<br><em>仪器</em></div>
+        <p class='lede'>从资料进入，到原文定位，再到可审核的证据与研究判断。工作台只呈现当前研究状态，不制造无关指标。</p></div>
+      <div class='mast-right'><b>%d</b>个项目<br><b>%d</b>条待审<br><b>%d</b>条证据</div>
+    </div>""" % (len(projects), total["pending"], total["evidence"])
+    body += """<div class='workspace-hero'>
+      <section class='lead'><p class='lede'>材料 → 原文 → 证据 → 研究发现 → 报告版本。当前研究状态在这里汇总。</p>
+        <p class='meta'>%d 个项目 · %d 个来源 · %d 条证据 · %d 条待审</p></section>
+      <aside class='side'><div class='metric'><div class='n'>%d</div><div class='l'>待处理证据</div></div>
+        <div class='metric' style='margin-top:18px'><div class='n'>%d</div><div class='l'>正式来源</div></div>
+        <div class='home-actions' style='margin-top:24px'><a href='/inbox'><span>收件箱</span><span>→</span></a>
+        <a href='/search'><span>全局搜索</span><span>→</span></a><a href='/tasks'><span>任务与运行</span><span>→</span></a></div></aside>
+    </div>""" % (len(projects), total["sources"], total["evidence"], total["pending"], total["pending"], total["sources"])
+    body += "<div class='grid'><section class='col-8'><h2>最近研究项目</h2><div class='home-projects'>%s</div></section>" % (
+        rows or ui.empty("还没有研究项目。", "<p class='meta'>在右侧创建第一个项目。</p>"))
+    body += """<aside class='col-4'><div class='home-form'><h2>新建项目</h2><form method='post' action='/projects'>
+      <label>名称<input name='name' required autocomplete='off'></label>
+      <label>研究问题<textarea name='research_question' rows='3' required></textarea></label>
+      <label>目标<textarea name='goals' rows='2'></textarea></label>
+      <label>范围<input name='scope'></label>
+      <label>方法<input name='method'></label>
+      <button>创建研究项目</button></form>
+      <p class='meta'>项目元数据保存在 JSON；来源与证据仍保存在现有数据库。</p></div></aside></div>"""
+    body += "<h2>最近活动</h2><table><thead><tr><th>时间</th><th>项目</th><th>操作</th><th>操作者</th></tr></thead><tbody>%s</tbody></table>" % _events_html(projects)
     return page("Research Dashboard", body, active="/")
 
 
@@ -1250,19 +1255,22 @@ def report_model_detail(conn, p, report_id):
         current = get_version(conn, versions[-1]["id"]) if versions else None
         impact = impact_analysis(conn, current["id"]) if current else {"affected_count": 0, "stale": False}
     except Exception as exc:
-        return page("Report", "<h1>Report</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 404
-    body = ui.page_head("Report Studio", r["title"], "版本 %s · 状态 %s" % (r["current_version"], r["status"]))
-    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>versions</div></div><div class='item'><div class='n'>%s</div><div class='l'>affected paragraphs</div></div><div class='item'><div class='n'>%s</div><div class='l'>stale</div></div></div>" % (len(versions), impact.get("affected_count"), impact.get("stale"))
+        return page("Report", "<h1>报告</h1><div class='notice'>%s</div>" % ui.esc(exc), project=p, project_active="reports"), 404
+    body = ui.page_head("Report Studio", r["title"], "版本 %s · 状态 %s · 版本不可覆盖" % (r["current_version"], ui.status_tag(r["status"])))
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>版本</div></div><div class='item'><div class='n'>%s</div><div class='l'>受影响段落</div></div><div class='item'><div class='n'>%s</div><div class='l'>过期</div></div></div>" % (len(versions), impact.get("affected_count"), impact.get("stale"))
+    version_nav = "".join("<a href='/p/%s/reports/%s/version/%s'%s>v%s <span class='meta'>%s</span></a>" % (
+        ui.esc(p["project_id"]), ui.esc(report_id), ui.esc(x["id"]),
+        " aria-current='page'" if current and x["id"] == current["id"] else "",
+        ui.esc(x["version"]), ui.esc(x["status"])) for x in reversed(versions)) or "<p class='meta'>没有版本。</p>"
+    sections = ""
     if current:
-        secs = "".join("<section class='panel'><h2>%s</h2>%s</section>" % (
-            ui.esc(s["title"]), "".join("<p class='serif'>%s</p><p class='meta'>finding=%s · evidence=%s · locator=%s</p>" % (
-                ui.esc(par["body"]), ui.esc(par["finding_id"] or "—"), ui.esc(par["evidence_id"] or "—"), ui.esc(par["locator"] or "—")) for par in s["paragraphs"])) for s in current["sections"])
-        body += secs
-    body += "<div class='grid'><section class='panel col-7'><h2>Versions</h2><table><thead><tr><th>Version</th><th>Status</th><th>Summary</th><th>Open</th></tr></thead><tbody>%s</tbody></table></section>" % (
-        "".join("<tr><td>v%s</td><td>%s</td><td>%s</td><td><a href='/p/%s/reports/%s/version/%s'>open</a> · <form method='post' action='/p/%s/reports/%s/restore/%s' style='display:inline'><button class='small ghost'>restore</button></form></td></tr>" % (
-            x["version"], ui.status_tag(x["status"]), ui.esc(x["change_summary"]), ui.esc(p["project_id"]), ui.esc(report_id), ui.esc(x["id"]), ui.esc(p["project_id"]), ui.esc(report_id), ui.esc(x["id"])) for x in versions)
-        or "<tr><td colspan='4'>No versions.</td></tr>")
-    # 统一模型：从已确认 Findings 生成正式版本（带 finding/evidence 引用）。
+        for sec in current["sections"]:
+            pars = "".join("<article class='report-paragraph'><p class='serif'>%s</p><p class='meta'>finding=%s · evidence=%s · locator=%s</p></article>" % (
+                ui.esc(par["body"]), ui.esc(par["finding_id"] or "—"), ui.esc(par["evidence_id"] or "—"),
+                ui.esc(par["locator"] or "—")) for par in sec["paragraphs"])
+            sections += "<section class='report-section'><h2>%s</h2>%s</section>" % (ui.esc(sec["title"]), pars)
+    else:
+        sections = ui.empty("这个报告还没有版本。")
     try:
         from .services.findings import list_findings
         confirmed = [f for f in list_findings(conn, project_id=p["project_id"], limit=100)
@@ -1271,11 +1279,14 @@ def report_model_detail(conn, p, report_id):
         confirmed = []
     checks = "".join("<label class='check'><input type='checkbox' name='finding_id' value='%s' checked> %s <span class='meta'>%s</span></label>" % (
         ui.esc(f["id"]), ui.esc(f["statement"][:90]), ui.esc(f["finding_type"])) for f in confirmed)
-    body += "<section class='panel'><h2>Generate from confirmed findings</h2><form method='post' action='/p/%s/reports/%s/generate'>%s<label>Change summary<input name='change_summary' placeholder='自动生成说明'></label><button>Generate new formal version</button></form><p class='meta'>只有 confirmed 且至少有一条 accepted supporting Evidence 的 Finding 会进入报告；paragraph 记录 finding_id / evidence_id / locator。</p></section>" % (
+    body += "<div class='report-editor'><aside class='editor-nav'><div class='meta'>Reports</div><h2>Versions</h2>%s<p><a href='/p/%s/reports'>← 报告列表</a></p></aside>" % (
+        version_nav, ui.esc(p["project_id"]))
+    body += "<section class='editor-main'>%s</section>" % (sections or ui.empty("没有可显示的正文。"))
+    body += "<aside class='editor-inspector'><h2>Generate from confirmed findings</h2><form method='post' action='/p/%s/reports/%s/generate'>%s<label>Change summary<input name='change_summary' placeholder='自动生成说明'></label><button>Generate new formal version</button></form><p class='meta'>只有 confirmed 且至少有一条 accepted supporting Evidence 的 Finding 会进入报告。</p>" % (
         p["project_id"], report_id, checks or "<p class='meta'>No confirmed Finding in this project.</p>")
-    body += "<aside class='panel col-5'><h2>Create version (manual)</h2><form method='post' action='/p/%s/reports/%s/versions'><label>Section title<input name='section_title' required></label><label>Paragraph<body><textarea name='body' rows='4' required></textarea></label><label>Finding ID<input name='finding_id'></label><label>Evidence ID<input name='evidence_id'></label><label>Relation<select name='relation'><option>claim</option><option>supports</option><option>refutes</option><option>context</option><option>inference</option></select></label><label>Change summary<input name='change_summary'></label><button>Save new version</button></form><p class='meta'>Editing creates a new immutable version; old versions are never overwritten.</p></aside></div>" % (p["project_id"], report_id)
+    body += "<h2>Create version (manual)</h2><form method='post' action='/p/%s/reports/%s/versions'><label>Section title<input name='section_title' required></label><label>Paragraph<textarea name='body' rows='4' required></textarea></label><label>Finding ID<input name='finding_id'></label><label>Evidence ID<input name='evidence_id'></label><label>Relation<select name='relation'><option>claim</option><option>supports</option><option>refutes</option><option>context</option><option>inference</option></select></label><label>Change summary<input name='change_summary'></label><button>Save new version</button></form><p class='meta'>保存会创建新的不可变版本；旧版本永不覆盖。</p></aside></div>" % (
+        p["project_id"], report_id)
     return page("Report", body, project=p, project_active="reports")
-
 
 
 def report_version_edit_page(conn, p, report_id, version_id, error=None):
@@ -1769,23 +1780,24 @@ def task_detail_page(conn, task_id):
                                  started_at,finished_at,error_class,error_message_redacted,
                                  idempotency_key,input,output FROM task_runs WHERE id=%s""", (task_id,)).fetchone()
     if not row:
-        return page("Task", "<h1>Task not found</h1><div class='notice'>Task 不存在</div>", active="/tasks"), 404
-    body = ui.page_head("Task Center", "Task %s" % str(row[0])[:12], "真实 task_runs 记录；输入/输出/错误均来自数据库。")
-    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>type</div></div><div class='item'><div class='n'>%s</div><div class='l'>status</div></div><div class='item'><div class='n'>%s/%s</div><div class='l'>attempts</div></div><div class='item'><div class='n'>%s</div><div class='l'>idempotency</div></div></div>" % (
-        ui.esc(row[1]), ui.status_tag(row[2]), ui.esc(row[3]), ui.esc(row[4]),
-        ui.esc((row[11] or "—")[:24]))
-    body += "<dl class='kv'><dt>Task ID</dt><dd class='mono'>%s</dd><dt>Created by</dt><dd>%s</dd><dt>Created</dt><dd>%s</dd><dt>Started</dt><dd>%s</dd><dt>Finished</dt><dd>%s</dd><dt>Error class</dt><dd>%s</dd><dt>Error</dt><dd>%s</dd></dl>" % (
-        ui.esc(row[0]), ui.esc(row[5] or ""), ui.esc(row[6]), ui.esc(row[7] or "—"),
-        ui.esc(row[8] or "—"), ui.esc(row[9] or ""), ui.esc(row[10] or ""))
-    body += "<div class='grid'><section class='panel col-6'><h2>Input</h2><pre>%s</pre></section><section class='panel col-6'><h2>Output</h2><pre>%s</pre></section></div>" % (
+        return page("Task", "<h1>任务不存在</h1><div class='notice'>Task 不存在</div>", active="/tasks"), 404
+    body = ui.page_head("Task Center", "任务 %s" % str(row[0])[:12], "真实 task_runs 记录；输入、输出和错误均来自数据库。")
+    body += "<div class='status-strip'><div class='item'><div class='n'>%s</div><div class='l'>类型</div></div><div class='item'><div class='n'>%s</div><div class='l'>状态</div></div><div class='item'><div class='n'>%s/%s</div><div class='l'>尝试</div></div><div class='item'><div class='n'>%s</div><div class='l'>幂等键</div></div></div>" % (
+        ui.esc(row[1]), ui.status_tag(row[2]), ui.esc(row[3]), ui.esc(row[4]), ui.esc((row[11] or "—")[:24]))
+    body += "<div class='task-layout'><div class='task-detail-main'>"
+    body += "<dl class='kv'><dt>Task ID</dt><dd class='mono'>%s</dd><dt>创建者</dt><dd>%s</dd><dt>创建</dt><dd>%s</dd><dt>开始</dt><dd>%s</dd><dt>完成</dt><dd>%s</dd><dt>错误类</dt><dd>%s</dd></dl>" % (
+        ui.esc(row[0]), ui.esc(row[5] or ""), ui.esc(row[6]), ui.esc(row[7] or "—"), ui.esc(row[8] or "—"), ui.esc(row[9] or ""))
+    body += "<h2>Input</h2><pre>%s</pre><h2>Output</h2><pre>%s</pre>" % (
         ui.esc(json.dumps(row[12], ensure_ascii=False, indent=2) if row[12] is not None else "—"),
         ui.esc(json.dumps(row[13], ensure_ascii=False, indent=2) if row[13] is not None else "—"))
+    body += "</div><aside class='task-detail-side'><div class='panel'><div class='meta'>TASK CONTROL</div><h2>Actions</h2>"
     if row[2] == "failed" and row[1] == "parse":
         body += "<form method='post' action='/tasks/%s/retry'><button>Retry parse</button></form>" % ui.esc(row[0])
     if row[2] == "queued":
-        body += "<form method='post' action='/tasks/%s/cancel'><button class='ghost'>Cancel queued task</button></form><p class='meta'>Only queued work can be canceled safely; running work is not interrupted by this HTTP request.</p>" % ui.esc(row[0])
-    body += "<p><a href='/tasks'>← Task Center</a></p>"
+        body += "<form method='post' action='/tasks/%s/cancel'><button class='ghost'>Cancel queued task</button></form><p class='meta'>只有 queued 可安全取消；running 不会被 HTTP 请求中断。</p>" % ui.esc(row[0])
+    body += "<h2>错误</h2><p class='meta'>%s</p><p><a href='/tasks'>← 任务中心</a></p></div></aside></div>" % (ui.esc(row[10] or "—"))
     return page("Task detail", body, active="/tasks")
+
 
 def tasks_page(conn):
     rows = conn.execute("""SELECT id,task_type,status,attempts,max_attempts,created_by,created_at,finished_at,

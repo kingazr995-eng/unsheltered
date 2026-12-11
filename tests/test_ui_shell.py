@@ -15,7 +15,7 @@ def test_shell_primary_navigation_is_workflow_oriented():
 
 def test_shell_marks_active_primary_nav():
     html = ui.shell(title="t", body="b", active="/sources")
-    assert "<a href='/sources' aria-current='page'>资料</a>" in html
+    assert "href='/sources' aria-current='page'" in html and "资料" in html
 
 
 def test_shell_keeps_local_no_external_assets():
