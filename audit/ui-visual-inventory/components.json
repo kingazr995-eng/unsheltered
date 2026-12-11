@@ -1,0 +1,96 @@
+{
+  "captured": {
+    "command_center": {
+      "files": [
+        "11-components/command-center-light.png",
+        "11-components/command-center-dark.png"
+      ],
+      "source": "ui.py:221-285; shell:568-635",
+      "dom": "#command-center .cc[role=dialog]"
+    },
+    "nav_dropdown": {
+      "files": [
+        "11-components/nav-dropdown-light.png",
+        "11-components/nav-dropdown-dark.png"
+      ],
+      "source": "ui.py:52-58, shell nav"
+    },
+    "hover_nav": {
+      "files": [
+        "11-components/hover-nav-light.png",
+        "11-components/hover-nav-dark.png"
+      ],
+      "source": "ui.py:39,108"
+    },
+    "selected_nav": {
+      "files": [
+        "11-components/selected-nav-light.png"
+      ],
+      "source": "aria-current=page, ui.py:39,108"
+    },
+    "empty_search": {
+      "files": [
+        "09-tasks-search/search-empty-light.png",
+        "12-themes/09-tasks-search-search-empty-dark.png"
+      ],
+      "source": "web.py:1854 search_page"
+    },
+    "empty_inbox": {
+      "files": [
+        "00-overview/inbox-empty-light.png",
+        "12-themes/00-overview-inbox-empty-dark.png"
+      ],
+      "source": "web.py:1529 inbox_page"
+    },
+    "error_404": {
+      "files": [
+        "11-components/error-404-light.png",
+        "11-components/error-404-dark.png"
+      ],
+      "source": "web.py:2318-2560 error dispatch"
+    },
+    "native_window": {
+      "files": [
+        "00-overview/desktop-window-light.png",
+        "00-overview/desktop-window-dark.png"
+      ],
+      "source": "Electron native window"
+    }
+  },
+  "present_but_not_captured_as_state": {
+    "loading": {
+      "source": "ui.py:161 .loading",
+      "note": "CSS exists; transient PDF/reader loading not frozen as a dedicated screenshot"
+    },
+    "tabs": {
+      "source": "ui.py:186 .tabs",
+      "note": "CSS exists; no rendered tabs found in captured DOM"
+    },
+    "dialog_css": {
+      "source": "ui.py:172 dialog",
+      "note": "CSS exists; command center is the only real dialog-like overlay"
+    },
+    "reader_inspector": {
+      "source": "ui.py:73; web.py:613 reader",
+      "note": "reader-side is a side panel; captured inside Reader screenshots"
+    }
+  },
+  "not_present": [
+    "separate drawer",
+    "popover",
+    "context menu",
+    "tooltip",
+    "disabled control state",
+    "tab strip at runtime"
+  ],
+  "dom_counts_home": {
+    "dialogs": 1,
+    "details": 3,
+    "popover": 0,
+    "tabs": 0,
+    "tooltips": 0,
+    "disabled": 0,
+    "ariaCurrent": 1,
+    "svg": 0
+  }
+}
